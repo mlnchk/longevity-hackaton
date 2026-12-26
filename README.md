@@ -7,14 +7,15 @@
 Most beginners quit running because it is boring and hard. Runner DJ gives them a reason to go a little further: there is always another arch down the road, and it changes what you hear.
 
 <p>
-  <img src="docs/images/home.jpg" height="440" alt="Start screen: streets by a lake coloured by genre, genre buttons and the Run button">
-  <img src="docs/images/run-arch.jpg" height="440" alt="Running along a lake towards a pink arch 22 metres away, with the map below">
-  <img src="docs/images/run-switch.jpg" height="440" alt="A green arch 17 metres away where the street changes from Hyperpop to Garage">
+  <img src="docs/images/home.jpg" height="400" alt="Start screen: streets by a lake coloured by genre, genre buttons and the Run button">
+  <img src="docs/images/run-arch.jpg" height="400" alt="Running along a lake towards a pink arch 22 metres away, with the map below">
+  <img src="docs/images/run-switch.jpg" height="400" alt="A green arch 17 metres away where the street changes from Hyperpop to Garage">
+  <img src="docs/images/finish.jpg" height="400" alt="Finish screen: the route coloured by genre, the pace as bars and a button to play the track of the run">
 </p>
 
 *Screenshots from the simulator. It has no camera, so the park above the map is drawn; on an iPhone you see the real road there:*
 
-<img src="docs/images/arches.jpg" height="440" alt="Two orange arches standing across a park road, the nearer one 12 metres away">
+<img src="docs/images/arches.jpg" height="400" alt="Two orange arches standing across a park road, the nearer one 12 metres away">
 
 *Design render of the arches on a photo of a road.*
 
@@ -25,10 +26,8 @@ Most beginners quit running because it is boring and hard. Runner DJ gives them 
 - **Arches change the music.** Run through an arch of another colour and the track builds up, drops and switches genre. An arch in the colour of your street starts a solo. White arches with a "?" are a surprise.
 - **AR on real roads.** Raise the phone and the arches stand on the road ahead. Lower it and you get the map. Keep it in your pocket and the game still works by GPS and sound.
 - **Holograms hide memes.** Closed holograms stand by the road. Samantha notices something glowing on your left or right; point the camera at it and it opens.
-- **Samantha runs with you.** A voice companion tells you what is ahead and jokes a little. After a few minutes of steady running she asks a question and listens to how easily you answer: the "talk test", a simple way to tell whether you are going too hard.
+- **Samantha runs with you.** A voice companion tells you what is ahead and jokes a little. After a couple of minutes of running she asks a question and listens to how easily you answer: the "talk test", a simple way to tell whether you are going too hard.
 - **Your run becomes a track.** At the finish you see your pace as coloured bars and can play back the music you made, while a runner on the map follows it.
-
-<img src="docs/images/pace.jpg" width="394" alt="Finish screen: bars coloured by genre, their height is the pace">
 
 It is made for beginners and 20-30 minute runs. Walking is never punished: the music just gets lighter.
 
