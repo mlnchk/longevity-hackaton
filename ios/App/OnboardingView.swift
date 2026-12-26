@@ -17,6 +17,8 @@ struct Entrance: View {
         }
     }
 }
+/// Почти чёрный фон из макета «Кольца».
+private let ink = Color(red: 0.03, green: 0.03, blue: 0.04), pale = Color(red: 0.79, green: 0.79, blue: 0.82)
 /// Кнопка отвечает в момент касания.
 private struct Press: ButtonStyle { func makeBody(configuration c: Configuration) -> some View { c.label.scaleEffect(c.isPressed ? 0.96 : 1).opacity(c.isPressed ? 0.85 : 1).animation(.easeOut(duration: 0.12), value: c.isPressed) } }
 
@@ -38,6 +40,7 @@ struct OnboardingView: View {
         let big = type.isAccessibilitySize
         VStack(spacing: 0) {
             top
+            SamanthaBar(s: o.samantha)
             if big {
                 ScrollView { VStack(spacing: 16) { ring.frame(height: 210).zIndex(-1); words(big); chips; }.frame(maxWidth: .infinity) }.scrollBounceBehavior(.basedOnSize)
             } else {
@@ -47,7 +50,7 @@ struct OnboardingView: View {
             buttons.padding(.top, 14)
         }
         .padding(.horizontal, 20).padding(.bottom, 6).foregroundStyle(.white)
-        .background(Color(red: 0.025, green: 0.027, blue: 0.04).ignoresSafeArea())
+        .background(ink.ignoresSafeArea())
         .animation(.easeOut(duration: calm ? 0.2 : 0.3), value: o.step).animation(.easeOut(duration: 0.25), value: o.stage).animation(.easeOut(duration: 0.2), value: o.taste).animation(.easeOut(duration: 0.25), value: o.stuck)
         .onAppear { o.open() }
         .onChange(of: o.closed) { close() }
@@ -58,7 +61,7 @@ struct OnboardingView: View {
     private var top: some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) { ForEach(1..<5) { i in Capsule().fill(i <= o.step.rawValue ? AnyShapeStyle(sun) : AnyShapeStyle(.white.opacity(0.22))).frame(height: 5) } }.accessibilityElement().accessibilityLabel(Say.step(o.step.rawValue))
-            if o.step != .out { Button { finish(running: false) } label: { Text(Say.skipAll).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.75)).lineLimit(1).minimumScaleFactor(0.6).padding(.leading, 14).frame(minHeight: 48).contentShape(.rect) }.buttonStyle(Press()) }
+            if o.step != .out { Button { finish(running: false) } label: { Text(Say.skipAll).font(.body.weight(.semibold)).foregroundStyle(pale).lineLimit(1).minimumScaleFactor(0.6).padding(.leading, 14).frame(minHeight: 48).contentShape(.rect) }.buttonStyle(Press()) }
         }.frame(minHeight: 48).dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
@@ -80,7 +83,7 @@ struct OnboardingView: View {
             if o.step == .pace, o.cadence > 0 {
                 VStack(spacing: 2) {
                     Text("\(o.cadence)").font(.system(size: 64, weight: .heavy).width(.expanded)).monospacedDigit().contentTransition(.numericText(value: Double(o.cadence))).animation(calm ? nil : .snappy(duration: 0.25), value: o.cadence)
-                    Text(Say.paceUnit).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
+                    Text(Say.paceUnit).font(.system(size: 17, weight: .semibold)).foregroundStyle(pale)
                 }.lineLimit(1).minimumScaleFactor(0.5)
             } else if o.stage != .done, let icon {
                 Image(systemName: icon).font(.system(size: 58, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
@@ -117,8 +120,8 @@ struct OnboardingView: View {
     private func words(_ big: Bool) -> some View {
         VStack(spacing: 8) {
             Text(line.title).font(.title.weight(.heavy).width(.expanded)).tracking(-0.4).foregroundStyle(titleColor).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader).accessibilityFocused($titled)
-            Text(line.body).font(.title3.weight(.medium)).foregroundStyle(.white.opacity(0.86)).fixedSize(horizontal: false, vertical: true)
-            if let note { Text(note).font(.subheadline.weight(.semibold)).foregroundStyle(sun).fixedSize(horizontal: false, vertical: true).padding(.top, 2).transition(.opacity) }
+            Text(line.body).font(.title3.weight(.medium)).foregroundStyle(pale).fixedSize(horizontal: false, vertical: true)
+            if let note { Text(note).font(.body.weight(.semibold)).foregroundStyle(sun).fixedSize(horizontal: false, vertical: true).padding(.top, 2).transition(.opacity) }
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity).id(textID).transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: calm ? 0 : 10)), removal: .opacity.animation(.easeOut(duration: 0.1))))
     }
     /// Живые метры и сторона меняются на месте, остальное сменяется целиком.
@@ -131,7 +134,7 @@ struct OnboardingView: View {
                 ForEach(Taste.allCases) { t in
                     let on = o.taste == t
                     Button { o.pick(t) } label: {
-                        HStack(spacing: 8) { Circle().fill(on ? .black : t.color).frame(width: 10, height: 10); Text(t.title).font(.callout.weight(.bold)) }
+                        HStack(spacing: 8) { Circle().fill(on ? .black : t.color).frame(width: 10, height: 10); Text(t.title).font(.body.weight(.bold)) }
                             .foregroundStyle(on ? .black : .white).padding(.horizontal, 14).frame(minHeight: 46).background(on ? t.color : .white.opacity(0.12), in: .capsule)
                     }.buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : [])
                 }
@@ -141,9 +144,9 @@ struct OnboardingView: View {
 
     private var buttons: some View {
         VStack(spacing: 2) {
-            if let go { Button { o.step == .out ? finish(running: true) : o.go() } label: { Text(go).font(.title3.weight(.bold)).foregroundStyle(.black).multilineTextAlignment(.center).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 58).background(sun, in: .rect(cornerRadius: 18)) }.buttonStyle(Press()).transition(.opacity) }
+            if let go { Button { o.step == .out ? o.goOut() : o.go() } label: { Text(go).font(.title3.weight(.bold)).foregroundStyle(.black).multilineTextAlignment(.center).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 58).background(sun, in: .rect(cornerRadius: 24)) }.buttonStyle(Press()).transition(.opacity) }
             else { Color.clear.frame(height: 58) }
-            Button { o.step == .out ? finish(running: false) : o.skip() } label: { Text(o.step == .out ? Say.outMap : Say.skip).font(.body.weight(.semibold)).foregroundStyle(.white.opacity(0.75)).frame(maxWidth: .infinity, minHeight: 48).contentShape(.rect) }.buttonStyle(Press())
+            Button { o.step == .out ? finish(running: false) : o.skip() } label: { Text(o.step == .out ? Say.outMap : Say.skip).font(.body.weight(.semibold)).foregroundStyle(pale).frame(maxWidth: .infinity, minHeight: 48).contentShape(.rect) }.buttonStyle(Press())
                 .opacity(o.stage == .done ? 0 : 1).disabled(o.stage == .done)
         }.dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
@@ -152,7 +155,7 @@ struct OnboardingView: View {
         case (.pace, .ready): Say.paceGo
         case (.around, .ready): Say.aroundGo
         case (.taste, .live): o.taste == nil ? nil : Say.tasteGo
-        case (.out, _): Say.outGo
+        case (.out, _): o.leaving ? Say.outNow : Say.outGo
         case (_, .done): Say.next
         default: nil
         }

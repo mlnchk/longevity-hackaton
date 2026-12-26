@@ -7,7 +7,7 @@ import Core
     struct Clip { let buffer: AVAudioPCMBuffer, bpm: Double, low: [Float], high: [Float] }
     private struct Deck { let player = AVAudioPlayerNode(), mixer = AVAudioMixerNode(); var goal: Float = 0 }
     private let engine = AVAudioEngine(), speed = AVAudioUnitTimePitch(), tone = AVAudioUnitEQ(numberOfBands: 1), drum = AVAudioPlayerNode()
-    private var decks = [Deck(), Deck()], live = 0, clips: [String: Clip] = [:], thump: AVAudioPCMBuffer?, wanted: String?, observer: NSObjectProtocol?
+    private var decks = [Deck(), Deck()], live = 0, clips: [String: Clip] = [:], thump: AVAudioPCMBuffer?, sum = AVAudioMixerNode(), under: Float = 1, wanted: String?, observer: NSObjectProtocol?
     private var at = 0.0, base = 1.0, nudge = 0.0, open = 1.0, running = false
     private(set) var playing: String?
     private static let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
@@ -49,7 +49,7 @@ import Core
         try? engine.start(); drum.play()
     }
     private func build() {
-        let f = Self.format, sum = AVAudioMixerNode()
+        let f = Self.format
         for n in [speed, tone, drum, sum] + decks.flatMap({ [$0.player, $0.mixer] }) { engine.attach(n) }
         for d in decks { engine.connect(d.player, to: d.mixer, format: f); engine.connect(d.mixer, to: sum, format: f); d.mixer.outputVolume = 0 }
         engine.connect(sum, to: speed, format: f); engine.connect(speed, to: tone, format: f); engine.connect(tone, to: engine.mainMixerNode, format: f); engine.connect(drum, to: engine.mainMixerNode, format: f)
@@ -105,6 +105,8 @@ import Core
         base = cadence > 0 ? min(1.42, max(0.7, r)) : 1; apply()
     }
     private func apply() { speed.rate = Float(base * (1 + nudge)) }
+    /// Приглушает музыку, пока говорит Саманта.
+    func hush(_ on: Bool) { under = on ? 0.22 : 1 }
     /// 0 - музыка за стеной, 1 - рядом.
     func clear(_ k: Double) { open = max(0, min(1, k)) }
 
@@ -113,6 +115,7 @@ import Core
         guard running else { return }
         at += dt * base * (1 + nudge)
         for d in decks { d.mixer.outputVolume += (d.goal - d.mixer.outputVolume) * Float(1 - exp(-dt * 14)); if d.goal == 0, d.mixer.outputVolume < 0.004, d.player.isPlaying { d.player.stop() } }
+        sum.outputVolume += (under - sum.outputVolume) * Float(1 - exp(-dt * (under < 1 ? 9 : 3)))
         let want = 420 * pow(43, open), now = Double(tone.bands[0].frequency); tone.bands[0].frequency = Float(now * pow(want / now, 1 - exp(-dt * 6)))
     }
     /// Что слышно сейчас: низ и верх, 0...1.

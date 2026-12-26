@@ -24,14 +24,14 @@ extension Taste {
         switch self {
         // Скрученный жгут из широких складок.
         case .funk: RingLook(folds: 7, depth: 0.62, peak: 0.6, thick: 0.25, slant: 0.42, drift: 0.35, strand: 1.3, groove: [0.62, 0.16, 0], main: [1, 0.58, 0.02], edge: [1, 0.96, 0.72])
-        // Бусы: круглые глянцевые дольки.
-        case .hyperpop: RingLook(folds: 13, depth: 0.7, peak: 0.42, thick: 0.23, slant: 0.02, drift: 0.8, strand: 1.35, groove: [0.5, 0.02, 0.4], main: [1, 0.36, 0.78], edge: [1, 0.9, 0.98])
-        // Пила из острых зубьев.
-        case .rock: RingLook(folds: 17, depth: 0.82, peak: 2.4, thick: 0.34, slant: -0.24, drift: -0.5, strand: 1.2, groove: [0.4, 0, 0.02], main: [1, 0.2, 0.14], edge: [1, 0.84, 0.74])
-        // Натянутые струны, длинные и редкие.
-        case .orchestral: RingLook(folds: 3, depth: 0.55, peak: 1.2, thick: 0.27, slant: 1.5, drift: 0.22, strand: 0.34, groove: [0.1, 0.3, 0.75], main: [0.34, 0.72, 1], edge: [0.92, 0.98, 1])
-        // Волны сёрфа: пологий накат и редкий гребень.
-        case .garage: RingLook(folds: 5, depth: 0.78, peak: 1.5, thick: 0.34, slant: 0.85, drift: 0.6, strand: 0.85, groove: [0.1, 0.36, 0.08], main: [0.55, 0.88, 0.2], edge: [0.97, 1, 0.78])
+        // Пузыри: круглые глянцевые дольки.
+        case .hyperpop: RingLook(folds: 9, depth: 0.62, peak: 0.36, thick: 0.29, slant: 0, drift: 0.9, strand: 1.35, groove: [0.66, 0.04, 0.36], main: [1, 0.31, 0.66], edge: [1, 0.89, 0.945])
+        // Шипы.
+        case .rock: RingLook(folds: 11, depth: 0.84, peak: 2.2, thick: 0.36, slant: -0.24, drift: 0.12, strand: 1.2, groove: [0.48, 0.03, 0], main: [0.96, 0.19, 0.11], edge: [1, 0.85, 0.79])
+        // Канат из длинных косых прядей.
+        case .orchestral: RingLook(folds: 3, depth: 0.55, peak: 1.2, thick: 0.27, slant: 1.5, drift: 0.22, strand: 0.34, groove: [0.04, 0.17, 0.61], main: [0.18, 0.525, 1], edge: [0.87, 0.945, 1])
+        // Протектор: частые крупные зубцы, катится быстрее всех.
+        case .garage: RingLook(folds: 20, depth: 0.4, peak: 0.5, thick: 0.27, slant: 0.2, drift: 2.4, strand: 1.3, groove: [0.25, 0.35, 0], main: [0.705, 0.9, 0.12], edge: [0.97, 1, 0.82])
         }
     }
     var color: Color { let c = look.main; return Color(red: c.x, green: c.y, blue: c.z) }

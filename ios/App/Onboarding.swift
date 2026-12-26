@@ -23,6 +23,8 @@ struct Tuning: Codable, Equatable {
     /// Ошибка компаса в градусах после поворота.
     var compass: Double?
 
+    /// Любимый жанр для режима «Движение»: funk, hyperpop, rock, orchestral, garage. `nil`, если шаг пропустили.
+    static var favorite: Taste? { saved.taste }
     static var saved: Tuning {
         get { UserDefaults.standard.data(forKey: "tuning").flatMap { try? JSONDecoder().decode(Tuning.self, from: $0) } ?? Tuning() }
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "tuning") }
@@ -54,6 +56,9 @@ struct Tuning: Codable, Equatable {
 
     @ObservationIgnored let motion = RingMotion()
     @ObservationIgnored let sound = OnboardingSound()
+    let samantha = Samantha()
+    /// Прощальная реплика уже звучит, пробежка начнётся сразу за ней.
+    private(set) var leaving = false
     @ObservationIgnored private unowned let game: RunModel
     @ObservationIgnored private var tuning = Tuning()
     @ObservationIgnored private var steps = StepCounter()
@@ -78,9 +83,15 @@ struct Tuning: Codable, Equatable {
     @ObservationIgnored private var target: Gate?
     /// Движения репетиции, которые ещё не наступили.
     @ObservationIgnored private var script: ArraySlice<MotionSample> = []
+    @ObservationIgnored private var outside = OutsideJudge()
     @ObservationIgnored private var diary = MotionDiary()
 
-    init(game: RunModel) { self.game = game }
+    init(game: RunModel) {
+        self.game = game; super.init()
+        samantha.duck = { [weak self] in self?.sound.hush($0) }
+        samantha.saw = { [weak self] in guard let self else { return }; outside.saw(outdoors: $0) }
+        samantha.note = { [weak self] in self?.diary.note($0) }
+    }
 
     // MARK: запуск
 
@@ -88,7 +99,7 @@ struct Tuning: Codable, Equatable {
     static var wanted: Bool {
         let d = UserDefaults.standard
         #if DEBUG
-        // Для проверки: simctl launch ... -onboarding YES -moves YES (движения без человека) -step 3 (сразу поворот) -hold YES (не листать самому), -squats 3, -start YES (в конце сразу на пробежку).
+        // Для проверки: simctl launch ... -onboarding YES -moves YES (движения без человека) -step 3 (сразу поворот) -hold YES (не листать самому), -squats 3, -start YES (в конце выйти на улицу, -stay 30 - через столько секунд), -room bed,cat (что видит Саманта).
         if d.object(forKey: "onboarding") != nil { return d.bool(forKey: "onboarding") }
         if ["demo", "run", "last"].contains(where: { d.bool(forKey: $0) }) { return false }
         #endif
@@ -128,7 +139,9 @@ struct Tuning: Codable, Equatable {
         let c = CLLocationManager(); compass = c; c.delegate = self; if CLLocationManager.headingAvailable() { c.startUpdatingHeading() }
     }
     /// Экран погас или открыли другое приложение: музыка из кармана тут ни к чему.
-    func active(_ on: Bool) { if on { sound.resume(); heardAt = CACurrentMediaTime() } else { sound.pause(); diary.save() } }
+    func active(_ on: Bool) { if on { sound.resume(); heardAt = CACurrentMediaTime(); if watches, !leaving { samantha.look() } } else { samantha.rest(); sound.pause(); diary.save() } }
+    /// Саманта смотрит по сторонам с поворота и до самой двери.
+    private var watches: Bool { step == .out || step == .around && stage != .ready }
 
     // MARK: шаги сценария
 
@@ -136,9 +149,11 @@ struct Tuning: Codable, Equatable {
         later?.cancel(); step = s; stuck = false; stage = .live; heardAt = CACurrentMediaTime(); motion.squash.goal = 0; motion.lit.goal = 1; sound.settle(); sound.clear(1); script = []; motion.dim = s == .taste ? 0.5 : 0.1
         switch s {
         case .pace: steps = StepCounter(); cadence = 0; stage = .ready
-        case .taste: squats = SquatCounter()
-        case .around: if game.status == .locating, CLLocationManager().authorizationStatus == .notDetermined { stage = .ready } else { look() }
-        case .out: motion.radar.goal = 1; findGoal(); if Self.flag("start") { later = Task { try? await Task.sleep(for: .seconds(4)); close(running: true) } }
+        case .taste: squats = SquatCounter(); samantha.say("squat")
+        case .around:
+            let place = game.status == .locating && CLLocationManager().authorizationStatus == .notDetermined, eyes = SamanthaEyes.exists && AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined
+            if place || eyes { stage = .ready } else { look() }
+        case .out: motion.radar.goal = 1; findGoal(); samantha.look(); samantha.hurry(); follow(); if Self.flag("start") { later = Task { try? await Task.sleep(for: .seconds(UserDefaults.standard.double(forKey: "stay") + 4)); if !Task.isCancelled { goOut() } } }
         }
         if stage == .live { rehearse() }
         diary.note("step \(s)")
@@ -147,7 +162,7 @@ struct Tuning: Codable, Equatable {
     func go() {
         switch (step, stage) {
         case (.pace, .ready):
-            diary.note("step pace"); stage = .live; heardAt = CACurrentMediaTime(); motion.lit.goal = 0; sound.start(); listen(); rehearse()
+            diary.note("step pace"); stage = .live; heardAt = CACurrentMediaTime(); motion.lit.goal = 0; sound.start(); listen(); rehearse(); samantha.say("hello")
             // Шагомер спрашивает разрешение. Игре он нужен на бегу, а здесь подстрахует, если телефон лежит слишком мягко.
             if CMPedometer.isCadenceAvailable(), !Self.rehearsing {
                 let p = CMPedometer(); pedometer = p
@@ -157,7 +172,13 @@ struct Tuning: Codable, Equatable {
                 }
             }
         case (.taste, .live): if let taste { take(taste) }
-        case (.around, .ready): stage = .live; heardAt = CACurrentMediaTime(); look(); rehearse()
+        case (.around, .ready):
+            // Сначала камера, потом место: два вопроса разом сбивают с толку.
+            Task {
+                if SamanthaEyes.exists, AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: .video) }
+                guard step == .around, stage == .ready else { return }
+                stage = .live; heardAt = CACurrentMediaTime(); look(); rehearse()
+            }
         case (.pace, .done): enter(.taste)
         case (.taste, .done): enter(.around)
         case (.around, .done): enter(.out)
@@ -166,15 +187,31 @@ struct Tuning: Codable, Equatable {
     }
     func skip() { diary.note("skip"); switch step { case .pace: sound.start(); listen(); enter(.taste); case .taste: enter(.around); case .around, .out: enter(.out) } }
     private func finishStep(after s: Double) {
-        stage = .done; stuck = false; motion.lit.goal = 1; motion.squash.goal = 0; motion.tear(); UINotificationFeedbackGenerator().notificationOccurred(.success)
+        stage = .done; samantha.say(step == .pace ? "paced" : step == .taste ? "squatted" : "turned"); stuck = false; motion.lit.goal = 1; motion.squash.goal = 0; motion.tear(); UINotificationFeedbackGenerator().notificationOccurred(.success)
         diary.note("done \(step) cadence \(tuning.cadence ?? 0) taste \(tuning.taste?.rawValue ?? "-") compass \(compassError ?? -1)"); diary.save()
         // С VoiceOver листает только человек: ему нужно время дослушать.
         guard !Self.holding, !UIAccessibility.isVoiceOverRunning else { return }
-        later = Task { try? await Task.sleep(for: .seconds(s)); if !Task.isCancelled { go() } }
+        later = Task {
+            try? await Task.sleep(for: .seconds(s))
+            // Дать Саманте договорить, но не дольше четырёх секунд.
+            for _ in 0..<20 where samantha.speaking && !Task.isCancelled { try? await Task.sleep(for: .seconds(0.2)) }
+            if !Task.isCancelled { go() }
+        }
     }
+    /// Человек на улице: Саманта прощается одной репликой, и музыка пробежки вступает. Второе касание не ждёт.
+    func goOut() {
+        guard step == .out else { return }
+        if leaving { close(running: true); return }
+        leaving = true; later?.cancel(); samantha.rest(); diary.note("out"); motion.tear(); UINotificationFeedbackGenerator().notificationOccurred(.success)
+        samantha.say("street") { [weak self] in self?.close(running: true) }
+    }
+    /// Следит за местом, чтобы заметить выход без касания.
+    private func follow() { if let c = compass, [.authorizedWhenInUse, .authorizedAlways].contains(c.authorizationStatus) { c.desiredAccuracy = kCLLocationAccuracyBest; c.startUpdatingLocation() } }
+
     /// Закрывает онбординг. `running` - сразу на пробежку.
     func close(running: Bool) {
-        later?.cancel(); timer?.invalidate(); timer = nil; sensors?.stopDeviceMotionUpdates(); sensors = nil; pedometer?.stopUpdates(); pedometer = nil; compass?.stopUpdatingHeading(); compass = nil
+        guard !closed else { return }
+        samantha.leave(); compass?.stopUpdatingLocation(); later?.cancel(); timer?.invalidate(); timer = nil; sensors?.stopDeviceMotionUpdates(); sensors = nil; pedometer?.stopUpdates(); pedometer = nil; compass?.stopUpdatingHeading(); compass = nil
         sound.stop(); diary.save(); UIApplication.shared.isIdleTimerDisabled = false
         var all = Tuning.saved; all.cadence = tuning.cadence ?? all.cadence; all.taste = tuning.taste ?? all.taste; all.compass = tuning.compass ?? all.compass
         Tuning.saved = all; all.apply(); UserDefaults.standard.set(true, forKey: Self.done)
@@ -231,7 +268,7 @@ struct Tuning: Codable, Equatable {
 
     // MARK: вокруг
 
-    private func look() { game.boot(); turn = TurnMeter(); clicks = 0; motion.radar.goal = 1; sound.start(); sound.play(taste?.rawValue ?? "beat"); sound.clear(0.12) }
+    private func look() { game.boot(); samantha.say("turn"); samantha.look(); turn = TurnMeter(); clicks = 0; motion.radar.goal = 1; sound.start(); sound.play(taste?.rawValue ?? "beat"); sound.clear(0.12) }
     /// Направление телефона на карте: плавное от гироскопа, верное от компаса.
     private var facing: Double { turn.angle + (north ?? .pi / 2) }
     var around: Around? {
@@ -283,7 +320,7 @@ struct Tuning: Codable, Equatable {
         case .out: break
         }
         let quiet = step == .taste && taste != nil ? .infinity : 9.0
-        if now - heardAt > quiet, step != .out, !stuck { stuck = true }
+        if now - heardAt > quiet, step != .out, !stuck { stuck = true; if step == .pace { samantha.say("pace") } }
     }
 }
 extension Onboarding: CLLocationManagerDelegate {
@@ -295,6 +332,15 @@ extension Onboarding: CLLocationManagerDelegate {
             north = north.map { $0 + angleDiff(want, $0) * 0.08 } ?? want
         }
     }
+    nonisolated func locationManager(_ m: CLLocationManager, didUpdateLocations ls: [CLLocation]) {
+        MainActor.assumeIsolated {
+            guard step == .out, !leaving, let l = ls.last, l.horizontalAccuracy > 0, abs(l.timestamp.timeIntervalSinceNow) < 5 else { return }
+            outside.fix(game.network.projection.meters(GeoPoint(lat: l.coordinate.latitude, lon: l.coordinate.longitude)), accuracy: l.horizontalAccuracy)
+            diary.note("fix accuracy \(Int(l.horizontalAccuracy)) outside \(outside.outside)")
+            if outside.outside { goOut() }
+        }
+    }
+    nonisolated func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}
 }
 
 /// Отладочная запись отсчётов в `Documents/motion`: по ней сверяем пороги с живым человеком.

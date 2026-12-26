@@ -1,6 +1,6 @@
 import Foundation
 
-/// Все слова онбординга. Каждая строка - готовая реплика: позже их можно озвучить.
+/// Все надписи онбординга. Реплики Саманты лежат отдельно, в `Resources/samantha/lines.json`.
 enum Say {
     struct Line: Equatable { var title: String, body: String }
 
@@ -37,7 +37,7 @@ enum Say {
 
     // 3. Поворот
     static let around = Line(title: "А что вокруг?", body: "Держи телефон перед собой и медленно повернись вокруг себя.")
-    static let aroundWhy = "Телефон спросит, где ты: по месту игра найдёт дороги рядом."
+    static let aroundWhy = "Телефон спросит камеру и место: Саманта осмотрит комнату, а игра найдёт дороги рядом. Кадры разбираются на телефоне и никуда не уходят."
     static let aroundGo = "Осмотреться"
     static let turning = Line(title: "Повернись вокруг себя", body: "Дороги проявляются там, куда ты смотришь.")
     static let turningBlind = Line(title: "Повернись вокруг себя", body: "GPS ещё думает. Крутись, компасу он не нужен.")
@@ -55,7 +55,8 @@ enum Say {
     static let outBlind = Line(title: "Ворота ждут на улице", body: "Выходи и шагай в любую сторону: первые появятся прямо перед тобой.")
     static let outLoading = Line(title: "Ворота ждут на улице", body: "Дороги ещё грузятся. Пока обуваешься, как раз успеют.")
     static let outDenied = Line(title: "Ворота ждут на улице", body: "Без геопозиции игра считает по шагам. Иди вперёд, ворота появятся.")
-    static let outGo = "Побежали"
+    static let outGo = "Я на улице"
+    static let outNow = "Побежали"
     static let outMap = "Сначала карта"
 
     static let next = "Дальше"

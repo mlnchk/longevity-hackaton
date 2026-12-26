@@ -26,7 +26,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio, location]
-        NSCameraUsageDescription: Камера показывает дорожку, а приложение рисует на ней ворота. Видео не сохраняется.
+        NSCameraUsageDescription: На улице камера показывает дорогу с воротами, а перед выходом Саманта смотрит через неё на комнату. Кадры разбираются на телефоне, не сохраняются и никуда не отправляются.
         NSLocationWhenInUseUsageDescription: По месту мы находим дорожки рядом и считаем, где стоят ворота.
         NSLocationTemporaryUsageDescriptionDictionary: { Run: Без точного места нельзя понять, на какой ты дорожке и где стоят ворота. }
         NSMotionUsageDescription: Темп музыки подстраивается под твои шаги.
