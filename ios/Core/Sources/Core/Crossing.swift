@@ -12,9 +12,11 @@ public struct Crossing: Sendable, Equatable {
         public let distance: Double
         /// Дальше по этой дороге почти на том же расстоянии стоит арка другого жанра, и какая встретится, решит следующий поворот. Обещать жанр нельзя.
         public let mixed: Bool
+        /// Там арка-сюрприз: Саманта говорит «surprise», а не жанр.
+        public private(set) var surprise = false
         /// Следующая точка дороги за развилкой и сама арка: по ним обещание проверяют.
         let via: P2, arch: P2
-        public init(_ side: Side, _ genre: Genre, distance: Double = 0, mixed: Bool = false) { self.init(side, genre, distance: distance, mixed: mixed, via: .zero, arch: .zero) }
+        public init(_ side: Side, _ genre: Genre, distance: Double = 0, mixed: Bool = false, surprise: Bool = false) { self.init(side, genre, distance: distance, mixed: mixed, via: .zero, arch: .zero); self.surprise = surprise }
         init(_ side: Side, _ genre: Genre, distance: Double, mixed: Bool, via: P2, arch: P2) { self.side = side; self.genre = genre; self.distance = distance; self.mixed = mixed; self.via = via; self.arch = arch }
     }
     public let id: Int

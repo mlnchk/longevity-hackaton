@@ -282,7 +282,7 @@ struct Tuning: Codable, Equatable {
     var around: Around? {
         guard step == .around && stage != .ready || step == .out else { return nil }
         let here = game.here, r = Around.reach, base = north ?? .pi / 2
-        let lanes = (game.run?.lanes ?? []).filter { l in l.points.contains { simd_distance($0, here) < r * 1.4 } }.map { (points: $0.points.map { $0 - here }, color: $0.genre.color) }
+        let lanes = (game.run?.lanes ?? []).filter { l in l.points.contains { simd_distance($0, here) < r * 1.4 } }.compactMap { l in l.genre.map { g in (points: l.points.map { $0 - here }, color: g.color) } }
         let gates = (game.run?.near(here, radius: r) ?? []).map { (at: $0.position - here, color: $0.genre.color) }
         return Around(lanes: lanes, gates: gates, goal: step == .out ? target.map { ($0.position - here, $0.genre.color) } : nil, facing: facing, seen: step == .around && stage == .live ? turn.least + base...turn.most + base : nil)
     }

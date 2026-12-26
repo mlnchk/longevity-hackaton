@@ -1,9 +1,12 @@
 import Foundation
 import simd
 
-/// Отрезок дороги, откуда ближе всего до арки этого жанра: для карты.
+/// Кусок дороги внутри одной зоны: для карты.
 public struct Lane: Sendable {
-    public let points: [P2], genre: Genre
+    public let points: [P2]
+    /// Цвет открытой дороги. `nil` у открытой - сюрприз, у закрытой - туман.
+    public let genre: Genre?
+    public let zone: Int, open: Bool
 }
 
 /// Дорога от перекрёстка до перекрёстка или до тупика.

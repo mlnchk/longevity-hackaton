@@ -9,7 +9,11 @@ public struct Gate: Identifiable, Sendable {
     public let direction: Double
     /// Ширина прохода в метрах: вся дорога с запасом.
     public let width: Double
+    /// Жанр за аркой. У сюрприза он настоящий и нужен музыке, показывать его нельзя.
     public let genre: Genre
+    public var surprise = false
+    /// Номер зоны за аркой.
+    public var leadsTo = 0
     /// Стоит на дороге. В свободном режиме арка стоит просто впереди.
     var onRoad: Bool { id >= 0 }
 }
@@ -27,6 +31,8 @@ public struct Ahead: Sendable {
 public struct Fork: Identifiable, Sendable {
     public struct Exit: Sendable {
         public let at: P2, direction: Double, genre: Genre, distance: Double
+        /// За выходом арка-сюрприз: жанр не показываем.
+        public var surprise = false
         /// За выходом почти на одном расстоянии арки разных жанров: какая встретится, решит следующий поворот. Жанр не обещаем.
         public let mixed: Bool
         let way: Int
@@ -54,6 +60,12 @@ public struct Run: Sendable {
 
     public let start: P2
     public private(set) var spacing: Double
+    /// Арки на границе зоны, где бегун.
+    public var rim: [Gate] { gates.values.sorted { $0.id < $1.id } }
+    /// Остальные открытые стыки зон.
+    public private(set) var joints: [P2] = []
+    /// Последнее открытие тумана: номер и откуда он отступает.
+    public private(set) var opened: (version: Int, from: P2)?
     /// Все арки, которые сейчас стоят.
     public private(set) var gates: [Int: Gate] = [:]
     /// Арка, к которой бегун бежит сейчас. Не меняется, пока он к ней бежит.
@@ -74,7 +86,7 @@ public struct Run: Sendable {
     public private(set) var trail: [P2] = []
 
     private(set) var network: PathNetwork
-    private var genres: GenreSet, joints: [Joint]
+    private var genres: GenreSet, crossways: [Joint]
     /// Через сколько метров после прошлой арки ждём следующую.
     private var goal: Double
     /// Откуда и на сколько метров отложен горизонт.
@@ -86,7 +98,7 @@ public struct Run: Sendable {
     /// На карте только жанры набора, музыка начинается с первого из них.
     public init(network: PathNetwork, seed: UInt64, start: P2, genres: GenreSet, spacing: Double = Run.usualSpacing) {
         self.network = network; self.start = start; self.spacing = spacing; self.genres = genres; genre = genres.first
-        joints = Joint.all(network); goal = spacing / 2; center = (start, spacing / 2)
+        crossways = Joint.all(network); goal = spacing / 2; center = (start, spacing / 2)
         // Каждый день цвета на тех же улицах другие.
         shuffle = Int(seed % 5); lay(from: start, reach: goal); look(start)
     }
@@ -101,7 +113,7 @@ public struct Run: Sendable {
 
     /// Дороги догрузились или бегун ушёл в новый район. Арки, которые стоят, остаются на месте.
     public mutating func adopt(_ n: PathNetwork) {
-        let p = last ?? start; network = n; joints = Joint.all(n)
+        let p = last ?? start; network = n; crossways = Joint.all(n)
         let keep = gates.values.filter { g in g.onRoad ? n.foot(g.position, course: g.direction, within: 6) != nil : ahead?.gate.id == g.id && ahead!.closing && simd_distance(g.position, p) < 150 }
         if keep.contains(where: \.onRoad) { lay(from: center.p, reach: center.reach, keep: keep) } else { lay(from: p, reach: max(spacing / 3, goal - sinceArch), keep: keep) }
         look(p)
@@ -160,7 +172,7 @@ public struct Run: Sendable {
         var out: [Promise] = []
         func add(_ g: Gate, _ total: Double, _ leaving: (Int, Int, Double)?) { if g.onRoad, let goal = feet(g).first { out.append(Promise(gate: g, goal: goal, total: total, from: foot, leaving: leaving)) } }
         if let a = ahead { add(a.gate, a.distance, nil) }
-        for (j, _) in joints.map({ ($0, simd_distance($0.position, foot.point)) }).filter({ $0.1 < 90 }).sorted(by: { $0.1 < $1.1 }) { for x in j.exits {
+        for (j, _) in crossways.map({ ($0, simd_distance($0.position, foot.point)) }).filter({ $0.1 < 90 }).sorted(by: { $0.1 < $1.1 }) { for x in j.exits {
             let all = arches(j.node, x.via, x.length); if let g = all.first, !Self.mixed(all) { add(g.gate, g.distance, (j.node, x.via, x.length)) }
         } }
         return out
@@ -237,7 +249,7 @@ public struct Run: Sendable {
         lanes = network.playable.flatMap { w -> [Lane] in
             guard let line = network.line[w.id], line.count == w.points.count else { return [] }
             var out: [Lane] = [], points = [w.points[0]], now = genre(field.root[line[0]])
-            func turn(_ p: P2, _ g: Genre) { guard g != now else { return }; points.append(p); if points.count > 1 { out.append(Lane(points: points, genre: now)) }; points = [p]; now = g }
+            func turn(_ p: P2, _ g: Genre) { guard g != now else { return }; points.append(p); if points.count > 1 { out.append(Lane(points: points, genre: now, zone: 0, open: true)) }; points = [p]; now = g }
             for k in 1..<line.count {
                 let a = line[k - 1], b = line[k], p = w.points[k - 1], q = w.points[k], l = simd_distance(p, q)
                 var knots = [(t: 0.0, d: field.dist[a], r: field.root[a])]
@@ -246,7 +258,7 @@ public struct Run: Sendable {
                 for (x, y) in zip(knots, knots.dropFirst()) where genre(x.r) != genre(y.r) && y.r >= 0 && x.r >= 0 { let t = min(y.t, max(x.t, (x.t + y.t + y.d - x.d) / 2)); turn(p + (q - p) * (l > 0 ? t / l : 0), genre(y.r)) }
                 points.append(q)
             }
-            return out + [Lane(points: points, genre: now)]
+            return out + [Lane(points: points, genre: now, zone: 0, open: true)]
         }
     }
 
@@ -268,7 +280,7 @@ public struct Run: Sendable {
         return e.count > 1 ? Fork(id: j.id, position: j.position, exits: e) : nil
     }
     /// Все развилки, с которых видно хотя бы две арки.
-    public var forks: [Fork] { joints.compactMap(fork) }
+    public var forks: [Fork] { crossways.compactMap(fork) }
     /// Ближайшая развилка впереди на дороге, по которой бегут. Соседние дороги не в счёт.
     public func fork(ahead p: P2, look: Double, within reach: Double = 70) -> Fork? {
         // За аркой горизонт сменится, обещать там нечего.
@@ -277,7 +289,7 @@ public struct Run: Sendable {
     }
     private func joint(_ p: P2, _ look: Double, _ reach: Double) -> Joint? {
         guard let way = network.nearest(p, in: network.playable, course: look, within: 20)?.way else { return nil }
-        return joints.filter { f in
+        return crossways.filter { f in
             let v = f.position - p, d = simd_length(v)
             return d < reach && f.exits.contains { $0.way == way } && (d < 10 || simd_dot(v, P2(cos(look), sin(look))) > 0.4 * d)
         }.min { simd_distance($0.position, p) < simd_distance($1.position, p) }

@@ -4,7 +4,7 @@ import Testing
 @testable import Core
 
 /// Всё, что бегун видит: дороги, арки и развилки.
-func shown(_ r: Run) -> Set<Genre> { Set(r.lanes.map(\.genre) + r.gates.values.map(\.genre) + r.forks.flatMap { $0.exits.map(\.genre) }) }
+func shown(_ r: Run) -> Set<Genre> { Set(r.lanes.compactMap(\.genre) + r.gates.values.map(\.genre) + r.forks.flatMap { $0.exits.map(\.genre) }) }
 func set(_ g: Genre...) -> GenreSet { GenreSet(g)! }
 
 @Test func lastGenreCannotBeTurnedOff() {

@@ -85,7 +85,7 @@ struct MapTouch: UIViewRepresentable {
         version = v
         func shape(_ pts: [P2], closed: Bool = false) -> Shape { var p = Path(); p.addLines(pts.map { CGPoint(x: $0.x, y: $0.y) }); if closed { p.closeSubpath() }; return Shape(path: p, box: p.boundingRect) }
         water = n.water.map { shape($0, closed: true) }; streets = (n.ways.map(\.points) + n.majors.map(\.points)).map { shape($0) }
-        lanes = (run?.lanes ?? []).map { (shape($0.points), $0.genre) }
+        lanes = (run?.lanes ?? []).compactMap { l in l.genre.map { (shape(l.points), $0) } }
     }
 }
 
