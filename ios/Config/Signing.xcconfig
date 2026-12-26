@@ -1,0 +1,3 @@
+// Общие значения. Личные Team и Bundle ID лежат в Config/Local.xcconfig, этого файла нет в git.
+PRODUCT_BUNDLE_IDENTIFIER = app.trek.prototype.cmu26
+#include? "Local.xcconfig"

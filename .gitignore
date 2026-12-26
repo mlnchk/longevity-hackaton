@@ -5,3 +5,4 @@ node_modules
 .build
 ios/build
 ios/App/Info.plist
+ios/Config/Local.xcconfig*

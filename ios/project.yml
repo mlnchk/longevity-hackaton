@@ -1,5 +1,9 @@
 name: Trek
-options: { bundleIdPrefix: app.trek, deploymentTarget: { iOS: "18.0" }, createIntermediateGroups: true }
+options:
+  deploymentTarget: { iOS: "18.0" }
+  createIntermediateGroups: true
+  preGenCommand: ./Config/keep-signing.sh
+fileGroups: [Config]
 packages: { Core: { path: Core } }
 targets:
   Trek:
@@ -7,9 +11,9 @@ targets:
     platform: iOS
     sources: [App]
     dependencies: [{ package: Core }]
+    configFiles: { Debug: Config/Signing.xcconfig, Release: Config/Signing.xcconfig }
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.trek.prototype.cmu26
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
