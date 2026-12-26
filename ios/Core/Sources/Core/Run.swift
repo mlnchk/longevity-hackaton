@@ -84,6 +84,8 @@ public struct Run: Sendable {
     static let testGain = 24
 
     public let start: P2, test: Bool
+    /// Во сколько раз очки за ноту больше обычных.
+    public var gain: Int { test ? Self.testGain : 1 }
     public private(set) var pickups: [Int: Pickup] = [:]
     public private(set) var rares: [Rare] = []
     /// Голоса собранных редких нот.
@@ -201,7 +203,7 @@ public struct Run: Sendable {
 
         let close = { (q: P2) in simd_distance_squared(q, p) < Self.reach * Self.reach }
         var got = near(p, radius: Self.reach * 1.5).filter { close($0.position) || loose[$0.id] != nil }.filter { pickups[$0.id] != nil }.sorted { $0.id < $1.id }
-        for g in got { if loose[g.id] == nil { gone.append((g, elapsed)) }; take(g.id); score += g.value * (test ? Self.testGain : 1); genre = g.genre; while stageGenres.count <= level { stageGenres.append(g.genre) }; if g.kind == .note { notes += 1 } else { records += 1 } }
+        for g in got { if loose[g.id] == nil { gone.append((g, elapsed)) }; take(g.id); score += g.value * gain; genre = g.genre; while stageGenres.count <= level { stageGenres.append(g.genre) }; if g.kind == .note { notes += 1 } else { records += 1 } }
         for r in rares where r.expires > elapsed && close(r.position) { got.append(r.pickup); sounds.append(r.sound) }
         rares.removeAll { r in r.expires <= elapsed || got.contains { $0.id == r.id } }
         return got

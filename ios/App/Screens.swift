@@ -1,13 +1,11 @@
 import ARKit
 import Core
-import MapKit
 import SwiftUI
 
 let sun = Color(red: 1, green: 0.78, blue: 0.15), hot = Color(red: 1, green: 0.3, blue: 0.2), night = Color(red: 0.07, green: 0.08, blue: 0.11)
 /// Цвет ступени: от холодного к горячему.
 func heat(_ l: Int) -> Color { let t = Double(l) / 10; return Color(hue: t < 0.5 ? 0.55 - t * 0.84 : 0.13 - (t - 0.5) * 0.24, saturation: 0.35 + 0.5 * t, brightness: 0.95) }
 extension Font { static func wide(_ s: CGFloat, _ w: Font.Weight = .bold) -> Font { .system(size: s, weight: w).width(.expanded) } }
-extension GeoPoint { var cl: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) } }
 
 extension Genre {
     var title: String { switch self { case .lofi: "лоу-фай"; case .dnb: "драм-н-бейс"; case .techno: "техно" } }
@@ -30,82 +28,38 @@ struct RootView: View {
     }
 }
 
-// MARK: карта
-
-/// Ноты и след на настоящей карте. Круги лежат на земле в масштабе, поэтому видно, на какой они дорожке.
-struct RunMap: View {
-    @Environment(RunModel.self) private var m
-    enum Mode { case overview, follow, mini, trail }
-    let mode: Mode
-    @State private var camera = MapCameraPosition.automatic
-    var body: some View {
-        Map(position: $camera, interactionModes: mode == .mini || mode == .follow ? [] : .all) {
-            let net = m.network; let _ = m.seconds; if let run = m.run {
-                if mode != .trail {
-                    ForEach(Array(run.lanes.filter { l in l.points.contains { simd_distance($0, m.place) < 400 } }.enumerated()), id: \.offset) { _, l in
-                        MapPolyline(coordinates: l.points.map { net.projection.geo($0).cl }).stroke(l.genre.color.opacity(0.8), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-                    }
-                    ForEach(run.near(m.place, radius: mode == .overview ? 420 : mode == .mini ? 90 : 230)) { p in
-                        MapCircle(center: net.projection.geo(p.position).cl, radius: (p.kind == .note ? 3 : 5) * (mode == .overview ? 1.5 : 1))
-                            .foregroundStyle(p.kind == .note ? sun : hot).stroke(.black.opacity(0.5), lineWidth: 1)
-                    }
-                }
-                ForEach(Array(segments(run).enumerated()), id: \.offset) { _, s in
-                    MapPolyline(coordinates: s.points.map { net.projection.geo($0).cl }).stroke(heat(s.level), style: StrokeStyle(lineWidth: mode == .mini ? 4 : 7, lineCap: .round, lineJoin: .round))
-                }
-                if mode != .trail {
-                    ForEach(run.visibleRares) { r in
-                        Annotation("", coordinate: net.projection.geo(r.position).cl) {
-                            VStack(spacing: 2) {
-                                Text(countdown(r.expires - run.elapsed)).font(.system(size: 17, weight: .heavy)).monospacedDigit()
-                                Image(systemName: "sparkles").font(.system(size: 22, weight: .black))
-                            }.foregroundStyle(.white).padding(8).background(rareTint, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(.white, lineWidth: 2)).accessibilityLabel("Редкая нота: \(r.sound.name)")
-                        }
-                    }
-                    Annotation("", coordinate: net.projection.geo(m.place).cl) {
-                        Image(systemName: mode == .overview ? "circle.fill" : "location.north.fill").font(.system(size: mode == .mini ? 16 : 26)).foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 3)
-                    }
-                }
-            }
-        }
-        .mapStyle(.standard(elevation: .realistic, emphasis: mode == .overview ? .automatic : .muted, pointsOfInterest: .excludingAll)).mapControlVisibility(.hidden)
-        .onChange(of: m.place, initial: true) { follow() }
-        .onChange(of: m.network.projection.origin) { follow() }
-    }
-    private func follow() {
-        let net = m.network, c = net.projection.geo(m.place).cl, course = 90 - m.look * 180 / .pi
-        switch mode {
-        case .overview: camera = .camera(MapCamera(centerCoordinate: c, distance: 900, heading: 20, pitch: 50))
-        case .follow: withAnimation(.linear(duration: 0.15)) { camera = .camera(MapCamera(centerCoordinate: c, distance: 260, heading: course, pitch: 62)) }
-        case .mini: camera = .camera(MapCamera(centerCoordinate: c, distance: 330, heading: course, pitch: 0))
-        case .trail: camera = .automatic
-        }
-    }
-    private func segments(_ run: Run) -> [(level: Int, points: [P2])] {
-        var out: [(level: Int, points: [P2])] = []
-        for t in run.trail { if out.last?.level == t.level { out[out.count - 1].points.append(t.p) } else { let l = out.last?.points.last; out.append((t.level, (l.map { [$0] } ?? []) + [t.p])) } }
-        return out.filter { $0.points.count > 1 }
-    }
-}
-
 // MARK: экраны
+
+/// Атрибуция, обязательная по лицензии ODbL.
+struct Credit: View { var body: some View { Text("© OpenStreetMap").font(.system(size: 12, weight: .medium)).foregroundStyle(.black.opacity(0.75)).padding(.horizontal, 7).padding(.vertical, 3).background(.white.opacity(0.7), in: .capsule).allowsHitTesting(false) } }
+struct Round: View {
+    let icon: String
+    var body: some View { Image(systemName: icon).font(.system(size: 23, weight: .bold)).foregroundStyle(.white).frame(width: 58, height: 58).background(night, in: .circle).overlay(Circle().stroke(.white, lineWidth: 2.5)) }
+}
 
 struct HomeView: View {
     @Environment(RunModel.self) private var m
+    @State private var camera = MapCamera()
+    @State private var panel: CGFloat = 330
     var body: some View {
         @Bindable var m = m
         ZStack(alignment: .bottom) {
-            RunMap(mode: .overview).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Трек").font(.wide(54, .black))
-                Text(status).font(.system(size: 17)).fixedSize(horizontal: false, vertical: true)
-                Toggle(isOn: $m.testLayout) { Text("Тестовая раскладка").font(.system(size: 17, weight: .semibold)); Text("Редкие ноты и все ступени в двух минутах пешком").font(.system(size: 14)).foregroundStyle(.white.opacity(0.75)) }.tint(sun)
-                Button("Побежали") { m.start() }.buttonStyle(Big(fill: sun))
-                if let fix { Button(fix) { m.retry() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white)) }
-                Button("Симуляция: кампус CMU") { m.startDemo() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white))
-                Text("Дорожки © участники OpenStreetMap").font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
+            GameMap(mode: .home, camera: camera, bottom: panel, top: 50).ignoresSafeArea()
+            VStack(spacing: 10) {
+                HStack(alignment: .bottom) { Credit(); Spacer(); if !camera.follow { Button { camera.recenter() } label: { Round(icon: "location.fill") }.accessibilityLabel("Вернуться ко мне") } }.padding(.horizontal, 16)
+                if m.target != nil { TargetCard().padding(.horizontal, 12) }
+                VStack(alignment: .leading, spacing: 12) {
+                    Legend()
+                    Text(status).font(.system(size: 17, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                    if let fix { Button(fix) { m.retry() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white)) }
+                    Toggle(isOn: $m.testLayout) { Text("Тестовая раскладка").font(.system(size: 17, weight: .semibold)); Text("Все жанры и редкие ноты в двух минутах пешком").font(.system(size: 14)).foregroundStyle(.white.opacity(0.75)) }.tint(sun)
+                    Button("Побежали") { m.start() }.buttonStyle(Big(fill: sun))
+                    Button("Симуляция: кампус CMU") { m.startDemo() }.font(.system(size: 16, weight: .semibold)).foregroundStyle(.white.opacity(0.85)).frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .padding(.horizontal, 20).padding(.top, 18).frame(maxWidth: .infinity, alignment: .leading)
+                .background(night.clipShape(.rect(topLeadingRadius: 28, topTrailingRadius: 28)).ignoresSafeArea())
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panel = $0 + 34 }
             }
-            .padding(22).frame(maxWidth: .infinity, alignment: .leading).background(night.clipShape(.rect(topLeadingRadius: 28, topTrailingRadius: 28)).ignoresSafeArea())
         }
     }
     /// Что происходит прямо сейчас. Бежать можно в любом случае.
@@ -118,10 +72,42 @@ struct HomeView: View {
         case .loading: "Загружаю дорожки рядом. Можно уже бежать."
         case .noPaths: "На карте здесь нет дорожек. \(ahead)"
         case .offline: "Дорожки не загрузились: сервер карт не отвечает. Пробую снова каждые 15 секунд. \(ahead)"
-        case .ready: "Ноты лежат на дорожках и тихих улицах вокруг. Чем больше соберёшь, тем мощнее трек."
+        case .ready: "Собирай ноты: каждая ступень зазвучит в жанре дорожки, где ты её открыл."
         }
     }
     private var fix: String? { switch m.status { case .imprecise, .denied: "Открыть Настройки"; case .offline: "Загрузить дорожки сейчас"; default: nil } }
+}
+/// Цвета дорожек.
+struct Legend: View {
+    var body: some View { HStack(spacing: 8) { ForEach(Genre.allCases, id: \.self) { g in Text(g.title).font(.system(size: 15, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, minHeight: 32).background(g.color, in: .capsule) } } }
+}
+/// Что лежит в выбранной точке, сколько до неё и что она даст.
+struct TargetCard: View {
+    @Environment(RunModel.self) private var m
+    var body: some View {
+        let _ = m.seconds
+        if let t = m.target {
+            HStack(spacing: 14) {
+                Image(systemName: icon(t)).font(.system(size: 24, weight: .bold)).frame(width: 52, height: 52).background(tint(t), in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title(t)).font(.system(size: 19, weight: .heavy))
+                    Text(gives(t)).font(.system(size: 15, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                    Text("\(km(t.distance)), \(minutes(t.distance)) бегом").font(.system(size: 17, weight: .bold)).foregroundStyle(sun)
+                }
+                Spacer(minLength: 0)
+                Button { m.select(nil) } label: { Image(systemName: "xmark").font(.system(size: 18, weight: .bold)).frame(width: 48, height: 48).contentShape(.rect) }.accessibilityLabel("Закрыть")
+            }.foregroundStyle(.white).padding(.leading, 14).padding(.vertical, 12).background(night, in: .rect(cornerRadius: 24))
+        }
+    }
+    private func icon(_ t: RunModel.Target) -> String { switch t.pickup.kind { case .note: "music.note"; case .record: "opticaldisc.fill"; case .rare(let s): s.icon } }
+    private func tint(_ t: RunModel.Target) -> Color { if case .rare = t.pickup.kind { rareTint } else { t.pickup.genre.color } }
+    private func title(_ t: RunModel.Target) -> String { switch t.pickup.kind { case .note: "Нота, \(t.pickup.genre.title)"; case .record: "Пластинка, \(t.pickup.genre.title)"; case .rare(let s): "Редкая нота: \(s.name.lowercased())" } }
+    private func gives(_ t: RunModel.Target) -> String {
+        if let r = m.targetRare { return "Новый голос до конца пробежки. Исчезнет через \(countdown(r.expires - (m.run?.elapsed ?? 0)))" }
+        let next = Stage.next(m.score).map { ". До «\($0.name)» ещё \($0.left)" } ?? ""
+        return "+\(t.pickup.value * (m.run?.gain ?? 1)) к треку\(next)"
+    }
+    private func minutes(_ d: Double) -> String { let s = d / beginnerPace; return s < 60 ? "меньше минуты" : "\(Int((s / 60).rounded())) мин" }
 }
 struct Big: ButtonStyle {
     var fill: Color, ink = Color.black
@@ -130,45 +116,63 @@ struct Big: ButtonStyle {
 
 struct RunView: View {
     @Environment(RunModel.self) private var m
+    @State private var map = MapCamera()
+    @State private var panels = (top: CGFloat(0), bottom: CGFloat(0))
+    @State private var sure = false
     var body: some View {
         @Bindable var m = m
         ZStack {
-            if m.camera { WorldView(model: m).ignoresSafeArea() } else { RunMap(mode: .follow).ignoresSafeArea() }
-            
-            VStack(spacing: 0) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(Stage.title(m.score)).font(.wide(27, .heavy)).contentTransition(.numericText())
-                        Text(next).font(.system(size: 16, weight: .medium))
-                        Text("Дорожка: \(m.genre.title)").font(.system(size: 15, weight: .bold)).padding(.horizontal, 10).padding(.vertical, 5).background(m.genre.color, in: .capsule)
+            if m.camera { WorldView(model: m).ignoresSafeArea() } else { GameMap(mode: .run, camera: map, bottom: panels.bottom + 34, top: panels.top + 62).ignoresSafeArea() }
+            VStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Stage.title(m.score)).font(.wide(25, .heavy)).lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
+                        Text(next).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(m.genre.title).font(.system(size: 15, weight: .bold)).padding(.horizontal, 10).padding(.vertical, 4).background(m.genre.color, in: .capsule)
                     }
-                    Spacer()
+                    .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).background(night, in: .rect(cornerRadius: 24))
                     Button { withAnimation(.easeInOut(duration: 0.25)) { m.toggleCamera() } } label: {
-                        Group { if !m.camera { Label("Камера", systemImage: "camera.fill").labelStyle(.iconOnly).font(.system(size: 24)).frame(width: 64, height: 64).background(night) } else { RunMap(mode: .mini).frame(width: 112, height: 112).allowsHitTesting(false) } }
-                            .clipShape(.circle).overlay(Circle().stroke(.white, lineWidth: 2.5))
-                    }.accessibilityLabel(!m.camera ? "Показать камеру" : "Показать карту")
-                }
-                if let t = m.toast { Text(t).font(.wide(30, .black)).multilineTextAlignment(.center).padding(.top, 60).transition(.scale(scale: 0.8).combined(with: .opacity)) }
+                        VStack(spacing: 4) { Image(systemName: m.camera ? "map.fill" : "camera.fill").font(.system(size: 28, weight: .bold)); Text(m.camera ? "Карта" : "Камера").font(.system(size: 15, weight: .bold)) }
+                            .foregroundStyle(.black).frame(width: 88, height: 96).background(sun, in: .rect(cornerRadius: 24))
+                    }.buttonStyle(.plain)
+                }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panels.top = $0 }
+                if let t = m.toast { Text(t).font(.wide(21, .heavy)).multilineTextAlignment(.center).padding(.horizontal, 18).padding(.vertical, 12).background(night, in: .rect(cornerRadius: 20)).transition(.scale(scale: 0.9).combined(with: .opacity)) }
                 Spacer()
-                Pointer()
-                TrackBar(score: m.score, beat: m.beat).frame(height: 84).padding(.top, 14)
-                HStack(alignment: .lastTextBaseline) {
-                    Meter(); Spacer()
-                    Button("Финиш") { m.finish() }.font(.system(size: 17, weight: .semibold)).padding(.horizontal, 18).frame(minHeight: 46).background(night, in: .capsule).buttonStyle(.plain)
-                }.monospacedDigit().padding(.top, 10)
-                if m.isDemo { HStack { Text("\(Int(m.demoSpeed)) км/ч").monospacedDigit().frame(width: 66, alignment: .leading); Slider(value: $m.demoSpeed, in: 0...16, step: 1).tint(sun).accessibilityLabel("Скорость симуляции") }.font(.system(size: 15, weight: .medium)).padding(.horizontal, 14).padding(.vertical, 4).background(night.opacity(0.85), in: .capsule).padding(.top, 8) }
+                HStack(alignment: .bottom) {
+                    if !m.camera { Credit() }
+                    Spacer()
+                    if m.camera { Pointer(); Spacer() } else if !map.follow { Button { map.recenter() } label: { Round(icon: "location.fill") }.accessibilityLabel("Вернуться ко мне") }
+                }
+                VStack(spacing: 10) {
+                    if m.target != nil { TargetCard() }
+                    VStack(spacing: 8) {
+                        TrackBar(score: m.score, beat: m.beat).frame(height: 44)
+                        HStack(alignment: .center) {
+                            Meter(); Spacer(minLength: 8)
+                            Button(sure ? "Точно?" : "Финиш") { if sure { m.finish() } else { sure = true; Task { try? await Task.sleep(for: .seconds(3)); sure = false } } }
+                                .font(.system(size: 18, weight: .bold)).foregroundStyle(sure ? .black : .white).padding(.horizontal, 18).frame(minHeight: 54).background(sure ? sun : .white.opacity(0.16), in: .capsule).buttonStyle(.plain)
+                        }.monospacedDigit()
+                        if m.isDemo { HStack { Text("\(Int(m.demoSpeed)) км/ч").monospacedDigit().frame(width: 66, alignment: .leading); Slider(value: $m.demoSpeed, in: 0...16, step: 1).tint(sun).accessibilityLabel("Скорость симуляции") }.font(.system(size: 15, weight: .medium)) }
+                    }.padding(.horizontal, 16).padding(.vertical, 14).background(night, in: .rect(cornerRadius: 24))
+                }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panels.bottom = $0 }
             }
-            .shadow(color: .black.opacity(0.55), radius: 5).padding(.horizontal, 20).padding(.top, 8).animation(.spring(duration: 0.35), value: m.toast)
+            .padding(.horizontal, 12).padding(.top, 4).animation(.spring(duration: 0.35), value: m.toast)
         }.foregroundStyle(.white)
     }
     private var next: String {
-        guard let n = Stage.next(m.score) else { return "Собрано \(m.score). Это финал" }
+        guard let n = Stage.next(m.score) else { return "Собрано \(m.score)" }
         return "Ещё \(n.left) до «\(n.name)»"
     }
 }
 struct Meter: View {
     @Environment(RunModel.self) private var m
-    var body: some View { let _ = m.place; Text(km(m.run?.distance ?? 0)).font(.wide(30, .heavy)); Text(pace(m.speed)).font(.wide(18)).padding(.leading, 12) }
+    var body: some View {
+        let _ = m.place
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .lastTextBaseline, spacing: 12) { Text(countdown(Double(m.seconds))).font(.wide(28, .heavy)); Text(km(m.run?.distance ?? 0)).font(.wide(19)) }.lineLimit(1).minimumScaleFactor(0.7)
+            Text(m.bySteps ? "GPS слабый, считаю по шагам" : pace(m.speed)).font(.system(size: 17, weight: .semibold))
+        }
+    }
 }
 func km(_ d: Double) -> String { d < 1000 ? "\(Int(d)) м" : String(format: "%.2f км", d / 1000).replacingOccurrences(of: ".", with: ",") }
 func pace(_ v: Double) -> String { guard v > 0.7 else { return "–" }; let s = Int(1000 / v); return String(format: "%d:%02d /км", s / 60, s % 60) }
@@ -208,12 +212,13 @@ struct TrackBar: View {
 
 struct DoneView: View {
     @Environment(RunModel.self) private var m
+    @State private var camera = MapCamera()
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            RunMap(mode: .trail).clipShape(.rect(cornerRadius: 26))
-            Text(Stage.all[m.level].name).font(.wide(36, .black))
+            GameMap(mode: .trail, camera: camera).overlay(alignment: .bottomLeading) { Credit().padding(10) }.clipShape(.rect(cornerRadius: 26))
+            Text(Stage.title(m.score)).font(.wide(36, .black))
             Text(m.level == Stage.all.count - 1 ? "Ты разогнал трек до максимума." : "Досюда ты разогнал трек. Впереди ещё \(Stage.all.count - 1 - m.level) из \(Stage.all.count - 1) ступеней.").font(.system(size: 17)).fixedSize(horizontal: false, vertical: true)
-            HStack { stat(km(m.run?.distance ?? 0), "дистанция"); Spacer(); stat(time, "в движении"); Spacer(); stat("\(m.run?.notes ?? 0) + \(m.run?.records ?? 0)", "ноты и пластинки") }
+            HStack { stat(km(m.run?.distance ?? 0), "дистанция"); Spacer(); stat(time, "в движении"); Spacer(); stat("\(m.run?.notes ?? 0) + \(m.run?.records ?? 0) + \(m.run?.sounds.count ?? 0)", "ноты, пластинки, редкие") }
             TrackBar(score: m.score, beat: m.beat).frame(height: 64)
             Button(m.playingBack ? "Остановить" : "Слушать свой трек") { m.togglePlayback() }.buttonStyle(Big(fill: sun))
             Button("На карту") { m.home() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white))

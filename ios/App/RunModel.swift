@@ -14,7 +14,7 @@ import UIKit
 
     private(set) var phase = Phase.home
     private(set) var status = Status.locating
-    private(set) var network = PathNetwork.empty(origin: RunModel.campus)
+    private(set) var network = PathNetwork.empty(origin: RunModel.campus) { didSet { mapVersion += 1 } }
     /// Меняется каждый кадр, поэтому экраны перерисовываются по `place`, а не по нему.
     @ObservationIgnored private(set) var run: Run?
     private(set) var isDemo = false
@@ -28,6 +28,11 @@ import UIKit
     /// Жанр дорожки под ногами: в нём откроется следующий инструмент.
     private(set) var genre = Genre.lofi
     private(set) var toast: String?
+    /// Растёт, когда меняется загруженный участок карты.
+    private(set) var mapVersion = 0
+    /// Нота, на которую нажали: путь к ней нарисован на карте.
+    struct Target { let pickup: Pickup; var route: [P2], distance: Double }
+    private(set) var target: Target?
     /// Секунды пробежки: часы на экране и таймеры редких нот идут и на стоянке.
     private(set) var seconds = 0
     /// Ошибка GPS в метрах, `nil`, пока точек нет.
@@ -62,6 +67,7 @@ import UIKit
     @ObservationIgnored private var steps = (cadence: 0.0, at: -100.0)
     @ObservationIgnored private var knownRares: Set<Int> = []
     @ObservationIgnored private var warp = 1
+    @ObservationIgnored private var routedAt = 0.0
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     // Где мы и что загружено.
@@ -124,7 +130,7 @@ import UIKit
         if [.denied, .imprecise].contains(status) { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
         else { loaded = nil; loadTask?.cancel(); loadTask = nil; loadIfNeeded() }
     }
-    private func rebuild(at p: P2) { run = Run(network: network, seed: seed, start: p, test: testLayout); here = p; place = p; track = GroundTrack(at: p) }
+    private func rebuild(at p: P2) { run = Run(network: network, seed: seed, start: p, test: testLayout); here = p; place = p; track = GroundTrack(at: p); target = nil }
 
     private func located(at g: GeoPoint, accuracy a: Double) {
         accuracy = a
@@ -221,7 +227,7 @@ import UIKit
     }
     private func begin() {
         aligner = Aligner(); drive = Drive(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; lastPing = 0
-        level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; camera = false; playingBack = false; warp = 1
+        target = nil; level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; camera = false; playingBack = false; warp = 1
         let s = Synth(sampleRate: audio.sampleRate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970)); synth = s; audio.play(s)
         phase = .running; UIApplication.shared.isIdleTimerDisabled = true; lastStep = CACurrentMediaTime()
         timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
@@ -268,6 +274,7 @@ import UIKit
         if clock - lastUI > 0.1 * Double(warp) {
             lastUI = clock; place = here; score = run?.score ?? 0; speed = track.speed; accuracy = track.accuracy; bySteps = track.bySteps
             if let g = run?.genre, g != genre { genre = g }
+            if let t = target, clock - routedAt > 1.5 { select(t.pickup) }
             if seconds != Int(run?.elapsed ?? 0) { seconds = Int(run?.elapsed ?? 0) }
             let lv = Stage.level(score); if lv != level { level = lv; say("\(Stage.all[lv].name): \(genre.title)"); UINotificationFeedbackGenerator().notificationOccurred(.success) }
         }
@@ -295,6 +302,17 @@ import UIKit
         for r in run?.visibleRares ?? [] where !knownRares.contains(r.id) { knownRares.insert(r.id); say("Рядом редкая нота: \(r.sound.name)") }
         if clock - lastPing > 1.6, v > 0.4, let t = nearest() { lastPing = clock; synth?.ping(pan: pan(to: t.position), near: max(0, 1 - simd_distance(t.position, here) / 60)) }
     }
+    /// Нажали на ноту: строим к ней путь по дорожкам. `nil` снимает выбор.
+    func select(_ p: Pickup?) {
+        guard let p, let run, run.pickups[p.id] != nil || run.visibleRares.contains(where: { $0.id == p.id }) else { target = nil; return }
+        let way = network.reach(from: here), straight = simd_distance(here, p.position)
+        // Нота свободного режима лежит вне дорожек, к ней ведём напрямик.
+        if let d = way.distance(to: p.position), d < straight * 4 + 60 { target = Target(pickup: p, route: way.route(to: p.position), distance: d) }
+        else { target = Target(pickup: p, route: [here, p.position], distance: straight) }
+        routedAt = clock
+    }
+    /// Редкая нота, если выбрана она.
+    var targetRare: Rare? { run?.visibleRares.first { $0.id == target?.pickup.id } }
     /// Фаза доли 0...1 для анимации.
     func beat() -> Double { phase == .running || playingBack ? synth?.beat.phase ?? 1 : 1 }
     private func collected(_ p: Pickup) {
