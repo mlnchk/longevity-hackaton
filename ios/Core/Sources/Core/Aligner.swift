@@ -7,10 +7,15 @@ import simd
 /// метров, зато человек почти всегда идёт вдоль дорожки. Поэтому пробуем приложить пройденный след к каждой дорожке
 /// рядом в обе стороны, а ещё - идти мимо дорожек, и сравниваем, как варианты сходятся с GPS, курсом и компасом.
 /// Ворота показываем, когда один вариант явно лучше остальных: до этого `ready` ложно.
+/// Показанному потом не верим на слово: его судят те же данные, что и новые варианты, и проигравшее меняется.
 public struct Aligner: Sendable {
     /// Мир AR на карте: точка AR `pivot` лежит в `at`, поворот `angle`.
     struct Fit: Sendable { var angle: Double, at: P2; var cost = 0.0, spread = 1.0, onPath = false }
-    private struct Fix { var ar: P2, map: P2, accuracy: Double, n: Double, course: Double?, heading: Double, at: Double, time: Double }
+    private struct Fix {
+        var ar: P2, map: P2, accuracy: Double, seen: Bool, n: Double, course: Double?, heading: Double, at: Double, time: Double
+        /// Повторные точки одного источника точнее его не делают: общая ошибка от усреднения не тает.
+        var weight: Double { 1 / (accuracy * accuracy) }
+    }
     private struct Edge { let a: P2, dir: P2, length: Double, angle: Double, loose: Double, handicap: Double }
 
     // Чем меряем уверенность.
@@ -18,12 +23,18 @@ public struct Aligner: Sendable {
     static let margin = 1.2
     /// Неуверенность поворота, при которой ворота в 15 м съезжают меньше чем на 2 м.
     static let steady = 7.5 * .pi / 180
+    /// Показанное хуже лучшего варианта настолько, что держаться за него нельзя.
+    static let wrong = 2.0
 
     private var trail: [P2] = [], fixes: [Fix] = [], edges: [Edge] = [], edgesAt: P2?
     private var travelled = 0.0, clock = 0.0, lastAR: P2?, solvedAt = -1.0
     /// Поворот с прошлого раза: ARKit терял место, но север мы уже знаем.
     private var known: Double?
-    private var guess: P2?, goal: Fit?, sure = false, doubt = 0
+    private var guess: P2?, goal: Fit?, sure = false
+    /// Где началось сомнение в показанном и сколько раз подряд оно подтвердилось.
+    private var doubt: (from: Double, count: Int)?
+    /// Поворот мира AR по компасу телефона: по каждому метру пути сумма единичных векторов и их число.
+    private var compass: [(at: Double, sum: P2, n: Double)] = []
     private var pivot = P2.zero
 
     /// То, что видно на экране. До `ready` это только догадка.
@@ -37,7 +48,9 @@ public struct Aligner: Sendable {
     /// Для журнала: неуверенность поворота в градусах и отрыв лучшего варианта.
     public private(set) var spread = 180.0, lead = 0.0
     /// Последняя точка GPS, которую услышало совмещение, и её номер. Для журнала.
-    public private(set) var heard: (count: Int, map: P2, accuracy: Double, course: Double?) = (0, .zero, 0, nil)
+    public private(set) var heard: (count: Int, map: P2, accuracy: Double, course: Double?, seen: Bool) = (0, .zero, 0, nil, false)
+    /// Во сколько (в логарифме) показанное хуже лучшего варианта. Для журнала.
+    public private(set) var worse = 0.0
     public init() {}
 
     private static func rot(_ p: P2, _ a: Double) -> P2 { P2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a)) }
@@ -51,7 +64,8 @@ public struct Aligner: Sendable {
         clock += dt
         if let l = lastAR {
             let d = simd_distance(ar, l)
-            if d > 3 { restart(at: toMap(l), ar: ar) } else { travelled += d }
+            // После скачка мир мог и повернуться, поэтому компас слушаем заново.
+            if d > 3 { compass = []; restart(at: toMap(l), ar: ar) } else { travelled += d }
         }
         lastAR = ar
         if trail.last.map({ simd_distance($0, ar) >= 0.5 }) ?? true { trail.append(ar); if trail.count > 90 { trail.removeFirst() } }
@@ -66,7 +80,7 @@ public struct Aligner: Sendable {
     public mutating func resume(at map: P2, ar: P2) { if ready || known != nil { restart(at: map, ar: ar) }; lastAR = ar }
     private mutating func restart(at map: P2, ar: P2) {
         if ready { known = angle; epoch += 1 }
-        trail = []; fixes = []; goal = nil; ready = false; travelled = 0; solvedAt = 0; progress = 0; guess = map; doubt = 0
+        trail = []; fixes = []; goal = nil; ready = false; travelled = 0; solvedAt = 0; progress = 0; guess = map; doubt = nil
         angle = known ?? angle; shift = map - Self.rot(ar, angle)
     }
     /// Где бегун по мнению карты. Пока совмещения нет, это только догадка для стрелок.
@@ -75,17 +89,34 @@ public struct Aligner: Sendable {
         guess = map; angle = goal?.angle ?? known ?? 0; shift = map - Self.rot(ar, angle)
     }
 
-    /// Точка GPS в метрах карты.
-    public mutating func fix(_ gps: P2, accuracy: Double, course: Double?, network: PathNetwork?) {
-        heard = (heard.count + 1, gps, accuracy, course)
+    /// Компас телефона: на сколько повёрнут мир AR, если ему верить. Север самого ARKit бывает неверен на все 100°.
+    public mutating func north(_ offset: Double) {
+        let v = P2(cos(offset), sin(offset))
+        if let l = compass.last, travelled - l.at < 1 { let k = min(1, 40 / l.n); compass[compass.count - 1] = (l.at, l.sum * k + v, l.n * k + 1); return }
+        compass.append((travelled, v, 1)); compass.removeAll { travelled - $0.at > 40 }
+        // Мир ARKit повернулся на ходу: прежний след и точки сняты в другом мире и только мешают.
+        let now = Self.mean(compass.filter { travelled - $0.at < 6 }), old = Self.mean(compass.filter { travelled - $0.at >= 7 })
+        if compass.count > 14, let now, let old, abs(angleDiff(now, old)) > 0.28 {
+            compass.removeAll { travelled - $0.at >= 6 }; trail.removeFirst(max(0, trail.count - 12)); fixes.removeAll { travelled - $0.at > 6 }; known = nil
+        }
+    }
+    private static func mean(_ v: [(at: Double, sum: P2, n: Double)]) -> Double? {
+        let n = v.reduce(0) { $0 + $1.n }, m = v.reduce(P2.zero) { $0 + $1.sum }; return n >= 4 && simd_length(m) > n * 0.5 ? atan2(m.y, m.x) : nil
+    }
+    private var north: Double? { Self.mean(compass) }
+
+    /// Точка GPS в метрах карты. `seen` - место узнала камера по домам вокруг, а не спутники.
+    public mutating func fix(_ gps: P2, accuracy: Double, course: Double?, network: PathNetwork?, seen: Bool = false) {
+        heard = (heard.count + 1, gps, accuracy, course, seen)
         guard let ar = lastAR, accuracy < 65 else { return }
         // Направление хода в мире AR за последние пару метров: с ним сравниваем курс GPS.
         let back = trail.last { simd_distance($0, ar) > 1.5 }, heading = back.map { atan2(ar.y - $0.y, ar.x - $0.x) } ?? 0
-        if var l = fixes.last, simd_distance(l.ar, ar) < 0.8 {
-            // Стоим: точки усредняем, иначе стоянка перевесит весь путь.
-            l.map += (gps - l.map) / (l.n + 1); l.n = min(20, l.n + 1); l.accuracy = min(l.accuracy, accuracy); l.time = clock; fixes[fixes.count - 1] = l
-        } else { fixes.append(Fix(ar: ar, map: gps, accuracy: accuracy, n: 1, course: back == nil ? nil : course, heading: heading, at: travelled, time: clock)) }
-        fixes.removeAll { travelled - $0.at > 90 }; if fixes.count > 60 { fixes.removeFirst() }
+        // Стоим: точки усредняем, иначе стоянка перевесит весь путь. Точки спутников и камеры не смешиваем: они расходятся на 10 м.
+        if let i = fixes.lastIndex(where: { $0.seen == seen }), i >= fixes.count - 2, simd_distance(fixes[i].ar, ar) < 0.8 {
+            var l = fixes[i]; let w = 1 / (accuracy * accuracy), W = l.weight * l.n
+            l.map += (gps - l.map) * (w / (W + w)); l.accuracy = ((l.n + 1) / (W + w)).squareRoot(); l.n = min(20, l.n + 1); l.time = clock; fixes[i] = l
+        } else { fixes.append(Fix(ar: ar, map: gps, accuracy: accuracy, seen: seen, n: 1, course: back == nil ? nil : course, heading: heading, at: travelled, time: clock)) }
+        fixes.removeAll { travelled - $0.at > 60 }; if fixes.count > 60 { fixes.removeFirst() }
         look(around: gps, reach: max(25, accuracy * 1.5), network)
         solve()
     }
@@ -121,10 +152,11 @@ public struct Aligner: Sendable {
         guard pts.count >= 2 else { return }
         let span = simd_distance(trail.first!, ar), length = min(travelled, Double(trail.count) * 0.5)
         // Где бегун сейчас, если верить только GPS.
-        let W = fixes.reduce(0) { $0 + $1.n / ($1.accuracy * $1.accuracy) }
+        let W = fixes.reduce(0) { $0 + $1.weight }
         var starts: [Fit] = []
-        for a in [goal?.angle, known, 0].compactMap({ $0 }) {
-            let c = fixes.reduce(P2.zero) { $0 + ($1.map + Self.rot(ar - $1.ar, a)) * ($1.n / ($1.accuracy * $1.accuracy)) } / W
+        if let k = known, let n = north, abs(angleDiff(k, n)) > 0.7 { known = nil }
+        for a in [goal?.angle, known, north ?? 0].compactMap({ $0 }) {
+            let c = fixes.reduce(P2.zero) { $0 + ($1.map + Self.rot(ar - $1.ar, a)) * ($1.weight) } / W
             starts.append(Fit(angle: a, at: c))
         }
         // Поворот прямо из смещения GPS.
@@ -134,7 +166,7 @@ public struct Aligner: Sendable {
         for e in edges {
             for flip in [0.0, .pi] {
                 let a = e.angle + flip - atan2(ahead.y, ahead.x)
-                let c = fixes.reduce(P2.zero) { $0 + ($1.map + Self.rot(ar - $1.ar, a)) * ($1.n / ($1.accuracy * $1.accuracy)) } / W
+                let c = fixes.reduce(P2.zero) { $0 + ($1.map + Self.rot(ar - $1.ar, a)) * ($1.weight) } / W
                 let q = e.a + e.dir * min(e.length, max(0, simd_dot(c - e.a, e.dir)))
                 guard simd_distance(q, c) < max(12, f.accuracy * 1.6) else { continue }
                 if starts.contains(where: { abs(angleDiff($0.angle, a)) < 0.12 && simd_distance($0.at, q) < 1.5 }) { continue }
@@ -149,6 +181,8 @@ public struct Aligner: Sendable {
         let side = Self.rot(ahead, best.angle), across = P2(-side.y, side.x)
         let rival = fits.first { abs(angleDiff($0.angle, best.angle)) > 0.17 || abs(simd_dot($0.at - best.at, across)) > 5 }
         lead = (rival?.cost ?? best.cost + 20) - best.cost; spread = best.spread * 180 / .pi
+        // Показанное судим теми же данными. Мелкий отступ доедет сам, поэтому место берём без придирки к паре метров.
+        if ready { let s = Fit(angle: angle, at: toMap(ar)); worse = max(0, min(refine(s, pts, paths: true, steps: 0).cost, refine(s, pts, paths: false, steps: 0).cost) - best.cost) } else { worse = 0 }
         judge(best, across: across, span: span, length: length)
     }
 
@@ -156,34 +190,37 @@ public struct Aligner: Sendable {
     private mutating func judge(_ best: Fit, across: P2, span: Double, length: Double) {
         // Чем дольше человек идёт, тем меньше просим: совсем без ворот хуже, чем с воротами на полосу в стороне.
         let ease = max(0, min(1, (length - 12) / 14)), need = Self.margin * (1 - ease), steady = Self.steady * (1 + ease)
-        sure = span > 2.8 && best.spread < steady && lead > need && (best.onPath || length > 14) || length > 32 && best.spread < 0.3
+        // Камера узнала место: ждать подтверждения дорожкой незачем.
+        let anchored = fixes.suffix(6).filter(\.seen).count >= 3
+        sure = span > 2.8 && best.spread < steady && lead > need && (best.onPath || length > (anchored ? 6 : 14)) || length > 32 && best.spread < 0.3
         if ready {
             goal = goal ?? best
-            guard sure, let ar = lastAR else { return }
+            guard let ar = lastAR else { return }
             let off = best.at - toMap(ar), far = max(abs(simd_dot(off, across)), simd_length(off) / 3), turn = abs(angleDiff(best.angle, angle))
             // Мимо дорожек место знает только GPS: ради его метров мир не пересобираем.
-            if far > (best.onPath ? 3 : 8) || turn > 8 * .pi / 180 {
-                // Одна странная точка GPS мир не сдвигает: ошибка должна подтвердиться.
-                doubt += 1
-                if doubt >= 5, lead > 1.4 { angle = best.angle; shift = best.at - Self.rot(ar, angle); goal = best; doubt = 0; epoch += 1 }
-            } else { doubt = 0; goal = best }
+            guard far > (best.onPath || anchored ? 3 : 8) || turn > 8 * .pi / 180 else { doubt = nil; if sure { goal = best }; return }
+            // Показанное ненамного хуже лучшего: это спор двух дорожек, а не ошибка.
+            guard worse > Self.wrong, best.spread < 0.2 else { doubt = nil; return }
+            // Одна странная точка GPS мир не сдвигает: ошибка должна держаться, пока человек идёт.
+            let d = doubt ?? (travelled, 0); doubt = (d.from, d.count + 1)
+            if travelled - d.from > (worse > 4 * Self.wrong ? 3 : 7), d.count >= 4, lead > 0.7 { angle = best.angle; shift = best.at - Self.rot(ar, angle); goal = best; doubt = nil; epoch += 1 }
         } else {
             goal = best
             progress = max(progress, min(0.95, 0.5 * min(1, span / 5) + 0.25 * min(1, Self.steady / max(best.spread, 0.01)) + 0.25 * min(1, max(0, lead) / Self.margin)))
-            if sure, let ar = lastAR { angle = best.angle; shift = best.at - Self.rot(ar, angle); ready = true; progress = 1; doubt = 0 }
+            if sure, let ar = lastAR { angle = best.angle; shift = best.at - Self.rot(ar, angle); ready = true; progress = 1; doubt = nil }
         }
     }
 
     /// Прикладывает след к дорожкам и GPS, начиная с `f`: поворот вокруг бегуна и его место на карте.
-    private func refine(_ start: Fit, _ pts: [(p: P2, t: P2)], paths: Bool) -> Fit {
+    private func refine(_ start: Fit, _ pts: [(p: P2, t: P2)], paths: Bool, steps: Int = 5) -> Fit {
         var f = start
-        let W = fixes.reduce(0) { $0 + $1.n / ($1.accuracy * $1.accuracy) }
-        let ma = fixes.reduce(P2.zero) { $0 + $1.ar * ($1.n / ($1.accuracy * $1.accuracy)) } / W, mm = fixes.reduce(P2.zero) { $0 + $1.map * ($1.n / ($1.accuracy * $1.accuracy)) } / W
-        let acc = (fixes.reduce(0) { $0 + $1.n } / W).squareRoot(), far = 1 / pow(max(2.5, acc * 0.7), 2)
+        let W = fixes.reduce(0) { $0 + $1.weight }
+        let ma = fixes.reduce(P2.zero) { $0 + $1.ar * ($1.weight) } / W, mm = fixes.reduce(P2.zero) { $0 + $1.map * ($1.weight) } / W
+        let acc = (Double(fixes.count) / W).squareRoot(), far = 1 / pow(max(2.5, acc * 0.7), 2)
         // GPS плывёт медленно: за несколько секунд его смещение почти верно, за минуту ошибка как у отдельной точки.
-        let T = max(1, clock - fixes[0].time + 1), base = max(1, min(0.3 * acc * T.squareRoot(), 1.2 * acc)), rel = 6 / (Double(fixes.count) * base * base)
+        let T = max(1, clock - fixes[0].time + 1), base = max(1, min(0.3 * acc * T.squareRoot(), 1.2 * acc)), rel = 6 / (base * base)
         var H = simd_double3x3(), cost = 0.0, seen = 0.0
-        for step in 0..<6 {
+        for step in 0...steps {
             H = simd_double3x3(0); var g = SIMD3<Double>.zero; cost = 0; seen = 0
             func add(_ j: SIMD3<Double>, _ r: Double, _ w: Double, pull: Double = 1) { cost += 0.5 * w * r * r; let w = w * pull; g += j * (w * r); H += simd_double3x3(j * (w * j.x), j * (w * j.y), j * (w * j.z)) }
             // На дорожке поворот задаёт она сама, а курс и компас только выбирают между вариантами: иначе лживый компас тянет на себя.
@@ -192,13 +229,14 @@ public struct Aligner: Sendable {
             func turned(_ p: P2) -> (m: P2, d: P2) { let v = Self.rot(p - pivot, f.angle); return (v + f.at, P2(-v.y, v.x)) }
             let c = turned(ma), r0 = c.m - mm
             add([c.d.x, 1, 0], r0.x, far); add([c.d.y, 0, 1], r0.y, far)
-            if fixes.count > 1 { for x in fixes { let q = turned(x.ar), r = q.m - c.m - (x.map - mm), d = q.d - c.d; add([d.x, 0, 0], r.x, rel); add([d.y, 0, 0], r.y, rel) } }
+            if fixes.count > 1 { for x in fixes { let q = turned(x.ar), r = q.m - c.m - (x.map - mm), d = q.d - c.d; let w = rel * x.weight / W; add([d.x, 0, 0], r.x, w); add([d.y, 0, 0], r.y, w) } }
             // Курс GPS: на ходу верен градусов до двадцати.
             var k = 0.0; for x in fixes.suffix(8) where x.course != nil { k += 1 }
             for x in fixes.suffix(8) { if let v = x.course { let r = angleDiff(x.heading + f.angle, v), s = 0.3, w = min(1, 2.5 / k) / (s * s) / (1 + r * r / 0.6); add([1, 0, 0], r, w, pull: pull) } }
             // Компас: на 10-20 градусов врёт запросто, на 60 - бывает, задом наперёд - почти никогда.
-            if let old = ready ? angle : known { let r = angleDiff(f.angle, old), s = ready ? 0.15 : 0.09; add([1, 0, 0], r, 1 / (s * s) / (1 + r * r / 0.25)) }
-            else { let r = angleDiff(f.angle, 0), w = 2 / (0.35 * 0.35 + r * r); H[0][0] += (w + 0.7) * 0.05; g.x += (w + 0.7) * r * 0.05; cost += log(1 + r * r / (0.35 * 0.35)) + 0.35 * r * r }
+            // Показанный поворот здесь не участвует: иначе ошибка подтверждала бы сама себя.
+            do { let r = angleDiff(f.angle, north ?? 0), v = north == nil ? 0.35 : 0.25, q = north == nil ? 0.15 : 0.5, w = 2 / (v * v + r * r) + 2 * q; H[0][0] += w * 0.05; g.x += w * r * 0.05; cost += log(1 + r * r / (v * v)) + q * r * r }
+            if let known, !ready { let r = angleDiff(f.angle, known), s = 0.09; add([1, 0, 0], r, 1 / (s * s) / (1 + r * r / 0.05)) }
             if paths {
                 // След вдоль дорожки: общий отступ вбок дешёвый, а расхождение по направлению дорогое.
                 var hits: [(j: SIMD3<Double>, r: Double, w: Double, loose: Double)] = [], miss = 0.0
@@ -221,7 +259,7 @@ public struct Aligner: Sendable {
                 }
                 cost += miss * 0.6 + 0.12 * hits.reduce(0) { $0 + ($1.loose - 1.3) } / Double(max(1, hits.count)); seen = Double(hits.count) / Double(pts.count)
             } else { cost += 2.4 + 0.2 * Double(pts.count) }
-            if step == 5 { break }
+            if step == steps { break }
             var A = H; for i in 0..<3 { A[i][i] += 1e-6 }
             let d = A.inverse * g; f.angle -= max(-0.35, min(0.35, d.x)); f.at -= P2(d.y, d.z)
         }

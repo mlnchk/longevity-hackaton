@@ -23,7 +23,7 @@ import CoreLocation
         super.init()
         compass.delegate = self; compass.headingFilter = 2; compass.startUpdatingHeading()
         note(UIDevice.current.systemName + " " + UIDevice.current.systemVersion)
-        for f in ARWorldTrackingConfiguration.supportedVideoFormats { note("формат \(f.captureDeviceType.rawValue) \(Int(f.imageResolution.width))×\(Int(f.imageResolution.height)) \(f.framesPerSecond) к/с") }
+        for f in ARWorldTrackingConfiguration.supportedVideoFormats { note("format \(f.captureDeviceType.rawValue) \(Int(f.imageResolution.width))×\(Int(f.imageResolution.height)) \(f.framesPerSecond) fps") }
     }
     func stop() { compass.stopUpdatingHeading(); let f = file; queue.async { try? f.close() } }
     func note(_ t: String) { var r = ArRecord(t: now); r.note = t; put(r) }
@@ -34,11 +34,11 @@ import CoreLocation
         if m.mapVersion != map || simd_distance(m.here, mapped) > 400 { map = m.mapVersion; mapped = m.here; put(.map(m.network, around: m.here, radius: 700, t: t)) }
         if al.heard.count != heard {
             heard = al.heard.count
-            if heard > 0 { var r = ArRecord(t: t); r.gps = [al.heard.map.x, al.heard.map.y, al.heard.accuracy]; r.course = al.heard.course; put(r) }
+            if heard > 0 { var r = ArRecord(t: t); r.gps = [al.heard.map.x, al.heard.map.y, al.heard.accuracy]; r.course = al.heard.course; r.seen = al.heard.seen; put(r) }
         }
         if t - posed > 0.095 { posed = t; var r = ArRecord(t: t); r.pose = [ar.x, ar.y, heading, height]; if !ok { r.lost = true }; put(r) }
         if al.ready != shown || al.epoch != epoch || t - judged > 1 { shown = al.ready; epoch = al.epoch; judged = t; put(.fit(al, t: t)) }
-        if m.trackingIssue != issue { issue = m.trackingIssue; note(issue ?? "трекинг в порядке") }
+        if m.trackingIssue != issue { issue = m.trackingIssue; note(issue ?? "tracking ok") }
     }
     private func put(_ r: ArRecord) {
         let f = file
