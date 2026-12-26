@@ -39,7 +39,7 @@ public struct MovementMeter: Sendable {
         let line = slow + (top - slow) * 0.35
         if a > line, !above, top > 0.12, clock - lastStep > 0.24 {
             above = true; let gap = clock - lastStep; lastStep = clock
-            if gap < 1.6 { gaps.append(gap); if gaps.count > 8 { gaps.removeFirst() } } else { gaps = [] }
+            if gap < 1.6 { gaps.append(gap); if gaps.count > 12 { gaps.removeFirst() } } else { gaps = [] }
         } else if a < slow { above = false }
     }
 
@@ -65,7 +65,7 @@ public struct MovementMeter: Sendable {
             // Пропущенный удар даёт двойной промежуток: сравниваем с серединой, а не со средним.
             let mid = gaps.sorted()[gaps.count / 2], miss = gaps.map { abs($0 / mid - 1) }.reduce(0, +) / Double(gaps.count)
             // Разброс промежутков до 15 % - обычный бег, от 40 % - шаг сбился.
-            even = 1 - min(1, max(0, (miss - 0.06) / 0.18))
+            even = 1 - min(1, max(0, (miss - 0.06) / 0.12))
         }
         movement.steadiness += (even - movement.steadiness) * (1 - exp(-dt / 1.5))
     }
