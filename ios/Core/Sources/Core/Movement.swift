@@ -64,7 +64,8 @@ public struct MovementMeter: Sendable {
         if felt, drive.gait != .standing, gaps.count >= 5 {
             // Пропущенный удар даёт двойной промежуток: сравниваем с серединой, а не со средним.
             let mid = gaps.sorted()[gaps.count / 2], miss = gaps.map { abs($0 / mid - 1) }.reduce(0, +) / Double(gaps.count)
-            even = 1 - min(1, max(0, (miss - 0.08) / 0.3))
+            // Разброс промежутков до 15 % - обычный бег, от 40 % - шаг сбился.
+            even = 1 - min(1, max(0, (miss - 0.06) / 0.18))
         }
         movement.steadiness += (even - movement.steadiness) * (1 - exp(-dt / 1.5))
     }
