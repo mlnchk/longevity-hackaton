@@ -133,10 +133,7 @@ struct OnboardingView: View {
             Flow(gap: 8) {
                 ForEach(Genre.allCases, id: \.self) { t in
                     let on = o.taste == t
-                    Button { o.pick(t) } label: {
-                        HStack(spacing: 8) { Circle().fill(on ? .black : t.color).frame(width: 10, height: 10); Text(t.title).font(.body.weight(.bold)) }
-                            .foregroundStyle(on ? .black : .white).padding(.horizontal, 14).frame(minHeight: 46).background(on ? t.color : .white.opacity(0.12), in: .capsule)
-                    }.buttonStyle(Press()).accessibilityAddTraits(on ? .isSelected : [])
+                    GenreChip(genre: t, title: t.title, on: on, ink: on ? .black : .white, fill: on ? t.color : .white.opacity(0.12), off: "circle.fill", offInk: t.color, font: .body.weight(.bold)) { o.pick(t) }
                 }
             }.transition(.opacity)
         }
