@@ -8,10 +8,11 @@ import Core
 // Между отметками `moves` скорость и каденс меняются плавно. `shake` - размах ускорения в g, `uneven` - насколько гуляет длина шага, 0...1.
 // Есть `voice` или `microphone`, список {"from": 5, "to": 9}, - рядом ляжет <выход>-bed.wav: та же музыка, как она звучит под голосом.
 // `buttons`: темп подставляется вместо датчиков, как кнопками на экране бега.
+// У арки `expected` - когда игра её ждёт: до этого нарастание, а в `at` дроп. `turns` - когда бегун свернул, и дропа нет.
 // Скорость и шагомер отстают на три секунды, как на телефоне.
 struct Scene: Decodable {
     struct Move: Decodable { let at: Double, speed: Double, cadence: Double, shake: Double, uneven: Double }
-    struct Arch: Decodable { let at: Double, genre: Genre, rare: Bool? }
+    struct Arch: Decodable { let at: Double, genre: Genre, rare: Bool?, expected: Double?, turns: Double? }
     let seed: UInt64, genre: Genre, seconds: Double, moves: [Move], arches: [Arch], voice: [Span]?, microphone: [Span]?, buttons: Bool?
     struct Span: Decodable { let from: Double, to: Double }
     func move(at t: Double) -> Move {
@@ -31,7 +32,7 @@ let format = AVAudioFormat(standardFormatWithSampleRate: player.rate, channels: 
 let file = try AVAudioFile(forWriting: out, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: player.rate, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false])
 let block = 1024, buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(block))!
 var arches = scene.arches.sorted { $0.at < $1.at }[...], frame = 0, passed = 0, meter = MovementMeter(), random = SeededRandom(scene.seed)
-var step = 0.0, gap = 0.5, moves: [[String: Any]] = [], noted = -1
+var step = 0.0, gap = 0.5, moves: [[String: Any]] = [], noted = -1, asked = -1
 while Double(frame) < scene.seconds * player.rate {
     let now = Double(frame) / player.rate, dt = Double(block) / player.rate, m = scene.move(at: now)
     // Шаг - всплеск ускорения. Сбитый шаг приходит то раньше, то позже.
@@ -39,7 +40,11 @@ while Double(frame) < scene.seconds * player.rate {
     meter.shake(m.shake * (m.cadence > 0 ? 0.4 + 2.2 * exp(-step * 9) : 1), 0, 0, dt: dt)
     if scene.buttons == true { meter.simulate(cadence: m.cadence) }
     let late = scene.move(at: max(0, now - 3)); meter.update(speed: late.speed, cadence: late.cadence, dt: dt); player.move(meter.movement)
-    if let g = arches.first, g.at <= now { arches.removeFirst(); passed += 1; player.arch(id: passed * 7919 + 13, genre: g.genre, rare: g.rare ?? false) }
+    if let g = arches.first, let e = g.expected, Int(now * 4) != asked { asked = Int(now * 4); player.approach(now < (g.turns ?? .infinity) && e - now < 40 && m.speed > 0.3 ? max(0, e - now) : nil, genre: g.genre) }
+    if let g = arches.first, g.at <= now {
+        arches.removeFirst(); passed += 1; let id = passed * 7919 + 13
+        if g.expected == nil { player.arch(id: id, genre: g.genre, rare: g.rare ?? false) } else if g.turns == nil { player.arch(id: id, genre: g.genre) } else { player.approach(nil, genre: nil) }
+    }
     if Int(now) != noted { noted = Int(now); let x = meter.movement; moves.append(["at": noted, "gait": "\(x.gait)", "energy": x.energy, "cadence": x.cadence, "trend": "\(x.trend)", "steadiness": x.steadiness]) }
     player.render(left: buffer.floatChannelData![0], right: buffer.floatChannelData![1], frames: block); buffer.frameLength = AVAudioFrameCount(block)
     try file.write(from: buffer); frame += block
@@ -49,7 +54,7 @@ let tracks = try StemLibrary(json: Data(contentsOf: URL(fileURLWithPath: args[1]
 let beats = player.history.map { b -> [String: Any] in
     ["at": Double(b.frame) / player.rate, "track": tracks[b.beat.track].id, "part": tracks[b.beat.track].parts[b.beat.part].name, "beat": b.beat.beat, "join": b.beat.join, "levels": b.beat.levels, "bpm": b.beat.bpm,
      "spots": b.beat.spots.map { ["track": tracks[$0.track].id, "beat": $0.beat, "fresh": $0.fresh] as [String: Any] }, "lead": b.beat.leadName ?? "", "state": "\(b.beat.state)", "groove": b.beat.groove,
-     "bright": b.beat.tone.bright, "tops": b.beat.tone.tops, "drive": b.beat.tone.drive, "rise": b.beat.tone.rise]
+     "bright": b.beat.tone.bright, "tops": b.beat.tone.tops, "drive": b.beat.tone.drive, "rise": b.beat.tone.rise, "roll": b.beat.roll, "drop": b.beat.drop ?? 0]
 }
 try JSONSerialization.data(withJSONObject: ["arches": scene.arches.map(\.at), "beats": beats, "moves": moves], options: [.sortedKeys]).write(to: out.deletingPathExtension().appendingPathExtension("json"))
 if player.trouble.failures > 0 { print("Не прочиталось кусков: \(player.trouble.failures)"); exit(1) }

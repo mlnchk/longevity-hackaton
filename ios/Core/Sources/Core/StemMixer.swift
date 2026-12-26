@@ -39,13 +39,18 @@ public final class StemMixer {
         /// Кадр выхода, с которого голос вступает или уходит, и длина ухода.
         let entered: Int
         var left: (at: Int, length: Double)?
+        /// Громкость, с которой голос застал дроп: уходит с ней, а не с новой.
+        var held: Double?
     }
+    /// Кадры внутри доли, на которых ровный бит бьёт ещё раз.
+    private var hits: [Int] = []
 
     public func render(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, frames: Int) {
         var done = 0
         while done < frames {
             if frame == end { step() }
-            let n = min(frames - done, end - frame, Self.block)
+            if frame == hits.first { hits.removeFirst(); strike() }
+            let n = min(frames - done, end - frame, Self.block, (hits.first ?? .max) - frame)
             for b in buses { vDSP_vclr(b, 1, vDSP_Length(n)) }
             for i in tails.indices { mix(&tails[i], n) }
             for i in live.indices where live[i] != nil { mix(&live[i]!, n) }
@@ -63,6 +68,9 @@ public final class StemMixer {
         for l in Layer.allCases { aheadGoal[l.rawValue] = l == b.lead ? 1 : 0 }
         // Разгон обрывается на первой доле, а не тает.
         tone = shade; shade = b.tone; if tone.rise > 0.9, shade.rise == 0 { tone = shade }
+        let before = levels; if b.drop != nil { levels = goal; tone = shade }
+        hits = b.roll > 1 ? (1..<b.roll).map { begin + (end - begin) * $0 / b.roll } : []
+        if let d = b.drop, d > 0 { effects.boom(d) }
         if shade.echo > 0, tone.echo == 0 { effects.echo(every: length * 0.75) }
         let out = Double(end - begin)
         for i in tails.indices { tails[i].pace = tails[i].spb / out }
@@ -70,11 +78,12 @@ public final class StemMixer {
             let i = layer.rawValue, s = b.spots[i], t = arranger.tracks[s.track], spb = t.length(of: s.beat) * rate, place = t.place(of: s.beat) * rate - lead
             if live[i] == nil || s.fresh || live[i]!.track != s.track {
                 var stem = Stretcher(layer, at: Int(place.rounded()), rate: rate)
-                if layer == .bass, let old = live[i], levels[i] > 0 { stem.follow(old.stem, source, from: old.track, to: s.track) }
-                if var old = live[i], levels[i] > 0 {
+                if layer == .bass, let old = live[i], before[i] > 0 { stem.follow(old.stem, source, from: old.track, to: s.track) }
+                if var old = live[i], before[i] > 0 {
                     // Ударные и бас меняются за миг до первой доли, остальное доигрывает поверх нового куска.
                     let ring: Double = switch layer { case .drums, .plain: 0.010 * rate; case .bass: 0.022 * rate; case .band: (old.track == s.track ? 0.5 : 1.5) * length; case .solo: length; case .pad: 2 * length }
-                    old.left = (frame, ring); old.pace = old.spb / out; tails.append(old)
+                    if b.drop != nil { old.held = before[i] }
+                    old.left = (frame, b.drop == nil ? ring : min(ring, 0.03 * rate)); old.pace = old.spb / out; tails.append(old)
                 }
                 live[i] = Voice(layer: layer, track: s.track, stem: stem, place: place, entered: live[i] == nil ? -1 << 40 : frame)
             }
@@ -83,16 +92,25 @@ public final class StemMixer {
         beats.append((begin + Int(lead), length, b)); if beats.count > 4096 { beats.removeFirst(2048) }
     }
 
+    /// Ещё один удар ровного бита внутри доли: голос начинает долю сначала.
+    private func strike() {
+        let i = Layer.plain.rawValue
+        guard var old = live[i] else { return }
+        let start = beats.last!.beat.spots[i], t = arranger.tracks[start.track], place = t.place(of: start.beat) * rate - lead
+        old.left = (frame, 0.010 * rate); if levels[i] > 0 || goal[i] > 0 { tails.append(old) }
+        live[i] = Voice(layer: .plain, track: start.track, stem: Stretcher(.plain, at: Int(place.rounded()), rate: rate), place: place, pace: old.pace, spb: old.spb, entered: frame)
+    }
+
     private func mix(_ v: inout Voice, _ n: Int) {
         let i = v.layer.rawValue, bus = switch v.layer { case .drums, .plain: 0; case .bass, .band: 2; case .pad: 4; case .solo: 6 }
         defer { v.place += v.pace * Double(n) }
         // Молчащий слой не читаем с диска, только держим место.
-        guard levels[i] > 0 || goal[i] > 0 else { v.stem.skip(to: v.place + v.pace * Double(n)); return }
+        guard levels[i] > 0 || goal[i] > 0 || v.held != nil else { v.stem.skip(to: v.place + v.pace * Double(n)); return }
         v.stem.render(source, track: v.track, place: v.place, pace: v.pace, &l, &r, n)
         let soft: Double = switch v.layer { case .drums, .plain: 0.003; case .bass: 0.010; case .band, .solo: 0.020; case .pad: 0.2 }
         let rise = soft * rate
         func gain(_ f: Int) -> (all: Float, front: Float) {
-            let x = Double(f - begin) / Double(end - begin), level = levels[i] + (goal[i] - levels[i]) * x
+            let x = Double(f - begin) / Double(end - begin), level = v.held ?? levels[i] + (goal[i] - levels[i]) * x
             let up = min(1, Double(f - v.entered) / rise), down = v.left.map { max(0, 1 - Double(f - $0.at) / $0.length) } ?? 1
             return (Float(level * sin(up * .pi / 2) * sin(down * .pi / 2)), Float(ahead[i] + (aheadGoal[i] - ahead[i]) * x))
         }
@@ -189,7 +207,11 @@ struct Effects {
     private var low = [Float](repeating: 0, count: 8), noise: UInt32 = 0x2545_F491, hiss = [Float](repeating: 0, count: 4), wet: Float = 0
     /// Линия задержки солиста, по кругу. `tail` - сколько кадров эхо ещё слышно.
     private var line = [SIMD2<Float>](repeating: .zero, count: 1 << 15), at = 0, gap = 0, tail = 0, damp = SIMD2<Float>.zero
+    /// Удар дропа: сколько кадров прошло, сила и фаза низкого тона.
+    private var boomed = Int.max, force: Float = 0, phase = 0.0, crash = SIMD2<Float>.zero
     init(rate: Double) { self.rate = rate }
+    /// Низкий удар со спадающим тоном и тарелка из шума. Высоты у него нет, поэтому с тональностью не спорит.
+    mutating func boom(_ power: Double) { boomed = 0; force = Float(power); phase = 0 }
     /// Эхо попадает в ритм: повтор через три четверти доли.
     mutating func echo(every frames: Double) { gap = min(line.count - 1, max(1, Int(frames.rounded()))) }
 
@@ -225,6 +247,14 @@ struct Effects {
                 let old = line[(at - gap) & (line.count - 1)]; damp += (old - damp) * 0.35
                 line[at] = SIMD2(front.y, front.x) * send + SIMD2(damp.y, damp.x) * 0.4; at = (at + 1) & (line.count - 1); front += damp
                 tail -= 1; if tail == 0 { for q in line.indices { line[q] = .zero }; damp = .zero }
+            }
+            if boomed < Int(rate * 1.6) {
+                let t = Double(boomed) / rate; boomed += 1
+                phase += (42 + 70 * exp(-t * 14)) / rate; noise = noise &* 1_664_525 &+ 1_013_904_223
+                let low = Float(sin(2 * .pi * phase) * exp(-t * 5) * min(1, t / 0.004)) * 0.42, p = Float(Int32(bitPattern: noise)) / 2_147_483_648
+                noise = noise &* 1_664_525 &+ 1_013_904_223; let q = Float(Int32(bitPattern: noise)) / 2_147_483_648
+                crash += (SIMD2(p, q) - crash) * 0.35; let air = (SIMD2(p, q) - crash) * Float(exp(-t * 3.5)) * 0.10
+                y += (SIMD2(low, low) + air) * force
             }
             l[i] = y.x + b[4][i] + front.x; r[i] = y.y + b[5][i] + front.y
         }

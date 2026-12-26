@@ -125,6 +125,13 @@ private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawVal
     #expect(s.beats.allSatisfy { $0.track != own }, "соло никогда не становится темой")
 }
 
+@Test(arguments: [true, false]) func aDropPlaysARecordedSoloOnlyOverABassItAgreesWith(agrees: Bool) {
+    let lows = agrees ? library.flatMap { t in t.parts.indices.map { "\(t.id):\($0)" } } : []
+    let solo = StemTrack(id: "sax", genre: .garageRock, bpm: 150, bars: (0...8).map { Double($0) * 1.6 }, parts: [.init(name: "Red Light", first: 0, bars: 8, layers: [.solo], basses: lows)], lead: "Sax")
+    var s = Session(library + [solo], 178); s.play(16); for i in 0..<4 { s.arranger.arch(id: i, genre: .garageRock); s.play(48) }
+    #expect(s.beats.contains { level($0, .solo) > 0 } == agrees); #expect(s.beats.filter { $0.drop != nil }.count == 4)
+}
+
 @Test func soloInAnotherKeyStaysSilent() {
     let theme = StemTrack(id: "a", genre: .garageRock, bpm: 150, bars: (0...8).map { Double($0) * 1.6 }, parts: [.init(name: "A", first: 0, bars: 8)], key: "E minor")
     var s = Session([theme, sax]); s.play(8); s.arch(1); s.play(16); #expect(s.last.lead != nil && s.last.lead != .solo)
@@ -138,10 +145,54 @@ private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawVal
     #expect(s.beats[i...].allSatisfy { b in b.spots[0..<4].allSatisfy { s.tracks[$0.track].genre == .hyperpop } }, "ни один слой не остался в старом жанре")
 }
 
-@Test func passingAnArchBringsAnotherThemeAndNoSolo() {
-    var s = Session(); s.play(18); let before = s.last; s.arranger.arch(id: 1, genre: .garageRock); s.play(12)
-    #expect(s.beats.allSatisfy { $0.lead == nil }); #expect(s.last.track != before.track || s.last.part != before.part)
-    s.arranger.arch(id: 2, genre: .hyperpop); s.play(12); #expect(s.genre(s.last) == .hyperpop && s.last.lead == nil)
+/// Бежит к арке: `expected` - сколько секунд до неё по мнению игры, `arrive` - сколько на самом деле, nil - не дошёл.
+private extension Session {
+    mutating func run(to expected: Double, arrive: Double?, for whole: Double, genre g: Genre = .garageRock) {
+        var t = 0.0, done = false
+        while t < whole {
+            if let a = arrive, t >= a, !done { done = true; arranger.arch(id: 1, genre: g) } else if !done { arranger.approach(max(0, expected - t), genre: g) }
+            play(1); t += 60 / last.bpm
+        }
+    }
+    /// Доля дропа.
+    var dropped: Int? { beats.firstIndex { $0.drop != nil } }
+}
+
+@Test(arguments: [150.0, 178]) func musicBuildsToTheArchAndDropsIntoAnotherThemeAtOnce(cadence: Double) {
+    var s = Session(library, cadence); s.play(24); let calm = s.last; s.run(to: 14, arrive: 14, for: 22)
+    let d = s.dropped!, up = s.beats[24..<d]
+    #expect(up.first!.tone.rise == 0 && up.first!.roll == 1, "за 14 секунд ещё рано"); #expect(up.map(\.roll) == up.map(\.roll).sorted() && s.beats[d - 1].roll >= 2, "барабаны учащаются: \(up.map(\.roll))")
+    #expect(s.beats[(d - 2)..<d].allSatisfy { level($0, .bass) == 0 }, "бас ушёл"); #expect(up.allSatisfy { level($0, .drums) >= level(calm, .drums) }, "бит слышен до конца")
+    let hit = s.beats[d]; #expect(hit.track != calm.track || hit.part != calm.part); #expect(hit.spots[0..<4].allSatisfy { $0.fresh && $0.beat % 16 == 0 }, "всё с первой доли")
+    #expect(level(hit, .bass) >= level(calm, .bass) && level(hit, .band) > level(calm, .band) && hit.tone.rise == 0); #expect(s.beats[d...].allSatisfy { $0.lead == nil })
+}
+
+@Test func aLateArchFindsTheMusicStillWaitingAndAnEarlyOneDropsRightAway() {
+    for (expected, arrive) in [(12.0, 16.0), (12, 17.5), (12, 5), (30, 3)] {
+        var s = Session(library, 170); s.play(24); s.run(to: expected, arrive: arrive, for: arrive + 4)
+        let at = s.beats[24..<s.dropped!].map { 60 / $0.bpm }.reduce(0, +); #expect(abs(at - arrive) < 0.45, "ждали \(expected), пришла \(arrive), дроп на \(at)")
+        if expected == 12, arrive > 12 { #expect(s.beats[s.dropped! - 1].roll >= 2 && s.beats[s.dropped! - 1].tone.rise > 0.6, "на пике ждёт") }
+    }
+}
+
+@Test func whenTheArchNeverComesTheMusicLetsGoWithoutADrop() {
+    var turned = Session(library, 170); turned.play(24); let calm = turned.last; turned.run(to: 12, arrive: nil, for: 9); turned.arranger.approach(nil, genre: nil); turned.play(6)
+    #expect(turned.dropped == nil && turned.last.levels == calm.levels && turned.last.tone.rise == 0, "за такт с небольшим всё как было")
+    var stopped = Session(library, 170); stopped.play(24); stopped.run(to: 12, arrive: nil, for: 9); stopped.arranger.move(pace(0)); stopped.play(2)
+    #expect(stopped.dropped == nil && stopped.last.state == .stand && stopped.last.tone.rise == 0)
+    var lost = Session(library, 170); lost.play(24); lost.run(to: 12, arrive: nil, for: 24); #expect(lost.dropped == nil && lost.last.levels == calm.levels, "вечно не нарастает")
+}
+
+@Test func onAWalkTheArchChangesTheThemeWithoutABang() {
+    var s = Session(library, 105); s.play(24); let calm = s.last; s.run(to: 12, arrive: 12, for: 24)
+    #expect(s.dropped == nil && s.beats.allSatisfy { $0.roll == 1 }); let i = s.beats.lastIndex { $0.join }!; #expect(i > 24)
+    #expect(s.last.track != calm.track || s.last.part != calm.part); #expect(level(s.beats[i + 4], .band) > 0 && level(s.beats[i + 4], .band) < 0.4, "мелодия выходит вполголоса")
+    #expect(s.beats[8...].allSatisfy { level($0, .plain) > 0.6 }, "ровный бит не прерывается")
+}
+
+@Test func anArchOfAnotherGenreDropsIntoThatGenre() {
+    var s = Session(library, 170); s.play(24); s.run(to: 12, arrive: 12, for: 18, genre: .hyperpop); let d = s.dropped!
+    #expect(s.beats[d...].allSatisfy { b in b.spots[0..<5].allSatisfy { s.tracks[$0.track].genre == .hyperpop } })
 }
 
 // MARK: повторы
@@ -256,10 +307,11 @@ private func render(_ seconds: Double, _ cadence: Double = 170, at events: [(Dou
     return (out, m)
 }
 
-@Test(arguments: [150.0, 158, 142]) func everyBeatIsHeardOnTimeThroughSolosAndGenres(cadence: Double) {
+@Test(arguments: [150.0, 158, 142]) func everyBeatIsHeardOnTimeThroughDropsAndGenres(cadence: Double) {
     let (x, m) = render(40, cadence, at: [(3, { $0.arch(id: 1, genre: .garageRock) }), (20, { $0.arch(id: 4, genre: .hyperpop) }), (30, { $0.arch(id: 5, genre: .hyperpop, rare: true) })])
-    var worst = 0.0
-    for b in m.beats where b.frame > 48000 * 2 && b.frame + 3000 < x.count {
+    // Тарелка дропа шумит полторы секунды, под ней щелчок не найти.
+    var worst = 0.0; let drops = m.beats.filter { $0.beat.drop != nil }.map(\.frame); #expect(drops.count >= 2)
+    for b in m.beats where !drops.contains(where: { $0 <= b.frame + 1200 && b.frame < $0 + 76800 }) && b.frame > 48000 * 2 && b.frame + 3000 < x.count {
         // Щелчок в 1800 Гц: ищем его по резкому изменению соседних отсчётов.
         let near = (b.frame - 1200..<b.frame + 1200).map { abs(x[$0 + 1] - 2 * x[$0] + x[$0 - 1]) }, hit = near.firstIndex { $0 > 0.006 }
         #expect(hit != nil, "доля \(b.frame) пропала"); worst = max(worst, abs(Double((hit ?? 0) - 1200)) / 48)

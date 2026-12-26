@@ -406,8 +406,13 @@ def basses(tracks):
         for p in t["parts"]:
             if not p.get("tones"):
                 continue
+            if "solo" in p["tones"]:
+                # У соло своего баса нет: порог общий. Пустой список - ни под одну тему не годится.
+                p["basses"] = [f"{u['id']}:{i}" for u in tracks if (u["genre"], u["key"]) == (t["genre"], t["key"])
+                               for i, q in enumerate(u["parts"]) if "bass" in q["layers"] and agree(q["tones"]["bass"], p["tones"]["solo"]) >= 0.35]
+                continue
             own = agree(p["tones"]["bass"], p["tones"]["band"])
-            fit = [f"{u['id']}:{i}" for u in tracks if u is not t and (u["genre"], u["bpm"], u["key"]) == (t["genre"], t["bpm"], t["key"])
+            fit = [f"{u['id']}:{i}" for u in tracks if u is not t and "solo" not in u["parts"][0]["layers"] and (u["genre"], u["bpm"], u["key"]) == (t["genre"], t["bpm"], t["key"])
                    for i, q in enumerate(u["parts"]) if q.get("tones") and "bass" in q["layers"] and agree(q["tones"]["bass"], p["tones"]["band"]) >= max(0.35, own - 0.01)]
             if fit and "band" in p["layers"]:
                 p["basses"] = fit
@@ -448,8 +453,11 @@ def solo(name, clip, mix, args):
         encode(mix, args.out / f"{name}-solo.m4a", BITRATE["solo"])
     key = clip.get("key", args.keys.get(clip["genre"], ""))
     own = in_key([tones(mix[:, int(start * RATE):int((start + count * bar) * RATE)][:, i:i + RATE], 100, 2500) for i in range(0, int((count - 1) * bar * RATE), RATE)], key)
+    edge = [int((start + b * bar) * RATE) for b in range(count + 1)]
+    notes = [tones(mix[:, a:z], 100, 2500) for a, z in zip(edge, edge[1:])]
     return {"id": name, "genre": clip["genre"], "bpm": clip["bpm"], "lead": clip.get("lead", "Solo"), "key": key, "in_key": own, "loop": count, "bars": [round(start + b * bar, 5) for b in range(count + 1)],
-            "parts": [{"name": clip.get("title", "Solo"), "first": b, "bars": min(SOLO, count - b), "energy": 4, "layers": ["solo"], "groove": "", "shine": {}} for b in range(0, count, SOLO) if count - b > 1]}
+            "parts": [{"name": clip.get("title", "Solo"), "first": b, "bars": min(SOLO, count - b), "energy": 4, "layers": ["solo"], "groove": "", "shine": {},
+                       "tones": {"solo": [n for n in notes[b:b + SOLO] if sum(n) > 0.5]}} for b in range(0, count, SOLO) if count - b > 1]}
 
 
 def stamp(clip, args):

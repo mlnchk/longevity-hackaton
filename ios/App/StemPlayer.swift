@@ -2,28 +2,30 @@ import AVFoundation
 import Core
 import Synchronization
 
-/// Слои треков на диске. В памяти лежат только куски вокруг мест чтения.
+/// Слои треков на диске. В памяти лежат только куски вокруг мест чтения, открыты только слои, которые звучали последними:
+/// всех больше полутора сотен, а система даёт приложению 256 открытых файлов на всё.
 final class StemFiles: StemSource {
-    private static let page = 8192
+    private static let page = 8192, most = 24
     private final class Stem {
         let file: AVAudioFile
         var pages: [(index: Int, data: AVAudioPCMBuffer)] = []
         init(_ f: AVAudioFile) { file = f }
-        /// Кадр, с которого файл отдаст следующий кусок без перемотки.
-        var next = 0
+        /// Кадр, с которого файл отдаст следующий кусок без перемотки, и когда слой читали в последний раз.
+        var next = 0, used = 0
     }
     private let folder: URL, tracks: [StemTrack]
-    private var open: [Int: Stem] = [:]
+    private var open: [Int: Stem] = [:], clock = 0
     /// Кусок файла не прочитался: слой в этом месте молчит.
     private(set) var failures = 0
     init(folder: URL, tracks: [StemTrack]) { self.folder = folder; self.tracks = tracks }
 
     private func stem(_ track: Int, _ layer: Layer) -> Stem? {
-        let key = track * 8 + layer.rawValue
-        if let s = open[key] { return s }
+        let key = track * 8 + layer.rawValue; clock += 1
+        if let s = open[key] { s.used = clock; return s }
         guard tracks[track].holds(layer) else { return nil }
         guard let f = try? AVAudioFile(forReading: folder.appending(path: "\(tracks[track].id)-\(layer).m4a"), commonFormat: .pcmFormatFloat32, interleaved: false) else { failures += 1; return nil }
-        let s = Stem(f); open[key] = s; return s
+        if open.count >= Self.most, let old = open.min(by: { $0.value.used < $1.value.used }) { open[old.key] = nil }
+        let s = Stem(f); s.used = clock; open[key] = s; return s
     }
     private func page(_ s: Stem, _ index: Int) -> AVAudioPCMBuffer? {
         if let p = s.pages.first(where: { $0.index == index }) { return p.data }
@@ -54,15 +56,13 @@ final class StemFiles: StemSource {
             memcpy(left + done, c[0] + inside, n * 4); memcpy(right + done, c[p.format.channelCount > 1 ? 1 : 0] + inside, n * 4); done += n
         }
     }
-    /// Файлы другого жанра открываются заранее, чтобы развилка не ждала диск.
-    func warm() { for t in tracks.indices { for l in Layer.allCases { _ = stem(t, l) } } }
 }
 
-/// Музыка пробежки. Отдельная очередь сводит слои на четверть секунды вперёд, звуковой поток только забирает готовое.
+/// Музыка пробежки. Отдельная очередь сводит слои на 0,2 с вперёд, звуковой поток только забирает готовое.
 final class StemPlayer: @unchecked Sendable {
     /// С какой частотой записаны треки и играет плеер.
     let rate: Double
-    private static let ahead = 0.24, size = 1 << 16
+    private static let ahead = 0.2, size = 1 << 16
     private let tracks: [StemTrack], files: StemFiles, mixer: StemMixer, lock = NSLock(), queue = DispatchQueue(label: "trek.stems", qos: .userInteractive)
     private var inbox: [(inout Arranger) -> Void] = [], recent: [(frame: Int, length: Double, beat: Arranger.Beat)] = []
     private let left = UnsafeMutablePointer<Float>.allocate(capacity: size), right = UnsafeMutablePointer<Float>.allocate(capacity: size)
@@ -112,7 +112,7 @@ final class StemPlayer: @unchecked Sendable {
 
     func start() {
         guard timer == nil, !offline else { return }
-        queue.sync { files.warm(); fill() }
+        queue.sync { fill() }
         let t = DispatchSource.makeTimerSource(queue: queue); t.schedule(deadline: .now(), repeating: 0.04, leeway: .milliseconds(5))
         t.setEventHandler { [weak self] in self?.fill() }; t.resume(); timer = t
     }
