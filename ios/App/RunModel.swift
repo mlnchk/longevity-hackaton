@@ -330,8 +330,9 @@ import UIKit
         // Дорога под ногами и музыка начинают с одного жанра, где бы бегун ни стоял.
         genre = genres.first; run?.pick(genres, under: genre); mapVersion += 1
         player = StemPlayer(genre: genre, seed: seed); music = player?.now; heard = (nil, genre); ahead = nil; fork = nil
-        if let player { recorder = Recorder(sampleRate: player.rate); audio.play(player, into: recorder) } else { recorder = nil }
-        crossing = (-10, nil); turned = -10; voice.duck = { [audio] in audio.duck($0) }; voice.note = { [weak self] in self?.recorder?.note($0) }; voice.begin(seed: seed)
+        if let player { recorder = Recorder(sampleRate: player.rate); audio.listens = voice.hears; audio.play(player, into: recorder) } else { recorder = nil }
+        crossing = (-10, nil); turned = -10; voice.duck = { [audio] in audio.duck($0) }; voice.clear = { [audio] in audio.duck($0, for: .microphone) }; voice.openMicrophone = { [audio] in audio.openMicrophone() && audio.listens };
+        voice.loudness = { [audio] in AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker } ? audio.loudness : nil }; voice.note = { [weak self] in self?.recorder?.note($0) }; voice.begin(seed: seed)
         panel = Panel(); grip = Grip(); pulling = false; coveredAt = nil; heated = false; lens = .live; trackingIssue = nil; arPosition = nil
         #if DEBUG
         let d = UserDefaults.standard

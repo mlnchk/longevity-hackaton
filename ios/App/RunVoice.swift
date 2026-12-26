@@ -18,12 +18,21 @@ import SwiftUI
 
     /// Приглушить музыку на время реплики.
     @ObservationIgnored var duck: (Bool) -> Void = { _ in }
+    /// Приглушить её глубже, пока открыт микрофон.
+    @ObservationIgnored var clear: (Bool) -> Void = { _ in }
+    /// Дать сессии микрофон. false - музыка из-за этого переехала бы, вопросов в этой пробежке не будет.
+    @ObservationIgnored var openMicrophone: () -> Bool = { false }
+    /// Громкость музыки из динамика телефона, дБ. В наушниках она микрофону не мешает, тогда nil.
+    @ObservationIgnored var loudness: () -> Double? = { nil }
     /// Строка в журнал пробежки: что сказала и что поняла.
     @ObservationIgnored var note: (String) -> Void = { _ in } { didSet { speaker.note = note } }
     @ObservationIgnored private let lines: [Remark]
     @ObservationIgnored private var talk: RunTalk
     @ObservationIgnored private let speaker = Speaker()
     @ObservationIgnored private var saying: Task<Void, Never>?
+    @ObservationIgnored private let ear = Ear()
+    @ObservationIgnored private var cleared = false
+    @ObservationIgnored private var requested = false
 
     init() {
         lines = Bundle.main.url(forResource: "run-lines", withExtension: "json").flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([Remark].self, from: $0) } ?? []
@@ -32,20 +41,23 @@ import SwiftUI
 
     func begin(seed: UInt64) {
         hush(); speaker.told = nil; talk = RunTalk(lines, seed: seed ^ UInt64(Date.now.timeIntervalSince1970)); talk.voice = on
-        // Вопросы про дыхание включит микрофон.
-        talk.microphone = .denied
+        talk.microphone = Ear.permission; requested = false
     }
+    /// Музыке стоит сразу начать в сессии с микрофоном: разрешение уже есть и вопросы будут.
+    var hears: Bool { on && Ear.permission == .allowed }
     /// Зовётся 10 раз в секунду.
     func step(_ m: RunTalk.Moment) {
         var m = m; m.speaking = speaking || listening
         switch talk.next(m) {
-        case .say(let l): say(l.remarks, l.kind.rawValue)
-        case .requestMicrophone, nil: break
+        case .say(let l): l.kind == .ask ? ask(l.remarks) : say(l.remarks, l.kind.rawValue)
+        case .requestMicrophone: request()
+        case nil: break
         }
     }
     func finish() { hush(); if let l = talk.finish() { say(l.remarks, l.kind.rawValue) } }
     /// Замолкает сразу и отпускает музыку.
-    func hush() { saying?.cancel(); saying = nil; speaker.stop(); if speaking { duck(false) }; speaking = false; listening = false; line = nil }
+    func hush() { saying?.cancel(); saying = nil; speaker.stop(); if speaking { duck(false) }; speaking = false; deafen(); line = nil }
+    private func deafen() { ear.close(); listening = false; if cleared { cleared = false; clear(false) } }
 
     /// Любая реплика из дев-меню, чтобы услышать голос. `alone` - музыки нет, и сессию никто не держит.
     func trial(alone: Bool) {
@@ -54,6 +66,43 @@ import SwiftUI
         if alone { try? s.setCategory(.playback, mode: .default); try? s.setActive(true) }
         say([r], "trial")
         if alone { let mine = saying; Task { await mine?.value; if mine?.isCancelled == false { try? s.setActive(false, options: .notifyOthersOnDeactivation) } } }
+    }
+
+    /// Разрешение нужно к первому вопросу, а не на старте. Отказ - вопросов не будет, остальное работает.
+    private func request() {
+        guard !requested, UIApplication.shared.applicationState == .active else { return }
+        requested = true
+        Task { let ok = await AVAudioApplication.requestRecordPermission(); note("mic \(ok ? "allowed" : "denied")"); talk.microphone = ok ? .allowed : .denied }
+    }
+    /// Вопрос и ответ: сначала две секунды слышно, как шумно вокруг, потом она спрашивает и восемь секунд слушает.
+    private func ask(_ remarks: [Remark]) {
+        saying?.cancel(); deafen(); speaking = true; cleared = true; clear(true)
+        saying = Task {
+            // Микрофон включается под уже тихую музыку: если она на миг прервётся, это почти не слышно.
+            try? await Task.sleep(for: .seconds(0.3)); guard !Task.isCancelled else { return }
+            let session = openMicrophone()
+            if session { try? await Task.sleep(for: .seconds(0.2)); guard !Task.isCancelled else { return } }
+            guard session, ear.open() else {
+                note("mic closed \(session ? "input" : "session")"); if !session { talk.microphone = .denied }
+                talk.unheard(); deafen(); speaking = false; return
+            }
+            let before = await loudest(2); guard !Task.isCancelled else { return }
+            ear.ignore(); note("say ask \(remarks.map(\.id).joined(separator: " "))"); line = remarks.map(\.text).joined(separator: " ")
+            for r in remarks { await speaker.say(r); guard !Task.isCancelled else { return } }
+            // Хвост её голоса из динамика ещё звучит.
+            try? await Task.sleep(for: .seconds(0.35)); guard !Task.isCancelled else { return }
+            ear.listen(); listening = true; speaking = false
+            let during = await loudest(8); guard !Task.isCancelled else { return }
+            let r = ear.result(louder: during.flatMap { d in before.map { d - $0 } } ?? 0); deafen(); line = nil
+            if let r { note(String(format: "talk %@ speech %.1f longest %.1f phrases %d pauses %.2f above %.0f", r.breath.rawValue, r.speech, r.longest, r.phrases, r.pauses, r.above)) }
+            talk.heard(r?.breath ?? .none)
+        }
+    }
+    /// Ждёт и возвращает самое громкое, что за это время сыграла музыка.
+    private func loudest(_ seconds: Double) async -> Double? {
+        var top: Double?
+        for _ in 0..<Int(seconds * 10) { if let l = loudness() { top = max(top ?? l, l) }; try? await Task.sleep(for: .seconds(0.1)); if Task.isCancelled { break } }
+        return top
     }
 
     private func say(_ remarks: [Remark], _ kind: String) {
