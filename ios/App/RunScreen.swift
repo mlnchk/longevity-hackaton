@@ -22,7 +22,7 @@ struct RunView: View {
                 if m.canSee { WorldView(model: m, lens: m.lens).frame(height: lens).offset(y: min(0, max(height * 0.4, height - shown) - lens) / 2).animation(move, value: level).opacity(m.lens == .live ? 1 : 0).animation(.easeOut(duration: 0.25), value: m.lens) }
                 ZStack(alignment: .top) {
                     GameMap(mode: .run, camera: map, bottom: full - shown + bar, top: PanelGrip.height)
-                        .overlay(alignment: .bottom) { MapTools(map: map).padding(.bottom, full - shown + bar + Gap.edge) }
+                        .overlay(alignment: .bottom) { MapTools(map: map).padding(.bottom, full - shown + bar + Gap.edge + (m.pacing ? 48 + Gap.edge : 0)) }
                     if !m.panel.locked {
                         PanelGrip(pull: $pull) { end in
                             let want = sizes[level]! - end, next = Panel.Level.allCases.min { abs(sizes[$0]! - want) < abs(sizes[$1]! - want) }!
@@ -33,6 +33,8 @@ struct RunView: View {
                 .frame(height: full, alignment: .top).background(night)
                 .clipShape(.rect(topLeadingRadius: Corner.panel, topTrailingRadius: Corner.panel)).offset(y: height - shown).animation(move, value: level)
                 RunBar(bottom: safe.bottom).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bar = $0 }.frame(maxHeight: .infinity, alignment: .bottom)
+                // Проверочный ряд темпа лежит поверх карты, а не в пульте: пульт с ним и без него одинаковый.
+                if m.pacing { PaceRow(picked: m.simulated ? m.cadence : nil) { m.pace($0) }.padding(.horizontal, Gap.side).padding(.bottom, bar + Gap.edge).frame(maxHeight: .infinity, alignment: .bottom).transition(.opacity) }
                 // Когда карта почти во весь экран, сообщения ложатся под ручку.
                 Messages().padding(.top, level == .top ? PanelGrip.height : 0).frame(maxWidth: .infinity).padding(.horizontal, Gap.edge).padding(.top, max(62, safe.top))
                 Flash(count: m.flash.count, color: m.flash.genre.color).id(m.flash.count)
@@ -106,10 +108,6 @@ struct RunBar: View {
         VStack(spacing: 0) {
             way
             HStack(spacing: Gap.small) { totals; VoiceButton(); StopButton() }.padding(.horizontal, Gap.side).padding(.top, Gap.edge).padding(.bottom, max(Gap.wide, bottom - 6)).background(night)
-        }
-        // Проверочный ряд висит над пультом поверх карты: место под него не выделяем, поэтому экран с ним и без него одинаковый.
-        .overlay(alignment: .top) {
-            if m.pacing { PaceRow(picked: m.simulated ? m.cadence : nil) { m.pace($0) }.padding(.horizontal, Gap.side).padding(.bottom, Gap.edge).alignmentGuide(.top) { $0[.bottom] }.transition(.opacity) }
         }
     }
     private var way: some View {

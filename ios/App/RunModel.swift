@@ -382,7 +382,7 @@ import UIKit
                 guard let self else { return }
                 // Промежутки между шагами считаются по этим отсчётам, поэтому время берём настоящее.
                 let dt = min(0.5, max(0, at - (self.shook ?? at - 0.02))); self.shook = at
-                self.meter.shake(a.x, a.y, a.z, dt: dt)
+                self.meter.shake(a.x, a.y, a.z, gravity: SIMD3(g.x, g.y, g.z), dt: dt)
                 guard self.phase == .running, !self.pulling, let h = self.grip.update(gravity: SIMD3(g.x, g.y, g.z), dt: dt) else { return }
                 self.panel.held(h); self.watchCamera()
             }

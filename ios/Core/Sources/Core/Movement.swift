@@ -24,7 +24,7 @@ public struct MovementMeter: Sendable {
     public private(set) var movement = Movement()
     private var clock = 0.0, shaken = -10.0
     // Шаги: момент последнего удара стопы и промежутки между ударами.
-    private var slow = 0.0, top = 0.0, above = false, lastStep = -10.0, gaps: [Double] = []
+    private var up = 0.0, mean = 0.0, swing = 0.0, above = false, lastStep = -10.0, gaps: [Double] = []
     /// Размах движений за треть секунды и за секунду, в g².
     private var now = 0.0, power = 0.0
     /// Сколько секунд нет движения и сколько оно уже длится, если шаги не слышны.
@@ -44,19 +44,23 @@ public struct MovementMeter: Sendable {
     /// Насколько горячей делает музыку темп.
     public static func energy(cadence c: Double) -> Double { c <= 0 ? 0 : min(1, max(0.08, (c - 75) / 110)) }
 
-    /// Ускорение тела без силы тяжести, в g.
-    public mutating func shake(_ x: Double, _ y: Double, _ z: Double, dt: Double) {
+    /// Ускорение тела без силы тяжести, в g, и куда сейчас тянет сила тяжести.
+    /// Шаги слышны только вверх-вниз. Просто сила рывка не годится: в беге она растёт и при ударе, и в полёте,
+    /// а левый и правый шаг разные, поэтому счёт выходил то вдвое больше, то вдвое меньше.
+    public mutating func shake(_ x: Double, _ y: Double, _ z: Double, gravity g: SIMD3<Double> = [0, -1, 0], dt: Double) {
         guard dt > 0, x.isFinite, y.isFinite, z.isFinite else { return }
-        let a = (x * x + y * y + z * z).squareRoot()
+        let a2 = x * x + y * y + z * z, weight = (g * g).sum().squareRoot()
         clock += dt; shaken = clock
-        now += (a * a - now) * (1 - exp(-dt / 0.35)); power += (a * a - power) * (1 - exp(-dt / 1.2))
-        slow += (a - slow) * (1 - exp(-dt / 0.8)); top = max(a, top * exp(-dt / 2))
-        // Удар стопы - заметный пик над средним. Чаще 240 в минуту человек не шагает.
-        let line = slow + (top - slow) * 0.35
-        if a > line, !above, top > 0.12, clock - lastStep > 0.24 {
+        now += (a2 - now) * (1 - exp(-dt / 0.35)); power += (a2 - power) * (1 - exp(-dt / 1.2))
+        let lift = weight > 0.1 ? -(x * g.x + y * g.y + z * g.z) / weight : 0
+        up += (lift - up) * (1 - exp(-dt / 0.05)); mean += (up - mean) * (1 - exp(-dt / 0.35))
+        let v = up - mean; swing += (v * v - swing) * (1 - exp(-dt / 0.8))
+        // Один шаг - одно качание снизу вверх. Чаще 240 в минуту человек не шагает.
+        let size = max(0.03, swing.squareRoot())
+        if v > size * 0.3, !above, clock - lastStep > 0.24 {
             above = true; let gap = clock - lastStep; lastStep = clock
             if gap < 1.3 { gaps.append(gap); if gaps.count > 12 { gaps.removeFirst() } } else { gaps = [] }
-        } else if a < slow { above = false }
+        } else if v < -size * 0.3 { above = false }
     }
     /// Темп по последним шагам. Пропущенный или лишний удар не сбивает: берётся середина.
     private var steps: Double? {
@@ -86,6 +90,8 @@ public struct MovementMeter: Sendable {
             if pace > 0, phone > 60 { if abs(pace * 2 / phone - 1) < 0.2 { pace *= 2 } else if abs(pace / 2 / phone - 1) < 0.2 { pace /= 2 } }
             // Сбитый шаг путает счёт: темп берём у шагомера.
             if pace > 0, phone > 60, movement.steadiness < 0.6 { pace = phone; source = .phone }
+            // По карте человек бежит, а шаги не сошлись: верим карте.
+            if pace > 0, pace < 126, speed > 2.3 { pace = phone > 134 ? phone : min(180, 110 + speed * 18); source = phone > 134 ? .phone : .speed }
             body = min(1, max(0, (power.squareRoot() - 0.08) / 1.1))
             if gaps.count >= 6 {
                 // Пропущенный удар даёт двойной промежуток: сравниваем с серединой, а не со средним.
