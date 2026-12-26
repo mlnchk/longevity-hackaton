@@ -30,6 +30,8 @@ import UIKit
     private(set) var movement = Movement()
     /// Арка, к которой бегун бежит, и метры до неё по дороге.
     private(set) var ahead: Ahead?
+    /// Голограмма впереди, которую ещё не открыли. Все остальные в `run.holograms`.
+    private(set) var hologram: HologramAhead?
     /// Куда бежать к `ahead` по дороге, от взгляда: радианы, влево плюс.
     private(set) var turn: Double?
     /// Развилка впереди, на которой пора выбирать дорогу.
@@ -89,6 +91,7 @@ import UIKit
     @ObservationIgnored private(set) var here = P2.zero
     @ObservationIgnored private(set) var demo: Demo?
     @ObservationIgnored var onPass: ((Gate) -> Void)?
+    @ObservationIgnored var onReveal: ((Hologram) -> Void)?
     @ObservationIgnored var arPosition: P2?
     @ObservationIgnored private(set) var player: StemPlayer?
     /// Саманта: голос и реплика на экране.
@@ -355,7 +358,7 @@ import UIKit
     }
     func finish() {
         timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
-        demo = nil; onPass = nil; mark(); voice.finish(); audio.stop(); recorder?.close(); toast = nil; motion.stopDeviceMotionUpdates(); UIApplication.shared.isIdleTimerDisabled = false
+        demo = nil; onPass = nil; onReveal = nil; mark(); voice.finish(); audio.stop(); recorder?.close(); toast = nil; motion.stopDeviceMotionUpdates(); UIApplication.shared.isIdleTimerDisabled = false
         playback = recorder.flatMap { Playback($0.folder) }; finished = recorder?.log ?? RunLog(); recorder = nil; phase = .done; tuning = false
     }
     /// Прошлая пробежка из файла.
@@ -441,6 +444,7 @@ import UIKit
             listen(); watchCamera(); talk()
             fork = run?.fork(ahead: here, look: look)
             ahead = run?.ahead; aim()
+            let mem = run?.hologram; if mem != nil || hologram != nil { hologram = mem }
             if let l = run?.layout, l != layout { layout = l; mapVersion += 1 }
         }
     }
@@ -543,6 +547,11 @@ import UIKit
     }
     /// Фаза доли 0...1 для анимации.
     func beat() -> Double { phase == .running ? player?.now?.phase ?? 1 : 1 }
+    /// Бегун навёл камеру на голограмму. `false`, если она уже открыта.
+    @discardableResult func reveal(_ id: Int) -> Bool {
+        guard phase == .running, let h = run?.holograms.first(where: { $0.id == id }), run?.open(id) == true else { return false }
+        hologram = nil; UIImpactFeedbackGenerator(style: .rigid).impactOccurred(); onReveal?(h); return true
+    }
     private func passed(_ g: Gate) {
         // Арка-соло жанр не меняет, а начатое по кнопке нарастание не сбивает.
         if g.solo { player?.solo(id: g.id); voice.passedSolo(); UIImpactFeedbackGenerator(style: .medium).impactOccurred(); onPass?(g); return }

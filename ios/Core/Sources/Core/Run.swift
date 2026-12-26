@@ -95,6 +95,13 @@ public struct Run: Sendable {
     public private(set) var sinceArch = 0.0
     /// Все пройденные арки со сменой жанра по порядку. Арки-соло отдельно.
     public private(set) var passed: [(gate: Gate, at: Double)] = [], solos: [(gate: Gate, at: Double)] = []
+    /// Голограммы, которые сейчас стоят в мире, вместе с открытыми.
+    public private(set) var holograms: [Hologram] = []
+    /// Ближайшая неоткрытая впереди, не дальше 45 м по дороге.
+    public private(set) var hologram: HologramAhead?
+    /// Сколько голограмм открыто за пробежку. (`opened` - это туман.)
+    public var hologramsOpened: Int { revealed.count }
+    private var revealed = Set<Int>()
     /// Жанр, который звучит.
     public var genre: Genre
     public private(set) var distance = 0.0, moving = 0.0, elapsed = 0.0
@@ -159,6 +166,15 @@ public struct Run: Sendable {
             let g = Gate(id: Self.solo + i * 2, position: x.position, direction: x.direction, width: x.width, genre: world.zones[zone].genre, surprise: false, leadsTo: zone, solo: true)
             gates[g.id] = g; if let f = network.foot(on: x.span, x.t) { fields[g.id] = Field(network, from: [f], reach: spacing * 4, walls: feet.flatMap { $0 }) }
         }
+    }
+
+    // MARK: голограммы
+
+    public func isOpen(_ hologram: Int) -> Bool { revealed.contains(hologram) }
+    /// Бегун навёл камеру. `false`, если такой нет или она уже открыта.
+    @discardableResult public mutating func open(_ id: Int) -> Bool {
+        guard holograms.contains(where: { $0.id == id }), revealed.insert(id).inserted else { return false }
+        if hologram?.hologram.id == id { hologram = nil }; return true
     }
 
     // MARK: развилки
