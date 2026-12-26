@@ -7,7 +7,7 @@ import CoreLocation
 /// В файле координаты: он остаётся на телефоне и не попадает в резервную копию.
 @MainActor final class ArJournal: NSObject {
     private let file: FileHandle, queue = DispatchQueue(label: "ar journal", qos: .utility), start = ProcessInfo.processInfo.systemUptime, compass = CLLocationManager()
-    private var posed = -1.0, heard = 0, map = -1, mapped = P2.zero, shown = false, epoch = 0, judged = -1.0, issue: String?
+    private var posed = -1.0, heard = 0, map = -1, mapped = P2.zero, shown = false, epoch = 0, judged = -1.0, listened = -1.0, issue: String?
     private var now: Double { ProcessInfo.processInfo.systemUptime - start }
 
     override init() {
@@ -39,11 +39,14 @@ import CoreLocation
         if t - posed > 0.095 { posed = t; var r = ArRecord(t: t); r.pose = [ar.x, ar.y, heading, height]; if !ok { r.lost = true }; put(r) }
         if al.ready != shown || al.epoch != epoch || t - judged > 1 { shown = al.ready; epoch = al.epoch; judged = t; put(.fit(al, t: t)) }
         if m.trackingIssue != issue { issue = m.trackingIssue; note(issue ?? "tracking ok") }
+        // Сбои звука. Спрашиваем не с главного потока: ответ ждёт очередь, которая сводит музыку.
+        if t - listened > 5, let p = m.player { listened = t; let f = file; queue.async { let x = p.trouble; var r = ArRecord(t: t); r.note = "sound starved \(x.starved) failures \(x.failures)"; Self.write(r, f) } }
     }
     private func put(_ r: ArRecord) {
         let f = file
-        queue.async { guard var d = try? JSONEncoder().encode(r) else { return }; d.append(10); try? f.write(contentsOf: d) }
+        queue.async { Self.write(r, f) }
     }
+    nonisolated private static func write(_ r: ArRecord, _ f: FileHandle) { guard var d = try? JSONEncoder().encode(r) else { return }; d.append(10); try? f.write(contentsOf: d) }
 }
 extension ArJournal: CLLocationManagerDelegate {
     nonisolated func locationManager(_ m: CLLocationManager, didUpdateHeading h: CLHeading) {

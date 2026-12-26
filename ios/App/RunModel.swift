@@ -88,7 +88,7 @@ import UIKit
     @ObservationIgnored private(set) var demo: Demo?
     @ObservationIgnored var onPass: ((Gate) -> Void)?
     @ObservationIgnored var arPosition: P2?
-    @ObservationIgnored private var player: StemPlayer?
+    @ObservationIgnored private(set) var player: StemPlayer?
     /// Саманта: голос и реплика на экране.
     let voice = RunVoice()
     /// Развилка впереди и когда её искали. Когда последний раз сменился жанр.
