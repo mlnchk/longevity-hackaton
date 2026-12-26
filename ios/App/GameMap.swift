@@ -108,9 +108,11 @@ struct MapTouch: UIViewRepresentable {
         if let was, was.version == v { water = was.water; streets = was.streets } else { water = n.water.map { shape([$0], closed: true) }; streets = (n.ways.map(\.points) + n.majors.map(\.points)).map { shape([$0]) } }
         let open = Dictionary(grouping: (run?.lanes ?? []).filter(\.open), by: \.zone).sorted { $0.key < $1.key }.map { Zone(id: $0.key, genre: $0.value[0].genre, shape: shape($0.value.map(\.points))) }
         // Туман отступает только посреди пробежки. На главном экране и при догрузке дорог карта просто другая.
-        guard let was, let o = run?.opened, was.start == start, o.version > was.opened else { zones = open; fresh = []; under = []; from = .zero; reach = 0; return }
-        func same(_ a: Zone, _ b: Zone) -> Bool { a.id == b.id && a.genre == b.genre }
-        let old = was.zones + was.fresh, new = open.filter { z in !old.contains { same($0, z) } }
+        guard let was, let o = run?.opened, was.start == start, o.version > was.opened || !was.fresh.isEmpty else { zones = open; fresh = []; under = []; from = .zero; reach = 0; return }
+        // Карту пересобрали, пока туман ещё уходит, например догрузились дороги: он уходит дальше с того же места.
+        let same = { (a: Zone, b: Zone) in a.id == b.id && a.genre == b.genre }, going = o.version == was.opened, old = going ? was.zones + was.under : was.zones + was.fresh
+        if going { born = was.born }
+        let new = open.filter { z in !old.contains { same($0, z) } }
         zones = open.filter { z in old.contains { same($0, z) } }; fresh = new; under = old.filter { z in new.contains { $0.id == z.id } }; from = o.from
         reach = new.flatMap { z in [z.shape.box.minX, z.shape.box.maxX].flatMap { x in [z.shape.box.minY, z.shape.box.maxY].map { simd_distance(P2(x, $0), o.from) } } }.max() ?? 0
     }
@@ -198,7 +200,9 @@ struct GameMap: View {
             for l in sets { land.stroke(l.path, with: .color(l.bed), style: line(15 * z / k)) }
             for l in sets { land.stroke(l.path, with: .color(l.tint), style: line(8 * z / k)) }
         }
-        let gone = art.gone(time), clear = calm || gone >= 1 ? Double.infinity : art.reach * (1 - pow(1 - gone, 2.2))
+        // Круг растёт до дальнего угла экрана, а не до края зоны: иначе всё видимое открылось бы за пару кадров.
+        let corner = [view.minX, view.maxX].flatMap { x in [view.minY, view.maxY].map { simd_distance(P2(x, $0), art.from) } }.max() ?? 0
+        let gone = art.gone(time), clear = calm || gone >= 1 ? Double.infinity : min(art.reach, corner) * (1 - pow(1 - gone, 1.6))
         roads(art.zones + (gone < 1 ? art.under : []), on: land)
         if !art.fresh.isEmpty {
             // Туман уходит кругом от пройденной арки. При «Уменьшении движения» дороги просто проступают.
@@ -209,7 +213,8 @@ struct GameMap: View {
         // Пройденное и путь к выбранным воротам.
         var past = Path(), prev: P2?
         for p in run.trail { let q = CGPoint(x: p.x, y: p.y); if prev.map({ simd_distance($0, p) > 40 }) ?? true { past.move(to: q) } else { past.addLine(to: q) }; prev = p }
-        land.stroke(past, with: .color(night), style: line(9 / k)); land.stroke(past, with: .color(.white), style: line(5 / k))
+        // След тёмный: белые на карте только дороги сюрприза и пунктир к выбранной арке.
+        land.stroke(past, with: .color(quiet), style: line(7 / k)); land.stroke(past, with: .color(night), style: line(4 / k))
         // Белый пунктир ведёт к выбранной арке.
         if let way = m.target?.route {
             var p = Path(); p.addLines(way.map { CGPoint(x: $0.x, y: $0.y) }); let w = 5 / k
@@ -263,8 +268,10 @@ struct GameMap: View {
             let dot = Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)); g.stroke(dot, with: .color(night), lineWidth: 5); g.fill(dot, with: .color(quiet))
         }
         // Та, к которой бегут, крупнее, поверх остальных и качается в такт.
-        for gate in run.rim.sorted(by: { ($0.id == next ? 1 : 0, $0.id) < ($1.id == next ? 1 : 0, $1.id) }) {
-            let q = spot(gate.position, t), big = gate.id == next, r = (big ? 32 * (1 + 0.08 * pow(1 - m.beat(), 2)) : 23) * shown(gate.position)
+        func rank(_ g: Gate) -> Int { g.id == next ? 2 : g.surprise ? 1 : 0 }
+        let small = 23 * min(1, max(0.7, camera.scale / 1.4))
+        for gate in run.rim.sorted(by: { (rank($0), $0.id) < (rank($1), $1.id) }) {
+            let q = spot(gate.position, t), big = gate.id == next, r = (big ? 32 * (1 + 0.08 * pow(1 - m.beat(), 2)) : small) * shown(gate.position)
             guard r > 2, screen.contains(q) else { continue }
             if gate.surprise { surprise(&g, at: q, radius: r) } else { ring(&g, at: q, radius: r, look: gate.genre.look) }
             if m.target?.gate.id == gate.id { g.stroke(Path(ellipseIn: CGRect(x: q.x - r - 6, y: q.y - r - 6, width: r * 2 + 12, height: r * 2 + 12)), with: .color(.white), lineWidth: 4) }
