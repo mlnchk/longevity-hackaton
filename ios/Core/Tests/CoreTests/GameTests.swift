@@ -387,3 +387,76 @@ func hold(_ g: inout Grip, _ sec: Double, _ at: (Double) -> SIMD3<Double>) -> [(
     me.advance(beginnerPace * 30); al.resume(at: me.position, ar: ar(me.position)); run(5)
     #expect(abs(al.angle - twist) < 0.09, "поворот, который узнали, не забыт"); #expect(simd_distance(al.toMap(ar(me.position)), me.position) < 2)
 }
+
+// MARK: программа «идём и бежим»
+
+/// Идёт по программе. `gates` говорит, что впереди на этой секунде и что пройдено.
+func follow(_ c: inout Coach, _ sec: Double, standing: Bool = false, gates: (Double, Coach) -> (ahead: [(id: Int, metres: Double)], passed: [Int]) = { _, _ in ([], []) }) -> [(at: Double, event: Coach.Event)] {
+    (0..<Int(sec / step)).flatMap { i in let t = Double(i) * step, g = gates(t, c); return c.update(dt: step, standing: standing, speed: 1.3, gates: g.ahead, passed: g.passed).map { (t, $0) } }
+}
+func begins(_ e: [(at: Double, event: Coach.Event)]) -> [Int] { e.compactMap { if case .begin = $0.event { Int($0.at.rounded()) } else { nil } } }
+
+@Test func firstRunAlternatesWalkingAndRunningForSeventeenMinutes() {
+    var c = Coach(.first); let e = follow(&c, 18 * 60)
+    #expect(begins(e) == [0, 300, 360, 540, 600, 780, 840]); #expect(e.last?.event == .finished); #expect(abs((e.last?.at ?? 0) - 17 * 60) < 1); #expect(c.leg == nil)
+    let warned = e.filter { if case .soon = $0.event { true } else { false } }.map { Int($0.at.rounded()) }
+    #expect(warned == [290, 350, 530, 590, 770, 830], "за 10 секунд до каждой смены")
+    #expect((120...180).contains(Program.short.seconds))
+}
+@Test(arguments: [288.0, 300, 318]) func runningStartsAtTheGate(at gate: Double) {
+    // Ворота стоят каждые 34 секунды ходьбы, одни из них приходятся около пятой минуты.
+    let times = (-9...20).map { gate + Double($0) * 34 }
+    var c = Coach(.first), shown: Double?
+    let e = follow(&c, 420) { t, now in
+        let ahead = times.indices.filter { times[$0] > t && times[$0] < t + 60 }.map { (id: $0, metres: (times[$0] - t) * 1.3) }
+        if shown == nil, now.start != nil { shown = t }
+        return (ahead, times.indices.filter { times[$0] <= t && times[$0] > t - step })
+    }
+    let runs = begins(e)[1]; print("ворота на \(gate) с, бег с \(runs), показаны с \(shown ?? -1)")
+    #expect(times.contains { abs($0 - Double(runs)) < 1 }, "бег начался в воротах"); #expect((285...326).contains(runs))
+    #expect((shown ?? 999) < Double(runs) - 8, "ворота видно заранее"); #expect(abs(begins(e)[2] - runs - 60) <= 1, "бежим полную минуту")
+}
+@Test func turningAwayFromTheGateStartsTheRunByTime() {
+    // Ворота были впереди, но бегун свернул, и они отдаляются.
+    var c = Coach(.first); let e = follow(&c, 400) { t, _ in ([(id: 1, metres: t < 295 ? (310 - t) * 1.3 : 20 + (t - 295) * 1.3)], []) }
+    #expect((300...326).contains(begins(e)[1]))
+}
+@Test func stoppingWaitsAndWalkingInsteadOfRunningIsFine() {
+    var c = Coach(.first); _ = follow(&c, 310); #expect(c.leg?.kind == .run); let left = c.left
+    let quiet = follow(&c, 90, standing: true); #expect(quiet.isEmpty); #expect(c.waiting); #expect(c.left == left, "стоял на светофоре - время ждало")
+    // Весь беговой отрезок прошёл шагом: дальше всё по плану.
+    let e = follow(&c, 60); #expect(!c.waiting); #expect(begins(e).count == 1); #expect(c.leg?.kind == .walk); #expect(c.index == 2)
+}
+@Test func realRouteStartsMostRunsAtGates() throws {
+    let n = try park(); var atGate = 0, all = 0
+    for r in routes.keys.sorted() { for seed: UInt64 in 1...3 {
+        var me = Runner(n, through: routes[r]!), run = Run(network: n, seed: seed, start: me.position), c = Coach(.first), look = 0.0
+        while c.leg != nil {
+            let v = c.leg!.kind == .run ? beginnerPace : 1.35, was = me.position; me.advance(v * step); let d = me.position - was; if simd_length(d) > 0 { look = atan2(d.y, d.x) }
+            let got = run.move(to: me.position, dt: step), had = c.start?.gate
+            for e in c.update(dt: step, standing: false, speed: v, gates: c.looking ? run.ahead(of: me.position, look: look) : [], passed: got.map(\.id)) {
+                if case .begin(let l) = e, l.kind == .run { all += 1; if had != nil, got.contains(where: { $0.id == had }) { atGate += 1 } }
+            }
+        }
+    } }
+    print("беговых отрезков \(all), начались в воротах \(atGate)"); #expect(Double(atGate) > Double(all) * 0.7)
+}
+@Test func walkingThinsTheTrackAndRunningBringsEverythingBack() {
+    let band: [Instrument] = [.kick, .bass, .clicks, .chords, .lead]; var m = Mix()
+    func loud(_ i: Instrument) -> Double { m.gains[Instrument.band.firstIndex(of: i)!] }
+    m.update(leg: .walk, lineup: band, live: nil, dt: 20); #expect(band.filter { loud($0) > 0.5 } == [.bass, .chords])
+    m.update(leg: .walk, lineup: band, live: .claps, dt: 20); #expect(loud(.claps) > 0.9, "то, что пишешь, слышно всегда")
+    m.update(leg: .run, lineup: band, live: nil, dt: 2); #expect(band.allSatisfy { loud($0) > 0.95 })
+    m.update(leg: .walk, lineup: [.kick, .claps], live: nil, dt: 20); #expect(loud(.kick) > 0.9, "одни ударные - трек всё равно не молчит"); #expect(loud(.claps) < 0.1)
+    m.update(leg: nil, lineup: band, live: nil, dt: 20); #expect(band.allSatisfy { loud($0) > 0.95 }, "свободный бег играет всё")
+}
+/// Через настоящий звук: на ходьбе трек тише, но слышен.
+@Test func walkingLegSoundsCalmerThanTheRun() {
+    func play(_ leg: Program.Kind) -> [Float] {
+        let s = Synth(sampleRate: 44100, seed: 2); var m = Mix(); m.update(leg: leg, lineup: Instrument.band, live: nil, dt: 30)
+        s.update { $0.bpm = 160; $0.level = 6; for (i, g) in m.gains.enumerated() { $0.layers[i] = g } }
+        for i in Instrument.band { s.gate(i, .techno); for _ in 0..<20 { s.run(speed: beginnerPace, dt: 1); _ = render(s, 0.05) } }
+        return render(s, 6)
+    }
+    let walk = rms(play(.walk)), run = rms(play(.run)); print("громкость на ходьбе \(walk), на беге \(run)"); #expect(walk > 0.01); #expect(walk < run * 0.8)
+}

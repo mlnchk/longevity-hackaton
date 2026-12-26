@@ -14,6 +14,8 @@ public final class Synth: @unchecked Sendable {
         /// 0 - стоишь, звук глухой. 0,5 - идёшь, ударные мягче. 1 - бежишь.
         public var effort = 1.0
         public var volume = 1.0
+        /// Громкость партий 0...1 по порядку `Instrument.band`. Решает `Mix`, синтезатор только исполняет.
+        public var layers = SIMD8<Double>(repeating: 1)
     }
     private enum Kind { case kick, snare, clap, hat, sub, bass, stab, pad, pluck, lead, bell, crash, riser
         case tick, keys, flute  // лоу-фай
@@ -162,7 +164,7 @@ public final class Synth: @unchecked Sendable {
             // Ворота открылись - удар, партия закрепилась - тихий всплеск.
             if composer.opened > opened { play(.crash, 0, 0.2, 1.8) } else if writing, composer.live == nil { play(.crash, 0, 0.09, 1.8) }
             air(composer.home ?? .techno, i, L, ch)
-            for n in notes { sound(n, gain: composer.live == nil ? 1 : n.live ? 1.25 : 0.85) }
+            for n in notes where c.layers[n.role.rawValue] > 0.02 { sound(n, gain: (composer.live == nil ? 1 : n.live ? 1.25 : 0.85) * c.layers[n.role.rawValue]) }
         } else {
             tone = Double(L) / 10
             stages(i, L, ch)

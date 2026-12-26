@@ -248,6 +248,12 @@ struct GameMap: View {
                 let n = icon.size, f = z * 0.56 / max(n.width, n.height); g.draw(icon, in: CGRect(x: q.x - n.width * f / 2, y: q.y - n.height * f / 2, width: n.width * f, height: n.height * f))
             }
             if chosen { g.stroke(Path(ellipseIn: box.insetBy(dx: -5, dy: -5)), with: .color(Self.ink), lineWidth: 3.5) }
+            // С этих ворот программа начнёт бег.
+            if m.coach?.start?.gate == gate.id {
+                g.stroke(Path(ellipseIn: box.insetBy(dx: -6, dy: -6)), with: .color(sun), lineWidth: 6)
+                let label = g.resolve(Text("\(Image(systemName: "figure.run")) Старт бега").font(.text(17, .heavy)).foregroundStyle(.black)), n = label.measure(in: CGSize(width: 220, height: 40)), c = CGPoint(x: min(size.width - n.width / 2 - 18, max(n.width / 2 + 18, q.x)), y: q.y - z / 2 - 30)
+                g.fill(Path(roundedRect: CGRect(x: c.x - n.width / 2 - 11, y: c.y - 17, width: n.width + 22, height: 34), cornerRadius: 17), with: .color(sun)); g.draw(label, at: c)
+            }
         }
         // Стрелки на развилках поверх ворот. Ближайшая развилка впереди подписана: что даёт каждая дорога.
         guard k > 1.6 else { return }

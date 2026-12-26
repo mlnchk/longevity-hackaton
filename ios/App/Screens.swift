@@ -35,6 +35,7 @@ struct HomeView: View {
                     Legend()
                     Text(status).font(.text(17, .medium)).fixedSize(horizontal: false, vertical: true)
                     if let fix { Button(fix) { m.retry() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white)) }
+                    PlanPicker()
                     Toggle(isOn: $m.testLayout) { Text("Тестовая раскладка").font(.text(17, .semibold)); Text("Все жанры и редкие ворота в двух минутах пешком").font(.text(14, .regular)).foregroundStyle(.white.opacity(0.75)) }.tint(sun)
                     Button("Побежали") { m.start() }.buttonStyle(Big(fill: sun))
                     HStack {

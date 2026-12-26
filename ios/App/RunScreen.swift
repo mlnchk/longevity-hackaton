@@ -14,14 +14,16 @@ struct RunView: View {
         GeometryReader { box in
             let safe = box.safeAreaInsets, height = box.size.height + box.safeAreaInsets.top + box.safeAreaInsets.bottom, level = m.panel.level
             let roof = safe.top + strip + Gap.small, full = height - roof
-            let sizes: [Panel.Level: CGFloat] = [.low: head + safe.bottom, .mid: height * 0.54, .top: full]
+            // Кадр камеры 3:4 виден целиком, внизу панель занимает всё остальное.
+            let lens = box.size.width * 4 / 3, room = height - lens - safe.bottom
+            let sizes: [Panel.Level: CGFloat] = [.low: max(head, room) + safe.bottom, .mid: height * 0.54, .top: full]
             let shown = m.panel.locked ? full : min(full, max(sizes[.low]!, sizes[level]! - pull))
             ZStack(alignment: .top) {
                 night
-                // Середина кадра держится в середине того, что не закрыла панель: дорога видна на любом уровне.
-                if m.canSee { WorldView(model: m, lens: m.lens).frame(height: height).offset(y: -min(shown, height * 0.54) / 2 + strip / 2).animation(move, value: level).opacity(m.lens == .live ? 1 : 0).animation(.easeOut(duration: 0.25), value: m.lens) }
+                // Панель выше - кадр виден на всю ширину, а сверху и снизу срезан поровну: дорога остаётся в середине.
+                if m.canSee { WorldView(model: m, lens: m.lens).frame(height: lens).offset(y: min(0, max(height * 0.46, height - shown) - lens) / 2).animation(move, value: level).opacity(m.lens == .live ? 1 : 0).animation(.easeOut(duration: 0.25), value: m.lens) }
                 VStack(spacing: 0) {
-                    PanelHead(pull: $pull) { end in
+                    PanelHead(pull: $pull, room: level == .low ? room : nil) { end in
                         let want = sizes[level]! - end, next = Panel.Level.allCases.min { abs(sizes[$0]! - want) < abs(sizes[$1]! - want) }!
                         withAnimation(move) { m.pull(to: next); pull = 0 }
                     }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { head = $0 }
@@ -34,7 +36,8 @@ struct RunView: View {
                 VStack(spacing: Gap.small) {
                     RunStrip().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { strip = $0 }
                     // Когда карта почти во весь экран, сообщения ложатся на неё, а не на шапку панели.
-                    Messages().padding(.top, level == .top ? head : 0)
+                    Messages().padding(.top, level == .top ? head : 0).frame(maxWidth: .infinity)
+                        .background(alignment: .top) { if m.lens == .live, level != .top { StartTag() } }
                 }.padding(.horizontal, Gap.edge).padding(.top, safe.top)
                 Flash(count: m.flash.count, color: m.flash.genre.color).id(m.flash.count)
             }.frame(height: height).ignoresSafeArea()
@@ -48,6 +51,8 @@ struct RunView: View {
 struct PanelHead: View {
     @Environment(RunModel.self) private var m
     @Binding var pull: CGFloat
+    /// Высота, которую шапка занимает целиком: внизу карты под ней нет.
+    var room: CGFloat?
     let drop: (CGFloat) -> Void
     @State private var sure = false
     /// Сбрасывается и тогда, когда жест оборвала система.
@@ -62,9 +67,12 @@ struct PanelHead: View {
                         .foregroundStyle(sure ? .black : .white).frame(width: 68, height: 64).background(sure ? sun : Faint.fill, in: .rect(cornerRadius: Corner.button)).contentShape(.rect)
                 }.buttonStyle(.plain).accessibilityLabel(sure ? "Точно закончить?" : "Финиш")
             }
-            Lineup(parts: m.jam?.loops ?? [], take: m.jam?.take)
+            if room != nil { Spacer(minLength: 0) }
+            PlanRow()
+            if room != nil { Spacer(minLength: 0) }
+            Lineup(parts: m.jam?.loops ?? [], take: m.jam?.take, tile: room == nil ? 42 : 58)
         }
-        .padding(.horizontal, Gap.wide).padding(.top, Gap.small).padding(.bottom, Gap.edge).frame(maxWidth: .infinity).background(night).contentShape(.rect)
+        .padding(.horizontal, Gap.wide).padding(.top, Gap.small).padding(.bottom, Gap.edge).frame(maxWidth: .infinity).frame(height: room.map { max($0, 210) }, alignment: .top).background(night).contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global).updating($touching) { _, on, _ in on = true }.onChanged { v in if !m.panel.locked { pull = v.translation.height } }.onEnded { v in if !m.panel.locked { drop(v.predictedEndTranslation.height) } })
         .onChange(of: touching) { m.pulling = touching && !m.panel.locked; if !touching, pull != 0 { drop(pull) } }
         .accessibilityElement(children: .contain).accessibilityIdentifier("шапка")
@@ -142,9 +150,10 @@ struct Messages: View {
     @Environment(RunModel.self) private var m
     var body: some View {
         VStack(spacing: Gap.small) {
-            if let t = m.toast { Text(t).font(.wide(21, .heavy)).multilineTextAlignment(.center).padding(.horizontal, Gap.wide).padding(.vertical, Gap.edge).background(night, in: .rect(cornerRadius: Corner.button)).transition(.scale(scale: 0.9).combined(with: .opacity)) }
+            if let c = m.caption { Caption(title: c.title, note: c.note, run: c.run).transition(.scale(scale: 0.9).combined(with: .opacity)) }
+            else if let t = m.toast { Text(t).font(.wide(21, .heavy)).multilineTextAlignment(.center).padding(.horizontal, Gap.wide).padding(.vertical, Gap.edge).background(night, in: .rect(cornerRadius: Corner.button)).transition(.scale(scale: 0.9).combined(with: .opacity)) }
             if let h = m.hint { Label(h, systemImage: "exclamationmark.triangle.fill").font(.text(17, .bold)).foregroundStyle(.black).padding(.horizontal, Gap.wide).padding(.vertical, Gap.edge).background(sun, in: .rect(cornerRadius: Corner.button)) }
-        }.animation(.spring(duration: 0.35), value: m.toast).allowsHitTesting(false)
+        }.animation(.spring(duration: 0.35), value: m.toast).animation(.spring(duration: 0.35), value: m.caption?.title).allowsHitTesting(false)
     }
 }
 /// Низ карты: атрибуция, возврат к бегуну, выбранные ворота и ползунок симуляции.
@@ -164,11 +173,12 @@ struct MapTools: View {
 struct Lineup: View {
     let parts: [Jam.Part]
     var take: Jam.Take?
+    var tile: CGFloat = 42
     var body: some View {
         HStack(spacing: Gap.tight) {
             ForEach(Instrument.band, id: \.self) { i in
                 let live = take?.part.instrument == i, part = live ? take?.part : parts.last { $0.instrument == i }
-                Image(systemName: i.icon).font(.system(size: 17, weight: .bold)).foregroundStyle(.white.opacity(part == nil ? 0.5 : 1)).frame(maxWidth: .infinity).frame(height: 42)
+                Image(systemName: i.icon).font(.system(size: 17, weight: .bold)).foregroundStyle(.white.opacity(part == nil ? 0.5 : 1)).frame(maxWidth: .infinity).frame(height: tile)
                     .background(part?.genre.color ?? .clear, in: .rect(cornerRadius: Corner.slot))
                     .overlay(RoundedRectangle(cornerRadius: Corner.slot).stroke(live ? .white : part == nil ? Faint.line : .clear, lineWidth: live ? 3.5 : 1.5))
             }

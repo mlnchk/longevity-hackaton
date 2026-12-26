@@ -281,6 +281,10 @@ public struct Run: Sendable {
         return best.s
     }
 
+    /// Обычные ворота впереди по ходу и метры до них.
+    public func ahead(of p: P2, look: Double, within reach: Double = 90) -> [(id: Int, metres: Double)] {
+        near(p, radius: reach).filter { !$0.isRare && simd_dot($0.position - p, P2(cos(look), sin(look))) > 0.5 * simd_distance($0.position, p) }.map { ($0.id, simd_distance($0.position, p)) }
+    }
     /// Ближайшая развилка впереди на дороге, по которой бегут. Соседние дороги не в счёт.
     public func fork(ahead p: P2, look: Double, within reach: Double = 70) -> Fork? {
         guard let way = network.nearest(p, in: playable, course: look, within: 20)?.way else { return nil }

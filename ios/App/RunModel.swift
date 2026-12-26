@@ -64,6 +64,12 @@ import UIKit
     private(set) var canSee = false
     /// Тестовая раскладка: редкие ворота рядом, ступени открываются быстро.
     var testLayout = UserDefaults.standard.bool(forKey: "testLayout") { didSet { UserDefaults.standard.set(testLayout, forKey: "testLayout"); rebuild(at: here) } }
+    /// Выбранная программа. `nil` - свободный бег. Новичок начинает с первой пробежки.
+    var plan: Program? = { let id = UserDefaults.standard.string(forKey: "plan"); return id == nil ? .first : Program.all.first { $0.id == id } }() { didSet { UserDefaults.standard.set(plan?.id ?? "free", forKey: "plan") } }
+    /// Ведёт по программе. Для экрана обновляется 10 раз в секунду.
+    private(set) var coach: Coach?
+    /// Крупная надпись программы.
+    private(set) var caption: (title: String, note: String?, run: Bool)?
     /// Скорость симуляции, км/ч.
     var demoSpeed = 8.0
     /// Законченная пробежка: след и цифры. Запись звука может не получиться, след остаётся.
@@ -91,6 +97,10 @@ import UIKit
     @ObservationIgnored private var heated = false
     @ObservationIgnored private var track = GroundTrack(at: .zero)
     @ObservationIgnored private var drive = Drive()
+    /// Программа каждого кадра и громкость партий по ней.
+    @ObservationIgnored private var guide: Coach?
+    @ObservationIgnored private var mix = Mix()
+    @ObservationIgnored private var captionTask: Task<Void, Never>?
     @ObservationIgnored private var clock = 0.0
     @ObservationIgnored private var lastStep = 0.0
     @ObservationIgnored private var lastUI = 0.0
@@ -279,6 +289,7 @@ import UIKit
         target = nil; level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
         let rate = audio.sampleRate, s = Synth(sampleRate: rate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970), usual: isDemo ? beginnerPace : Self.usual); synth = s; jam = s.jam; ahead = nil; fork = nil
         recorder = Recorder(sampleRate: rate); audio.play(s, into: recorder, rate: rate)
+        guide = plan.map(Coach.init); coach = guide; mix = Mix(); caption = nil
         panel = Panel(); grip = Grip(); pulling = false; coveredAt = nil; heated = false; lens = .live; trackingIssue = nil; arPosition = nil
         #if DEBUG
         let d = UserDefaults.standard
@@ -294,13 +305,14 @@ import UIKit
                 if idle > (self.canSee && self.lens == .live ? 0.1 : UIApplication.shared.applicationState == .active ? 0.01 : 0.06) { self.step() }
             }
         }
-        say(!canSee ? "Камеры нет, играем по карте" : network.playable.isEmpty ? "Беги, ворота появятся впереди" : "Беги к ближайшим воротам")
+        // С программой первой приходит её надпись.
+        if !canSee || plan == nil { say(!canSee ? "Камеры нет, играем по карте" : network.playable.isEmpty ? "Беги, ворота появятся впереди" : "Беги к ближайшим воротам") }
     }
     func finish() {
         timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
         if !isDemo, let v = synth?.jam.usual { Self.usual = v }
         demo = nil; onPass = nil; mark(); audio.stop(); recorder?.close(); toast = nil; motion.stopDeviceMotionUpdates(); UIApplication.shared.isIdleTimerDisabled = false
-        playback = recorder.flatMap { Playback($0.folder) }; finished = recorder?.log ?? RunLog(); recorder = nil; phase = .done
+        playback = recorder.flatMap { Playback($0.folder) }; finished = recorder?.log ?? RunLog(); recorder = nil; phase = .done; guide = nil; coach = nil; caption = nil
     }
     /// Прошлая пробежка из файла.
     func openLast() {
@@ -383,7 +395,7 @@ import UIKit
             let was = jam?.take; jam = synth?.jam
             // Партия дописана и закрепилась в треке.
             if was != nil, jam?.take == nil { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-            watchCamera()
+            coach = guide; watchCamera()
             fork = run?.fork(ahead: here, look: look)
             ahead = nearest().map { ($0, simd_distance($0.position, here)) }
             let lv = Stage.level(score) + Stage.lift(score); if lv != level { level = lv; if lv >= Stage.all.count - 1 { say(Stage.title(score)) } }
@@ -404,15 +416,47 @@ import UIKit
         // Нет данных о шагах - оцениваем каденс по скорости.
         drive.update(speed: v, cadence: cadence > 0 ? cadence : v < 0.5 ? 0 : min(186, max(90, 60 + v * 46)), dt: dt)
         synth?.run(speed: v, cadence: cadence, dt: dt)
-        for g in run?.move(to: here, dt: dt) ?? [] { passed(g) }
+        let got = run?.move(to: here, dt: dt) ?? []; for g in got { passed(g) }
+        lead(dt, passed: got.map(\.id))
         let sc = run?.score ?? 0
         synth?.update { c in
             c.level = Stage.level(sc); c.fraction = Stage.fraction(sc); c.lift = Stage.lift(sc); c.rares = Set(run?.sounds ?? []); c.genres = run?.genres ?? []
             c.bpm = drive.bpm; c.effort = drive.effort
+            for (i, g) in mix.gains.enumerated() { c.layers[i] = g }
         }
         for r in run?.visibleRares ?? [] where !knownRares.contains(r.id) { knownRares.insert(r.id); say("Рядом редкие ворота: \(r.sound.name)") }
         if clock - lastPing > 1.6, v > 0.4, let t = nearest() { lastPing = clock; synth?.ping(pan: pan(to: t.position), near: max(0, 1 - simd_distance(t.position, here) / 60)) }
     }
+    /// Шаг программы: время идёт, пока бегун движется, а громкость партий следует за отрезком.
+    private func lead(_ dt: Double, passed: [Int]) {
+        if var c = guide {
+            let way = track.speed > 0.7 ? track.course ?? look : look
+            let events = c.update(dt: dt, standing: drive.gait == .standing, speed: track.speed, gates: c.looking ? run?.ahead(of: here, look: way) ?? [] : [], passed: passed); guide = c
+            for e in events { coach = c; cue(e, c) }
+        }
+        mix.update(leg: guide?.leg?.kind, lineup: jam?.loops.map(\.instrument) ?? [], live: jam?.take?.part.instrument, dt: dt)
+    }
+    /// Сигнал программы: надпись, вибрация и короткий звук. Звук слышно и в кармане.
+    private func cue(_ e: Coach.Event, _ c: Coach) {
+        switch e {
+        case .begin(let l):
+            show("\(l.kind.verb) \(span(l.seconds))", c.index == 0 ? "ворота собирают трек" : l.kind == .run ? "весь трек звучит" : "музыка спокойнее", run: l.kind == .run)
+            audio.cue(l.kind == .run ? [660, 880, 1320] : [880, 587]); buzz(l.kind == .run ? 3 : 2, .heavy)
+        case .soon(let k): show("Ещё 10 секунд", k == .run ? c.start == nil ? "и бежим" : "бежим от ворот" : "и идём", run: false); audio.cue([990]); buzz(1, .medium)
+        case .finished: show("Программа пройдена", "беги дальше сколько хочешь", run: true); audio.cue([660, 880, 1320, 1760]); buzz(3, .heavy)
+        }
+    }
+    private func show(_ t: String, _ note: String?, run: Bool) {
+        caption = (t, note, run); toast = nil; captionTask?.cancel()
+        captionTask = Task { try? await Task.sleep(for: .seconds(3.5)); if !Task.isCancelled { caption = nil } }
+    }
+    private func buzz(_ times: Int, _ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+        // С погасшим экраном тонкая вибрация не работает, остаётся обычная.
+        guard UIApplication.shared.applicationState == .active else { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate); return }
+        Task { let h = UIImpactFeedbackGenerator(style: style); for _ in 0..<times { h.impactOccurred(); try? await Task.sleep(for: .milliseconds(160)) } }
+    }
+    /// Где стоят ворота, с которых начнётся бег.
+    var startSpot: P2? { coach?.start.flatMap { run?.gates[$0.gate]?.position } }
     /// Нажали на ворота: строим к ним путь по дорожкам. `nil` снимает выбор.
     func select(_ g: Gate?) {
         guard let g, let run, run.gates[g.id] != nil || run.visibleRares.contains(where: { $0.id == g.id }) else { target = nil; return }
