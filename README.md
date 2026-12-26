@@ -2,65 +2,98 @@
 
 # Runner DJ
 
-Рабочее имя в коде, проекте Xcode и цели сборки - Trek.
+**An iPhone AR game that makes your first runs fun: your body mixes the music, and the streets around you are the playlist.**
 
-AR-игра для бегунов на iPhone. На всех дорогах вокруг тебя стоят арки. Тело решает, сколько музыки: идёшь - лёгкий бит, бежишь - плотный. Арка решает, что играет: дроп и новая тема в твоём жанре или другой жанр. После финиша трек можно послушать: бегун на карте идёт вместе со звуком. Всё, что видит и слышит игрок, на английском.
+Most beginners quit running because it is boring and hard. Runner DJ gives them a reason to go a little further: there is always another arch down the road, and it changes what you hear.
 
-## Как играть
+<p>
+  <img src="docs/images/arches.jpg" height="420" alt="Two orange arches standing across a park road, the nearer one 12 metres away">
+  <img src="docs/images/map.jpg" height="420" alt="Dark map with pink, green and white streets and arches where the colours meet">
+</p>
 
-- **Знакомство** - при первом запуске: шагаешь на месте, приседаешь, поворачиваешься вокруг себя, и игра знает твой шаг, любимый жанр и стороны света. Любой шаг можно пройти касанием или пропустить. Повторить: круглая кнопка с человечком справа вверху на главном экране.
-- **Зоны и арки.** Дороги вокруг старта поделены на зоны примерно по 330 м, внутри зоны один жанр, на каждой границе стоит арка цвета зоны за ней. Зоны вытянуты вдоль длинных улиц, а границу между улицами ставят за поворот: арка стоит в 28 м за углом. Внутри зоны стоят арки-соло: жанр тот же, вступает соло. Они не ближе 150 м к другим аркам, в мелкой сетке улиц до 75 м. Перед аркой музыка нарастает, в арке дроп, дальше играет жанр новой зоны. Вернулся через ту же арку - вернулся прежний жанр. Мир намечен на старте и до финиша не меняется, догруженная карта только добавляет зоны. Срезал дворами - через 5 секунд жанр меняется тихо, без дропа. Пройденная арка молчит, пока бегун не отошёл на 40 м. На стадионе три зоны на круг.
-- **Туман.** Видна зона бегуна, все соседние и всё в 600 м от него. Дальняя арка в переулке короче 300 м на карте точка, кольцом она становится за 150 м. Прошёл арку - открылись соседи новой зоны, открытое не закрывается.
-- **Сюрприз.** Примерно каждая шестая зона: арка белая с «?», жанр по возможности тот, который не выбирали. Настоящий цвет зона получает, когда бегун в неё вошёл.
-- **Жанры** включают и выключают на главном экране до старта, от одного до пяти: на карте только они и сюрпризы. Первым звучит включённый последним, им же окрашена зона старта. Последний оставшийся не выключается. На бегу жанр меняют только зоны, что звучит, видно по цвету панели. Соседние зоны разных жанров, вокруг зоны жанры поделены как можно ровнее.
-- **Карта перед стартом** двигается, масштабируется и показывает путь к арке, на которую нажали.
-- **На бегу** сверху камера с арками на дороге, под ней панель с картой, а в самом низу всегда на одном месте пульт: метры и стрелка к следующей арке, под ними время, дистанция, голос и стоп. Карту тянут за ручку на её верхнем крае, у неё два уровня: чуть больше половины экрана и почти весь экран. Поднял телефон перед собой - видна дорога, опустил - карта. Потянул сам - панель стоит, пока телефон не сменит положение. Верх пульта чёрный на ходьбе и цвета жанра на беге, это видно и боковым зрением.
-- **Камера бережёт батарею**: под картой она ничего не рисует, через 45 секунд выключается. На перегретом телефоне и без доступа к камере игра идёт по карте.
-- **Телефон в кармане** работает: арки засчитываются по GPS, звук идёт с заблокированным экраном.
-- Нет карты, интернета или точного GPS - бежать всё равно можно: арки появляются впереди.
+*Design renders: arches on a road, and the map during a run.*
 
-### Проверить на месте
+## What it does
 
-- **Темп кнопкой.** На бегу долгое нажатие на время показывает над пультом ряд Stand, Walk, Jog, Run: 0, 105, 150 и 178 шагов в минуту. Музыка отвечает сразу. Второе нажатие на ту же кнопку возвращает датчики, спрятанный ряд тоже. Показан ли ряд, приложение помнит между запусками, сам темп - нет.
-- **Дев-меню.** Долгое нажатие на метры на бегу или на название Runner DJ на главном экране. В нём размер зоны от 100 до 500 м (действует со следующего старта), кнопка Build-up (нарастание и дроп без бега), реплики Саманты и её голос.
+- **Your pace is the mixer.** Stand still and you hear a soft pad. Walk and a light beat comes in. Jog and the drums join. Run and the whole band plays.
+- **Streets have genres.** Roads around you are split into coloured zones: Funk, Hyperpop, Industrial, Orchestral and Garage. You pick which ones you want before the run.
+- **Arches change the music.** Run through an arch of another colour and the track builds up, drops and switches genre. An arch in the colour of your street starts a solo. White arches with a "?" are a surprise.
+- **AR on real roads.** Raise the phone and the arches stand on the road ahead. Lower it and you get the map. Keep it in your pocket and the game still works by GPS and sound.
+- **Samantha runs with you.** A voice companion tells you what is ahead and jokes a little. After a few minutes of steady running she asks a question and listens to how easily you answer: the "talk test", a simple way to tell whether you are going too hard.
+- **Your run becomes a track.** At the finish you see your pace as coloured bars and can play back the music you made, while a runner on the map follows it.
 
-## Поставить на iPhone
+<img src="docs/images/pace.jpg" width="394" alt="Finish screen: bars coloured by genre, their height is the pace">
 
-1. `brew install xcodegen`, если его нет. Затем `cd ios && xcodegen && open Trek.xcodeproj`.
-2. Xcode, Settings, Accounts: войти со своим Apple ID.
-3. Проект Trek, цель Trek, Signing & Capabilities: в поле Team выбрать свой **Personal Team**. Если Xcode пишет, что Bundle Identifier занят, дописать к нему пару букв.
-4. Подключить iPhone кабелем, на телефоне нажать «Доверять».
-5. На телефоне: Настройки, Конфиденциальность и безопасность, Режим разработчика, включить. Телефон перезагрузится.
-6. В Xcode сверху выбрать свой iPhone и нажать Run (⌘R).
-7. Если телефон не открывает приложение: Настройки, Основные, VPN и управление устройством, доверять своему Apple ID.
-8. Разрешить геопозицию, камеру и движение. Звук включить, лучше в наушниках.
+It is made for beginners and 20-30 minute runs. Walking is never punished: the music just gets lighter.
 
-С Personal Team приложение работает 7 дней, потом нужно снова нажать Run. Команду `xcodegen` можно запускать сколько угодно.
+## Try it
 
-### Team и Bundle ID
+### On your iPhone with TestFlight
 
-Выбор из шага 3 переживает `xcodegen`: перед генерацией `ios/Config/keep-signing.sh` переносит Team и Bundle ID из проекта в `ios/Config/Local.xcconfig`. Этот файл не попадает в git. Его можно написать и руками:
+**https://testflight.apple.com/join/PTf792Wu**
 
+The public beta is waiting for Apple's review. If the link does not accept testers yet, build the app from source.
+
+1. Go outside with headphones on. Allow location, camera and motion.
+2. Do the short intro, or skip it.
+3. Pick your genres and press Run.
+4. Walk first, then run: the beat fills up and the bottom panel takes the colour of the genre.
+5. Follow the arrow to the next arch and run through it.
+
+**Trying it indoors?** During a run, press and hold the timer. Buttons for Stand, Walk, Jog and Run appear, and the music reacts as if you were moving.
+
+### Build from source
+
+You need a Mac with Xcode, an iPhone with iOS 18 or later, and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```sh
+brew install xcodegen
+git clone https://github.com/mlnchk/longevity-hackaton.git
+cd longevity-hackaton/ios
+xcodegen
+open Trek.xcodeproj
 ```
-DEVELOPMENT_TEAM = ABCDE12345
-PRODUCT_BUNDLE_IDENTIFIER = app.trek.prototype.cmu26.dan
+
+Then in Xcode:
+
+1. Open the Trek target, Signing & Capabilities, and choose your Team. A free Apple ID works. If the bundle identifier is taken, add a few letters to it.
+2. Connect your iPhone, turn on Developer Mode in its settings, select it at the top of Xcode and press Run.
+
+"Trek" is the working name used in the code.
+
+**No iPhone?** Choose a simulator and add the launch arguments `-demo YES -sound YES -onboarding NO` in Product > Scheme > Edit Scheme. A virtual runner goes around the lakes of the Chiang Mai University campus. The simulator has no camera, so the road is drawn.
+
+### Run the tests
+
+The game rules live in a Swift package with no UI, so they run on a Mac:
+
+```sh
+cd ios/Core
+swift test
 ```
 
-Без файла проект собирается для симулятора, а для iPhone Xcode попросит выбрать Team. Bundle ID по умолчанию задан в `ios/Config/Signing.xcconfig`.
+## How it works
 
-## Как устроено
+| Part | What it does |
+|---|---|
+| `ios/Core` | The rules, without UI or sensors: reads roads from OpenStreetMap, splits them into genre zones, places arches, tracks the runner, detects steps and pace, arranges the music, decides what Samantha says |
+| `ios/App` | The app: SwiftUI screens, ARKit and RealityKit for the camera, the map, sensors and audio |
+| `tools/stems` | Prepares music clips: splits them into drums, bass and melody |
+| `tools/render-run` | Renders the music of a simulated run to a file, to listen without a phone |
+| `app` | The first web prototype, no longer developed |
 
-- `ios/Core`: логика без интерфейса. `PathNetwork` читает дорожки OpenStreetMap, `Horizon` считает расстояния по дорогам, `World` делит дороги на зоны, ставит арки на границах и раздаёт жанры из `GenreSet`, `Run` ведёт бегуна по зонам: туман, арки вокруг, проходы, путь до следующей арки, `GroundTrack` ведёт бегуна по GPS и шагам, `Aligner` совмещает мир ARKit с картой, `MovementMeter` узнаёт темп и резкость движений, `Arranger` и `StemMixer` собирают из слоёв музыку, `RunLog` хранит след бегуна по секундам записи, `Panel` решает по наклону телефона, где стоять панели. Тесты: `cd ios/Core && swift test`.
-- `ios/App`: карта (`GameMap`), камера и 3D (`WorldView`), парк для симуляции (`Scenery`), экран бега с панелью (`RunScreen`), дев-меню (`DevMenu`), остальные экраны (`Screens`), цвета, шрифты и отступы (`Style`), датчики и ход пробежки (`RunModel`), звук (`StemPlayer`, `AudioOutput`), запись и прослушивание (`Recording`).
-- `Ring` рисует ворота-кольцо: форму жанра задаёт `RingForm`, краски `RingPaint`, двигает её `SoundLevel`, уровень низа и верха того, что сейчас играет. Пока кольцо стоит только на дорожках лоу-фая, у остальных жанров прежняя арка (`Props.gate`). Шейдер лежит строкой в `Ring.swift` и собирается на телефоне, поэтому Metal Toolchain для сборки не нужен.
-- Знакомство: `BodyMoves` в Core узнаёт шаг, присед и поворот по отсчётам датчиков, экраны и звук в `ios/App/Onboarding*.swift`, все слова в `OnboardingText.swift`. Шаг и компас лежат в `Tuning.saved`, выбранный жанр - в `Genre.favorite`, это первый жанр набора. Отладочная сборка пишет отсчёты в `Documents/motion/<время>.csv`: по ним сверяют пороги. Проверка без человека: `-onboarding YES -moves YES`, остальные ключи в `Onboarding.wanted`. Без знакомства: `-onboarding NO`.
-- Саманта в знакомстве смотрит через камеру на комнату и подгоняет на улицу: `ios/App/Samantha.swift` говорит, `SamanthaEyes.swift` узнаёт предметы на телефоне (модель Apple, если она есть, иначе Vision), `Banter` в Core выбирает реплику без повторов и решает, вышел ли человек. Тексты и записи в `App/Resources/samantha`: `lines.json` и `<id>.m4a`, `direction` - как играть реплику при записи. Читает их голос телефона (`Speaker.swift`), задуман Zoe (Premium), а где её нет, `PhoneVoice.best` берёт лучший из установленных; какой взят, видно в дев-меню. Проверка без камеры: `-room cat,bed,window`.
-- Итог пробежки: `RunLog.sections` режет её на отрезки от арки до арки, `PaceBars` в Core считает столбики, `ios/App/PaceChart.swift` рисует. Ширина - время, высота - средний темп, цвет - жанр.
-- Саманта на бегу: `RunTalk` в Core решает, что и когда сказать (арка впереди, развилки, дистанция, разговорный темп, шутки; вокруг самой арки молчит, жанр сюрприза не выдаёт), `Crossing` находит развилку впереди и жанр за каждым поворотом, `ios/App/RunVoice.swift` говорит и показывает реплику. Тексты в `App/Resources/samantha/run-lines.json`, записи там же, `<id>.m4a`. После трёх минут ровного бега она задаёт вопрос и 8 секунд слушает ответ (`Ear.swift`), а `TalkTest` в Core судит по длине кусков речи и пауз, легко ли человеку говорить. Слов он не распознаёт, звук не хранится, в журнал идут только итог и числа. Что она сказала, записано в `log.txt` пробежки строками `v`.
-- Музыка: `ios/App/Resources/tracks` - клипы, разложенные на барабаны, бас и мелодию. Тело решает, сколько слоёв звучит, арка - соло или другой жанр (`Arranger`). Новые клипы принимает одна команда: `~/tmp-trek-ai/venv/bin/python -I tools/stems/intake.py <архивы>`. Она читает `manifest.json`, дописывает `tools/stems/clips.json`, готовит слои и говорит, что послушать. Как готовятся слои и что писать в строке клипа, сказано в начале `tools/stems/prepare.py`. На слои делит модель SCNet: код и веса под MIT, обучена на MUSDB18-HQ, в приложение не входит. Послушать музыку без телефона: `tools/render-run`.
-- Записи лежат на телефоне в `Documents/runs/<время старта>`: `track.aac` и `log.txt`. Хранятся три последние. Файлы читаются, даже если приложение упало посреди бега: на главном экране будет Last run.
-- Симулятор молчит, пока не добавить `-sound YES`. Остальные ключи запуска для проверок описаны в `RunModel.boot`.
-- `ios/App/Resources/cmu.json`: вшитый участок, озёра Ang Kaew и Tad Chompoo на кампусе Chiang Mai University, центр 18.8054, 98.9487. © участники OpenStreetMap, ODbL.
-- `app/`: первый веб-прототип, больше не развивается. Запуск: `npm start`.
+- **Music** is not a playlist. Every clip is split into layers, and the app combines layers of the same tempo and key while you run.
+- **Pace** comes from the accelerometer, with the phone's pedometer and GPS as backup.
+- **Privacy.** Camera pictures and microphone sound are processed on the phone. They are not saved or sent. To load roads, the app asks OpenStreetMap servers for the area around you.
 
-Ресерч: [docs/research.md](docs/research.md).
+More detail, in Russian: [game rules and code structure](docs/README.ru.md), [research](docs/research.md).
+
+## Status
+
+This is a hackathon prototype, built in December 2026. It has been tried on short outdoor runs, not yet with a group of beginners, so we do not claim any health effect.
+
+## Credits
+
+- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL.
+- Music clips were generated with AI and split into layers with SCNet.
+- Road photo in the first picture: [Walking path at Lumphini Park](https://commons.wikimedia.org/wiki/File:Walking_path_at_Lumphini_Park.jpg) by Thanapas.som, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). We added the arches; the edited picture is under the same licence.
