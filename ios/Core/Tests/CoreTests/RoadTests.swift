@@ -24,7 +24,7 @@ func metres(_ l: [P2]) -> Double { zip(l, l.dropFirst()).reduce(0) { $0 + simd_d
 /// Первая арка на этом пути.
 func meet(_ line: [P2], in run: Run) -> (gate: Gate, at: Double)? {
     var r = run; let all = metres(line)
-    for s in stride(from: 0, through: all, by: 1) { if let g = r.move(to: Run.point(line, at: s), dt: 0.5).first(where: { !$0.isRare }) { return (g, s) } }
+    for s in stride(from: 0, through: all, by: 1) { if let g = r.move(to: Run.point(line, at: s), dt: 0.5).first { return (g, s) } }
     return nil
 }
 /// Тот же квартал, но загружены только дороги ближе `radius` метров от центра.

@@ -77,3 +77,10 @@ let long = [P2(-1500, 0), P2(-500, 0), P2(500, 0), P2(1500, 0)]
     print("кампус, прямо \(Int(straight * 100))%: между арками в среднем \(Int(all.reduce(0, +) / Double(all.count))) м, самый долгий \(Int(all.max()!)) м, первая не позже \(Int(first.max()!)) м")
     #expect(all.max()! <= 450); #expect(first.max()! <= 300)
 }
+@Test func exitWhoseNextTurnDecidesTheGenrePromisesNone() throws {
+    // Направо дорога через 40 м делится на две одинаковые, прямо и налево - одна.
+    let a = P2(80, 0), b = P2(80, -40), n = try town([[P2(-900, 0), a, P2(900, 0)], [a, P2(80, 900)], [a, b], [P2(-820, -40), b, P2(980, -40)]])
+    let f = try #require(Run(network: n, seed: 1, start: .zero, home: .funk).fork(ahead: .zero, look: 0, within: 90))
+    func exit(_ d: Double) -> Fork.Exit? { f.exits.first { abs(angleDiff($0.direction, d)) < 0.3 } }
+    #expect(exit(-.pi / 2)?.mixed == true); #expect(exit(.pi / 2)?.mixed == false); #expect(exit(0)?.mixed == false)
+}

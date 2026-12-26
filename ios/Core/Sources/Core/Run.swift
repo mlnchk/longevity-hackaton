@@ -10,7 +10,7 @@ public struct Gate: Identifiable, Sendable {
     /// Ширина прохода в метрах: вся дорога с запасом.
     public let width: Double
     public let genre: Genre
-    /// Редких арок больше нет. Уйдёт, когда камера и онбординг перестанут спрашивать.
+    /// Редких арок больше нет. Уйдёт, когда онбординг перестанет спрашивать.
     public var isRare: Bool { false }
     /// Стоит на дороге. В свободном режиме арка стоит просто впереди.
     var onRoad: Bool { id >= 0 }
@@ -27,7 +27,12 @@ public struct Ahead: Sendable {
 
 /// Развилка: куда ведут ответвления, какая там арка и сколько до неё. Выходов без арки в списке нет.
 public struct Fork: Identifiable, Sendable {
-    public struct Exit: Sendable { public let at: P2, direction: Double, genre: Genre, distance: Double; let way: Int }
+    public struct Exit: Sendable {
+        public let at: P2, direction: Double, genre: Genre, distance: Double
+        /// За выходом почти на одном расстоянии арки разных жанров: какая встретится, решит следующий поворот. Жанр не обещаем.
+        public let mixed: Bool
+        let way: Int
+    }
     public let id: Int, position: P2, exits: [Exit]
 }
 
@@ -44,6 +49,8 @@ public struct Run: Sendable {
     static let slack = 12.0
     /// Дальше этого от дорог включается свободный режим: арка стоит впереди по ходу бега.
     static let offPath = 25.0
+    /// Арки, разница до которых меньше этой, для бегуна одинаково далеко.
+    static let close = 30.0
     /// Метры между арками, можно менять на ходу. Первая от старта вдвое ближе.
     public static let spacings = 60.0...500, usualSpacing = 300.0
 
@@ -202,15 +209,20 @@ public struct Run: Sendable {
 
     // MARK: развилки
 
-    /// Первая арка, если уйти с развилки на дорогу через её следующую точку и не возвращаться.
-    public func arch(leaving n: P2, via m: P2) -> (gate: Gate, distance: Double)? {
-        guard let a = network.node[n], let b = network.node[m] else { return nil }; return arch(a, b, simd_distance(n, m))
+    /// Ближайшая арка, если уйти с развилки на дорогу через её следующую точку и не возвращаться.
+    public func arch(leaving n: P2, via m: P2) -> (gate: Gate, distance: Double)? { arches(leaving: n, via: m).first }
+    /// Все арки, до которых так добегают, ближние первыми.
+    func arches(leaving n: P2, via m: P2) -> [(gate: Gate, distance: Double)] {
+        guard let a = network.node[n], let b = network.node[m] else { return [] }; return arches(a, b, simd_distance(n, m))
     }
-    private func arch(_ n: Int, _ m: Int, _ length: Double) -> (gate: Gate, distance: Double)? {
-        fields.compactMap { id, f in f.distance(leaving: n, to: m, length).map { (gates[id]!, $0) } }.min { ($0.1, $0.0.id) < ($1.1, $1.0.id) }
+    private func arches(_ n: Int, _ m: Int, _ length: Double) -> [(gate: Gate, distance: Double)] {
+        fields.compactMap { id, f in f.distance(leaving: n, to: m, length).map { (gates[id]!, $0) } }.sorted { ($0.1, $0.0.id) < ($1.1, $1.0.id) }
     }
     private func fork(_ j: Joint) -> Fork? {
-        let e = j.exits.compactMap { x in arch(j.node, x.via, x.length).map { Fork.Exit(at: x.at, direction: x.direction, genre: $0.gate.genre, distance: $0.distance, way: x.way) } }
+        let e = j.exits.compactMap { x -> Fork.Exit? in
+            let all = arches(j.node, x.via, x.length); guard let g = all.first else { return nil }
+            return Fork.Exit(at: x.at, direction: x.direction, genre: g.gate.genre, distance: g.distance, mixed: all.contains { $0.gate.genre != g.gate.genre && $0.distance < g.distance + Self.close }, way: x.way)
+        }
         return e.count > 1 ? Fork(id: j.id, position: j.position, exits: e) : nil
     }
     /// Все развилки, с которых видно хотя бы две арки.

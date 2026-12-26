@@ -246,6 +246,8 @@ struct GameMap: View {
         for e in f.exits {
             // Дорога, по которой прибежали, подписи не требует.
             if simd_length(to) > 6, abs(angleDiff(e.direction, atan2(-to.y, -to.x))) < 0.7 { continue }
+            // Жанр решит следующий поворот: арки и так видны на карте.
+            if e.mixed { continue }
             let b = spot(e.at, t), d = P2(b.x - a.x, b.y - a.y), u = d / max(1, simd_length(d)), c = CGPoint(x: a.x + u.x * 46, y: a.y + u.y * 46), side = u.x < -0.25 ? -1.0 : 1
             ring(&g, at: c, radius: 27, look: e.genre.look)
             if mixed { tag(&g, Text(e.genre.title), at: CGPoint(x: c.x + side * 96, y: c.y + (u.y > 0.5 ? 22 : -22)), tint: e.genre.color) }
