@@ -221,17 +221,31 @@ private func arrival(_ r: Run, _ f: Fork) -> Double? {
     // Топчется на месте: GPS гуляет, направления нет.
     for k in 0..<30 { _ = run.move(to: P2(-150, -150) + P2(cos(Double(k) * 2.1), sin(Double(k) * 2.1)) * 3, dt: 1) }; #expect(run.heading == nil)
 }
+/// Проверка обещаний идёт в фоне: пока её нет или она про другую развилку, жанр не обещан.
+@Test func genreIsPromisedOnlyAfterTheCheckOfThisVeryFork() throws {
+    let all = crossings(try park(), near: P2(45, -60), seed: 1, metres: 2500).map(\.c), named = all.filter { $0.exits.contains { !$0.mixed } }
+    let c = try #require(named.first), other = try #require(named.first { $0.id != c.id })
+    func promised(_ c: Crossing) -> [Genre] { c.exits.filter { !$0.mixed }.map(\.genre) }
+    #expect(promised(c.promising(nil)).isEmpty); #expect(promised(c.promising(other)).isEmpty); #expect(promised(c.promising(c)) == promised(c))
+    // Пока проверка шла, раскладка сменилась: та же развилка, но арки уже другие.
+    let moved = Crossing(id: c.id, distance: c.distance, exits: c.exits.map { .init($0.side, $0.genre, distance: $0.distance, mixed: false, via: $0.via, arch: $0.arch + P2(40, 0)) }, arriving: nil, way: c.way)
+    #expect(!moved.settled(by: c)); #expect(promised(moved.promising(c)).isEmpty)
+}
 /// Двадцать минут по настоящим улицам с настоящей раскладкой арок: сколько она говорит и нет ли длинных серий.
 @Suite struct RunTalkOnTheMapTests {
-    struct Talk { var minutes = 0.0, lines: [(at: Double, line: RunTalk.Line)] = [], arches: [Double] = [], forks = 0, proofs: [Double] = [] }
+    struct Talk { var minutes = 0.0, lines: [(at: Double, line: RunTalk.Line)] = [], arches: [Double] = [], forks = 0, named = 0, proofs: [Double] = [] }
     static func jog(_ n: PathNetwork, from p: P2, seed: UInt64, speed: Double, edge: Double, straight: Double = 0.6) throws -> Talk {
         var me = Wanderer(n, near: p, seed: seed, edge: edge, straight: straight), j = try Jog(); j.talk = RunTalk(try runLines(), seed: seed); j.talk.microphone = .allowed
-        var run = Run(network: n, seed: seed, start: me.position, genres: GenreSet(around: .funk)), t = Talk(minutes: 20), proof: Crossing?
+        var run = Run(network: n, seed: seed, start: me.position, genres: GenreSet(around: .funk)), t = Talk(minutes: 20), proof: Crossing?, named: Set<Int> = []
         for i in 0..<Int(20 * 60 / 0.25) {
             me.advance(speed * 0.25); if !run.move(to: me.position, dt: 0.25).isEmpty { t.arches.append(j.m.time); j.talk.passed() }
             if i % 2 == 0 {
                 j.m.crossing = run.crossing()
-                if let c = j.m.crossing, c.distance < 50 { if proof?.id != c.id { let at = ContinuousClock.now; proof = run.proven(c); t.proofs.append((ContinuousClock.now - at) / .milliseconds(1)); t.forks += 1 }; j.m.crossing = Crossing(id: c.id, distance: c.distance, exits: proof!.exits, arriving: c.arriving) }
+                if let c = j.m.crossing, c.distance < 50 {
+                    // Проверка идёт в фоне: ответ виден только со следующего взгляда на развилку, через полсекунды.
+                    j.m.crossing = c.promising(proof); if j.m.crossing!.exits.contains(where: { !$0.mixed }), named.insert(c.id).inserted { t.named += 1 }
+                    if !c.settled(by: proof) { if proof?.id != c.id { t.forks += 1 }; let at = ContinuousClock.now; proof = run.proven(c); t.proofs.append((ContinuousClock.now - at) / .milliseconds(1)) }
+                }
             }
             j.m.speed = speed; j.m.genre = run.genre; j.m.arch = run.ahead.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing) }; j.m.nearest = run.gates.values.map { simd_distance($0.position, me.position) }.min(); j.go(0.25)
         }
@@ -246,7 +260,7 @@ private func arrival(_ r: Run, _ f: Fork) -> Double? {
             perMinute.append(Double(at.count) / t.minutes); crowd.append(busiest)
             // Одна реплика на запись, до четырёх секунд каждая.
             for l in t.lines { let end = l.at + 4 * Double(l.line.ids.count); for a in t.arches where l.at < a + 11.5 && end > a - 8 { late += 1 } }
-            print("\(name) \(speed) м/с: арок \(t.arches.count), развилок \(t.forks) (проверка до \(Int(t.proofs.max() ?? 0)) мс), реплик \(at.count), в минуту \(String(format: "%.1f", Double(at.count) / t.minutes)), больше всего за минуту \(busiest), самая длинная тишина \(Int(silence)) с,", kinds.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: " "))
+            print("\(name) \(speed) м/с: арок \(t.arches.count), развилок \(t.forks), с названным жанром \(t.named) (проверок \(t.proofs.count), до \(Int(t.proofs.max() ?? 0)) мс), реплик \(at.count), в минуту \(String(format: "%.1f", Double(at.count) / t.minutes)), больше всего за минуту \(busiest), самая длинная тишина \(Int(silence)) с,", kinds.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: " "))
         }
         print("\(name): задето тишины у арок \(late)")
         #expect(perMinute.allSatisfy { $0 < 2.5 }); #expect(crowd.allSatisfy { $0 <= 4 }); #expect(late <= 2)

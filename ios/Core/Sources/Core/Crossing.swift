@@ -27,6 +27,17 @@ public struct Crossing: Sendable, Equatable {
     let way: [P2]
     public init(id: Int, distance: Double, exits: [Exit], arriving: Genre? = nil) { self.init(id: id, distance: distance, exits: exits, arriving: arriving, way: []) }
     init(id: Int, distance: Double, exits: [Exit], arriving: Genre?, way: [P2]) { self.id = id; self.distance = distance; self.exits = exits; self.arriving = arriving; self.way = way }
+
+    /// Проверка (`Run.proven`) про эту же развилку и те же арки. Иначе она устарела, нужна новая.
+    public func settled(by proof: Crossing?) -> Bool {
+        guard let proof, proof.id == id, proof.exits.count == exits.count else { return false }
+        return zip(exits, proof.exits).allSatisfy { $0.side == $1.side && $0.genre == $1.genre && $0.arch == $1.arch }
+    }
+    /// Развилка, где обещано только проверенное. Пока проверки нет или она устарела, не обещан ни один выход.
+    public func promising(_ proof: Crossing?) -> Crossing {
+        let known = settled(by: proof) ? proof!.exits.map(\.mixed) : exits.map { _ in true }
+        return Crossing(id: id, distance: distance, exits: zip(exits, known).map { e, unsure in Exit(e.side, e.genre, distance: e.distance, mixed: e.mixed || unsure, via: e.via, arch: e.arch) }, arriving: arriving, way: way)
+    }
 }
 
 extension Run {
@@ -61,7 +72,7 @@ extension Run {
     }
 
     /// Та же развилка, но обещания проверены: копия пробежки сворачивает на каждую сторону и бежит к обещанной арке.
-    /// За поворотом раскладка может смениться или попасться соседняя арка, тогда выход становится `mixed`. Считать раз на развилку, метров за 50.
+    /// За поворотом раскладка может смениться или попасться соседняя арка, тогда выход становится `mixed`. Долго для кадра: считать раз на развилку, метров за 50 и не на главном потоке.
     public func proven(_ c: Crossing) -> Crossing {
         Crossing(id: c.id, distance: c.distance, exits: c.exits.map { e in
             Crossing.Exit(e.side, e.genre, distance: e.distance, mixed: e.mixed || !holds(e, after: c.way), via: e.via, arch: e.arch)
