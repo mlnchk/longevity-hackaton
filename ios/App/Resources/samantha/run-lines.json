@@ -1,0 +1,476 @@
+[
+ {
+  "id": "km-0-5",
+  "tag": "distance",
+  "text": "Half a kilometer. Nice start.",
+  "direction": "Light, in passing, as if glancing at a clock. Smile on 'nice start'."
+ },
+ {
+  "id": "km-1",
+  "tag": "distance",
+  "text": "One kilometer. First one's done.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker. Real pride on the second sentence."
+ },
+ {
+  "id": "km-1-5",
+  "tag": "distance",
+  "text": "One and a half kilometers.",
+  "direction": "Casual, almost under her breath. Do not celebrate it."
+ },
+ {
+  "id": "km-2",
+  "tag": "distance",
+  "text": "Two kilometers. Look at you.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker. Real pride on the second sentence."
+ },
+ {
+  "id": "km-2-5",
+  "tag": "distance",
+  "text": "Two and a half kilometers.",
+  "direction": "Casual, almost under her breath. Do not celebrate it."
+ },
+ {
+  "id": "km-3",
+  "tag": "distance",
+  "text": "Three kilometers. Seriously, three.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker. Real pride on the second sentence."
+ },
+ {
+  "id": "km-3-5",
+  "tag": "distance",
+  "text": "Three and a half kilometers.",
+  "direction": "Casual, almost under her breath. Do not celebrate it."
+ },
+ {
+  "id": "km-4",
+  "tag": "distance",
+  "text": "Four kilometers.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker."
+ },
+ {
+  "id": "km-4-5",
+  "tag": "distance",
+  "text": "Four and a half kilometers.",
+  "direction": "Casual, almost under her breath. Do not celebrate it."
+ },
+ {
+  "id": "km-5",
+  "tag": "distance",
+  "text": "Five kilometers. Five! That's a real one.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker. Real pride on the second sentence."
+ },
+ {
+  "id": "km-5-5",
+  "tag": "distance",
+  "text": "Five and a half kilometers.",
+  "direction": "Casual, almost under her breath. Do not celebrate it."
+ },
+ {
+  "id": "km-6",
+  "tag": "distance",
+  "text": "Six kilometers.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker."
+ },
+ {
+  "id": "km-6-5",
+  "tag": "distance",
+  "text": "Six and a half kilometers.",
+  "direction": "Casual, almost under her breath. Do not celebrate it."
+ },
+ {
+  "id": "km-7",
+  "tag": "distance",
+  "text": "Seven kilometers.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker."
+ },
+ {
+  "id": "km-7-5",
+  "tag": "distance",
+  "text": "Seven and a half kilometers.",
+  "direction": "Casual, almost under her breath. Do not celebrate it."
+ },
+ {
+  "id": "km-8",
+  "tag": "distance",
+  "text": "Eight kilometers.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker."
+ },
+ {
+  "id": "km-8-5",
+  "tag": "distance",
+  "text": "Eight and a half kilometers.",
+  "direction": "Casual, almost under her breath. Do not celebrate it."
+ },
+ {
+  "id": "km-9",
+  "tag": "distance",
+  "text": "Nine kilometers.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker."
+ },
+ {
+  "id": "km-9-5",
+  "tag": "distance",
+  "text": "Nine and a half kilometers.",
+  "direction": "Casual, almost under her breath. Do not celebrate it."
+ },
+ {
+  "id": "km-10",
+  "tag": "distance",
+  "text": "Ten kilometers. Ten. I'm telling everyone.",
+  "direction": "Quick and warm, a friend telling you the number, not a stadium speaker. Real pride on the second sentence."
+ },
+ {
+  "id": "pace-4-00",
+  "tag": "tempo",
+  "text": "About four minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-4-30",
+  "tag": "tempo",
+  "text": "About four and a half minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-5-00",
+  "tag": "tempo",
+  "text": "About five minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-5-30",
+  "tag": "tempo",
+  "text": "About five and a half minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-6-00",
+  "tag": "tempo",
+  "text": "About six minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-6-30",
+  "tag": "tempo",
+  "text": "About six and a half minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-7-00",
+  "tag": "tempo",
+  "text": "About seven minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-7-30",
+  "tag": "tempo",
+  "text": "About seven and a half minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-8-00",
+  "tag": "tempo",
+  "text": "About eight minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-8-30",
+  "tag": "tempo",
+  "text": "About eight and a half minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-9-00",
+  "tag": "tempo",
+  "text": "About nine minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-9-30",
+  "tag": "tempo",
+  "text": "About nine and a half minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-10-00",
+  "tag": "tempo",
+  "text": "About ten minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-10-30",
+  "tag": "tempo",
+  "text": "About ten and a half minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-11-00",
+  "tag": "tempo",
+  "text": "About eleven minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-11-30",
+  "tag": "tempo",
+  "text": "About eleven and a half minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "pace-12-00",
+  "tag": "tempo",
+  "text": "About twelve minutes a kilometer.",
+  "direction": "Plain, friendly fact, no judgement. It follows another short sentence, so start without a run-up. Falling end."
+ },
+ {
+  "id": "fork-left-funk",
+  "tag": "fork",
+  "text": "Left, funk.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-left-hyperpop",
+  "tag": "fork",
+  "text": "Left, hyperpop.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-left-industrial",
+  "tag": "fork",
+  "text": "Left, industrial.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-left-orchestral",
+  "tag": "fork",
+  "text": "Left, orchestra.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-left-garage",
+  "tag": "fork",
+  "text": "Left, garage rock.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-left-rare",
+  "tag": "fork-rare",
+  "text": "Ooh. Left, something rare.",
+  "direction": "She just noticed it. Hushed excitement on 'Ooh', then clear direction."
+ },
+ {
+  "id": "fork-right-funk",
+  "tag": "fork",
+  "text": "Right, funk.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-right-hyperpop",
+  "tag": "fork",
+  "text": "Right, hyperpop.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-right-industrial",
+  "tag": "fork",
+  "text": "Right, industrial.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-right-orchestral",
+  "tag": "fork",
+  "text": "Right, orchestra.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-right-garage",
+  "tag": "fork",
+  "text": "Right, garage rock.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-right-rare",
+  "tag": "fork-rare",
+  "text": "Ooh. Right, something rare.",
+  "direction": "She just noticed it. Hushed excitement on 'Ooh', then clear direction."
+ },
+ {
+  "id": "fork-straight-funk",
+  "tag": "fork",
+  "text": "Straight ahead, funk.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-straight-hyperpop",
+  "tag": "fork",
+  "text": "Straight ahead, hyperpop.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-straight-industrial",
+  "tag": "fork",
+  "text": "Straight ahead, industrial.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-straight-orchestral",
+  "tag": "fork",
+  "text": "Straight ahead, orchestra.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-straight-garage",
+  "tag": "fork",
+  "text": "Straight ahead, garage rock.",
+  "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
+ },
+ {
+  "id": "fork-straight-rare",
+  "tag": "fork-rare",
+  "text": "Ooh. Straight ahead, something rare.",
+  "direction": "She just noticed it. Hushed excitement on 'Ooh', then clear direction."
+ },
+ {
+  "id": "talk-ask-1",
+  "tag": "talk-ask",
+  "text": "Quick check. What did you have for breakfast? Whole sentence.",
+  "direction": "Curious, as if she wants to know. Rises on the question. 'Whole sentence' is a playful order."
+ },
+ {
+  "id": "talk-ask-2",
+  "tag": "talk-ask",
+  "text": "Talk to me. What can you see right now?",
+  "direction": "Easy and interested, like a friend on a call."
+ },
+ {
+  "id": "talk-ask-3",
+  "tag": "talk-ask",
+  "text": "Say something long. What are you doing after this?",
+  "direction": "Light, a bit teasing on 'something long'."
+ },
+ {
+  "id": "talk-ask-4",
+  "tag": "talk-ask",
+  "text": "Okay, tell me about the last thing that made you laugh.",
+  "direction": "Warm, leaning in, already smiling."
+ },
+ {
+  "id": "talk-easy-1",
+  "tag": "talk-easy",
+  "text": "Yeah, you've got plenty of air. Stay right here.",
+  "direction": "Relaxed, reassuring, a small nod in the voice."
+ },
+ {
+  "id": "talk-easy-2",
+  "tag": "talk-easy",
+  "text": "Easy. You could do this all day.",
+  "direction": "Low, pleased, unhurried."
+ },
+ {
+  "id": "talk-easy-3",
+  "tag": "talk-easy",
+  "text": "Good. If you can chat, the pace is right.",
+  "direction": "Simple explanation to a friend, not a lesson."
+ },
+ {
+  "id": "talk-hard-1",
+  "tag": "talk-hard",
+  "text": "Okay, that was mostly breathing. Slow down a little.",
+  "direction": "Amused but kind. Softer on 'Slow down a little'."
+ },
+ {
+  "id": "talk-hard-2",
+  "tag": "talk-hard",
+  "text": "Lots of puffing in there. Ease off for a minute.",
+  "direction": "Gentle, slightly playful, never a telling-off."
+ },
+ {
+  "id": "talk-hard-3",
+  "tag": "talk-hard",
+  "text": "Hey, no rush. Slow down till you can talk.",
+  "direction": "Soft and caring, slower than usual."
+ },
+ {
+  "id": "talk-none-1",
+  "tag": "talk-none",
+  "text": "No worries. Keep going.",
+  "direction": "Breezy, lets it go at once."
+ },
+ {
+  "id": "talk-none-2",
+  "tag": "talk-none",
+  "text": "Couldn't hear you. Doesn't matter. You're doing fine.",
+  "direction": "Light shrug, then warm."
+ },
+ {
+  "id": "start-1",
+  "tag": "start",
+  "text": "Start easy. Slower than you think.",
+  "direction": "Calm, close, a little conspiratorial."
+ },
+ {
+  "id": "start-2",
+  "tag": "start",
+  "text": "No hurry. Let the music come to you.",
+  "direction": "Soft and inviting, quieter at the end."
+ },
+ {
+  "id": "walk-1",
+  "tag": "walk",
+  "text": "Walking counts. Go again whenever you like.",
+  "direction": "Kind, zero disappointment."
+ },
+ {
+  "id": "walk-2",
+  "tag": "walk",
+  "text": "Take a breather. I'm not going anywhere.",
+  "direction": "Warm, unhurried, small smile."
+ },
+ {
+  "id": "back-1",
+  "tag": "back",
+  "text": "And we're back. Hi, drums.",
+  "direction": "Perks up. Delight on 'Hi, drums'."
+ },
+ {
+  "id": "back-2",
+  "tag": "back",
+  "text": "There you go again.",
+  "direction": "Pleased, quiet, with a smile."
+ },
+ {
+  "id": "joke-1",
+  "tag": "joke",
+  "text": "I'd run with you, but... you know. No legs.",
+  "direction": "Deadpan. Real pause before 'you know', then a little laugh."
+ },
+ {
+  "id": "joke-2",
+  "tag": "joke",
+  "text": "You're doing great. I'm not even sweating.",
+  "direction": "Dry, proud of the joke."
+ },
+ {
+  "id": "joke-3",
+  "tag": "joke",
+  "text": "Somebody just looked at you. You looked cool.",
+  "direction": "Whispered gossip, then sincere."
+ },
+ {
+  "id": "joke-4",
+  "tag": "joke",
+  "text": "I forgot what I was gonna say. Keep running.",
+  "direction": "Honestly loses the thought, small laugh, brushes it off."
+ },
+ {
+  "id": "finish-1",
+  "tag": "finish",
+  "text": "And that's a run. I'm proud of you.",
+  "direction": "Slows down, sincere, close to the mic."
+ },
+ {
+  "id": "finish-2",
+  "tag": "finish",
+  "text": "Done! Okay, now go drink some water.",
+  "direction": "Happy burst on 'Done!', then caring friend."
+ }
+]

@@ -64,7 +64,8 @@ public struct Run: Sendable {
     public private(set) var distance = 0.0, moving = 0.0, elapsed = 0.0
     public private(set) var trail: [P2] = []
 
-    private var network: PathNetwork, fromStart: Reach, paint: Paint
+    private(set) var network: PathNetwork
+    private var fromStart: Reach, paint: Paint
     private let seed: UInt64
     private var cells: [SIMD2<Int>: Set<Int>] = [:], loose: [Int: Double] = [:], looseCount = 0
     /// Дороги, на которых арки уже стоят, и место, вокруг которого их ставили.
