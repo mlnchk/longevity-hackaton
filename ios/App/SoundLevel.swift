@@ -10,8 +10,10 @@ final class SoundLevel: @unchecked Sendable {
     static let count = 64, rate = 60.0
 
     // Пишет только звуковой поток.
-    private var bass: Float = 0, body: Float = 0
-    private let low = Atomic<UInt32>(0), high = Atomic<UInt32>(0), blocks = Atomic<UInt32>(0)
+    private var bass: Float = 0, body: Float = 0, power: Float = 0
+    private let low = Atomic<UInt32>(0), high = Atomic<UInt32>(0), blocks = Atomic<UInt32>(0), loud = Atomic<UInt32>(0)
+    /// Громкость музыки за последнюю 0,1 с, дБ RMS, до места под голос. Читать можно из любого потока.
+    var loudness: Double { 10 * log10(Double(Float(bitPattern: loud.load(ordering: .relaxed))) + 1e-12) }
 
     // Читает только главный поток. `history[0]` - самое свежее.
     @MainActor private(set) var history = [SIMD2<Float>](repeating: .zero, count: SoundLevel.count)
@@ -24,13 +26,14 @@ final class SoundLevel: @unchecked Sendable {
     func feed(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>, frames: Int, rate: Double) {
         guard frames > 0 else { return }
         let a = Float(1 - exp(-2 * Double.pi * 150 / rate)), b = Float(1 - exp(-2 * Double.pi * 2200 / rate))
-        var l: Float = 0, h: Float = 0
+        var l: Float = 0, h: Float = 0, p: Float = 0
         for i in 0..<frames {
-            let x = (left[i] + right[i]) * 0.5
+            let x = (left[i] + right[i]) * 0.5; p += (left[i] * left[i] + right[i] * right[i]) * 0.5
             bass += (x - bass) * a; body += (x - body) * b
             l += bass * bass; let t = x - body; h += t * t
         }
         keep(low, (l / Float(frames)).squareRoot()); keep(high, (h / Float(frames)).squareRoot())
+        p /= Float(frames); if p.isFinite { power += (p - power) * Float(1 - exp(-Double(frames) / rate / 0.1)); loud.store(power.bitPattern, ordering: .relaxed) }
         blocks.add(1, ordering: .releasing)
     }
     private func keep(_ slot: borrowing Atomic<UInt32>, _ v: Float) {

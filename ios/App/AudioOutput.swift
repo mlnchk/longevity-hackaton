@@ -83,6 +83,8 @@ final class AudioOutput {
         if session.category == .playAndRecord { return true }
         let open = listen(); keep(); return open
     }
+    /// Громкость музыки сейчас, дБ RMS за 0,1 с, до места под голос. Не играет - тишина, -120.
+    var loudness: Double { live != nil && engine.isRunning ? SoundLevel.shared.loudness : -120 }
     /// Уступает место голосу, а с `.microphone` - уху телефона: тогда музыка уходит глубже. Не останавливается, паузы до 0,5 с между фразами держит сама.
     /// Звать за 0,2 с до первого слова, вызовы парные, у каждой причины свои.
     func duck(_ on: Bool, for reason: VoiceRoom.Reason = .voice) { bed.duck(on, for: reason) }
