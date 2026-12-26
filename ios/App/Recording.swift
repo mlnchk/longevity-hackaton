@@ -42,6 +42,8 @@ final class Recorder: @unchecked Sendable {
         let line = log.add(.init(time: t, position: run.trail.last ?? run.start, genre: run.genre, distance: run.distance, moving: run.moving, gates: run.passed.count), origin: origin)
         try? text.write(contentsOf: Data(line.utf8))
     }
+    /// Пометка между точками следа. `RunLog` её пропускает.
+    func note(_ t: String) { try? text.write(contentsOf: Data("v \(String(format: "%.1f", lock.withLock { frames } / rate)) \(t)\n".utf8)) }
     func close() { lock.withLock { file = nil }; try? text.close() }
 }
 

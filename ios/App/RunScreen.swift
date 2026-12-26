@@ -55,7 +55,7 @@ struct PanelHead: View {
         let run = m.racing
         VStack(alignment: .leading, spacing: Gap.tight) {
             Capsule().frame(width: 36, height: 5).opacity(m.panel.locked ? 0 : 0.5).frame(maxWidth: .infinity)
-            HStack(alignment: .top, spacing: Gap.small) { NextGate(); Spacer(minLength: 0); StopButton() }.padding(.horizontal, Gap.side)
+            HStack(alignment: .top, spacing: Gap.small) { NextGate(); Spacer(minLength: 0); VoiceButton(); StopButton() }.padding(.horizontal, Gap.side)
             GenreRow()
         }
         .padding(.top, 8).padding(.bottom, Gap.edge).frame(maxWidth: .infinity, alignment: .top)
@@ -102,22 +102,12 @@ struct GenreRow: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Gap.tight) { ForEach(Genre.allCases, id: \.self) { g in
                     let on = g == m.genre
-                    GenreButton(genre: g, on: on, ink: on ? (run ? g.color : night) : run ? night : .white, fill: on ? (run ? night : g.color) : run ? night.opacity(0.14) : key).id(g)
+                    GenreChip(genre: g, title: g.short, on: on, ink: on ? (run ? g.color : night) : run ? night : quiet, fill: on ? (run ? night : g.color) : run ? night.opacity(0.16) : key) { m.choose(genre: g) }.id(g)
                 } }.padding(.horizontal, Gap.side)
-            }
+            }.scrollClipDisabled()
             .onAppear { roll.scrollTo(m.genre, anchor: .center) }
             .onChange(of: m.genre) { withAnimation(.easeOut(duration: 0.3)) { roll.scrollTo(m.genre, anchor: .center) } }
         }
-    }
-}
-struct GenreButton: View {
-    @Environment(RunModel.self) private var m
-    let genre: Genre, on: Bool, ink: Color, fill: Color
-    var wide = false
-    var body: some View {
-        Button { m.choose(genre: genre) } label: {
-            Text(wide ? genre.title : genre.short).font(.text(19, .heavy)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(ink).padding(.horizontal, wide ? Gap.tight : Gap.wide).frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 56 : 48).background(fill, in: .capsule).contentShape(.capsule)
-        }.buttonStyle(.plain).accessibilityLabel(genre.title).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -139,6 +129,7 @@ struct Messages: View {
     var body: some View {
         VStack(spacing: Gap.small) {
             if let t = m.toast { Text(t).font(.big(22)).multilineTextAlignment(.center).padding(.horizontal, 20).padding(.vertical, Gap.edge).background(night, in: .rect(cornerRadius: 26)).transition(.scale(scale: 0.9).combined(with: .opacity)) }
+            VoiceCaption()
             if let h = m.hint { Text(h).font(.text(17, .bold)).multilineTextAlignment(.center).foregroundStyle(night).padding(.horizontal, Gap.wide).padding(.vertical, Gap.small).background(.white, in: .rect(cornerRadius: Corner.button)) }
         }.animation(.spring(duration: 0.35), value: m.toast).allowsHitTesting(false)
     }

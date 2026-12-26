@@ -8,7 +8,7 @@ struct RootView: View {
     @Environment(RunModel.self) private var m
     var body: some View {
         @Bindable var m = m
-        Group { switch m.phase { case .home: HomeView(); case .running: RunView(); case .done: DoneView() } }.sheet(isPresented: $m.tuning) { DevMenu().environment(m).preferredColorScheme(.dark) }
+        Group { switch m.phase { case .home: HomeView(); case .running: RunView(); case .done: DoneView().overlay(alignment: .top) { VoiceCaption().padding(.horizontal, Gap.edge) } } }.sheet(isPresented: $m.tuning) { DevMenu().environment(m).preferredColorScheme(.dark) }
     }
 }
 
@@ -39,9 +39,11 @@ struct HomeView: View {
                     }
                     if let status { Text(status).font(.text(17, .medium)).fixedSize(horizontal: false, vertical: true) }
                     if let fix { Button(fix) { m.retry() }.buttonStyle(Big(fill: key, ink: .white)) }
-                    VStack(spacing: Gap.tight) { ForEach([[Genre.funk, .hyperpop, .orchestral], [.industrialRock, .garageRock]], id: \.self) { row in
-                        HStack(spacing: Gap.tight) { ForEach(row, id: \.self) { g in let on = g == m.genre; GenreButton(genre: g, on: on, ink: on ? night : .white, fill: on ? g.color : key, wide: true) } }
-                    } }
+                    // Чуть шире остального, иначе три коротких имени не встают в ряд.
+                    Flow(gap: Gap.tight) { ForEach([Genre.funk, .hyperpop, .garageRock, .industrialRock, .orchestral], id: \.self) { g in
+                        let on = g == m.genre
+                        GenreChip(genre: g, title: g.short, on: on, ink: on ? night : quiet, fill: on ? g.color : key) { m.choose(genre: g) }
+                    } }.padding(.horizontal, -8)
                     Button("Run") { m.start() }.buttonStyle(Big(fill: .white))
                 }
                 .padding(.horizontal, Gap.side).padding(.top, 20).frame(maxWidth: .infinity, alignment: .leading)

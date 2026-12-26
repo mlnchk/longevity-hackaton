@@ -83,6 +83,11 @@ import UIKit
     @ObservationIgnored var onPass: ((Gate) -> Void)?
     @ObservationIgnored var arPosition: P2?
     @ObservationIgnored private var player: StemPlayer?
+    /// Саманта: голос и реплика на экране.
+    let voice = RunVoice()
+    /// Развилка впереди и когда её искали. Когда последний раз сменился жанр.
+    @ObservationIgnored private var crossing: (at: Double, next: Crossing?) = (-10, nil)
+    @ObservationIgnored private var turned = -10.0
     @ObservationIgnored private var meter = MovementMeter()
     /// Кто солировал и что звучало в прошлый раз: об изменении говорит надпись.
     @ObservationIgnored private var heard: (lead: String?, genre: Genre?) = (nil, nil)
@@ -298,6 +303,7 @@ import UIKit
         genre = Genre.favorite ?? .funk; run?.genre = genre
         player = StemPlayer(genre: genre, seed: seed); music = player?.now; heard = (nil, genre); ahead = nil; fork = nil
         if let player { recorder = Recorder(sampleRate: player.rate); audio.play(player, into: recorder) } else { recorder = nil }
+        crossing = (-10, nil); turned = -10; voice.duck = { [audio] in audio.duck($0) }; voice.note = { [weak self] in self?.recorder?.note($0) }; voice.begin(seed: seed)
         panel = Panel(); grip = Grip(); pulling = false; coveredAt = nil; heated = false; lens = .live; trackingIssue = nil; arPosition = nil
         #if DEBUG
         let d = UserDefaults.standard
@@ -317,7 +323,7 @@ import UIKit
     }
     func finish() {
         timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
-        demo = nil; onPass = nil; mark(); audio.stop(); recorder?.close(); toast = nil; motion.stopDeviceMotionUpdates(); UIApplication.shared.isIdleTimerDisabled = false
+        demo = nil; onPass = nil; mark(); voice.finish(); audio.stop(); recorder?.close(); toast = nil; motion.stopDeviceMotionUpdates(); UIApplication.shared.isIdleTimerDisabled = false
         playback = recorder.flatMap { Playback($0.folder) }; finished = recorder?.log ?? RunLog(); recorder = nil; phase = .done; tuning = false
     }
     /// Прошлая пробежка из файла.
@@ -327,7 +333,7 @@ import UIKit
     }
     private func mark() { if let run { recorder?.mark(run, origin: network.projection.origin) } }
     func home() {
-        playback?.close(); playback = nil; player = nil; music = nil; phase = .home; toast = nil; lastRun = Recorder.last()
+        voice.hush(); playback?.close(); playback = nil; player = nil; music = nil; phase = .home; toast = nil; lastRun = Recorder.last()
         if isDemo { isDemo = false; located = false; loaded = nil; loadTask?.cancel(); loadTask = nil; network = .empty(origin: Self.campus); status = .locating; here = .zero }
         rebuild(at: here); bootAt = .now; findPlace()
     }
@@ -399,7 +405,7 @@ import UIKit
             let h = findHint(); if h != hint { hint = h }
             if seconds != Int(run?.elapsed ?? 0) { seconds = Int(run?.elapsed ?? 0) }
             music = player?.now; movement = meter.movement
-            listen(); watchCamera()
+            listen(); watchCamera(); talk()
             fork = run?.fork(ahead: here, look: look)
             ahead = nearest().map { ($0, simd_distance($0.position, here)) }
         }
@@ -423,8 +429,16 @@ import UIKit
     /// Говорит, кто вышел солировать и какой жанр вступил.
     private func listen() {
         guard let n = music else { return }
-        if n.genre != heard.genre { heard.genre = n.genre; say(n.genre.title) } else if let l = n.lead, l != heard.lead { say("\(l) solo") }
+        if n.genre != heard.genre { heard.genre = n.genre; turned = clock; say(n.genre.title) } else if let l = n.lead, l != heard.lead { say("\(l) solo") }
         heard.lead = n.lead
+    }
+
+    /// Рассказывает Саманте, что происходит. Во время соло и смены жанра она молчит.
+    private func talk() {
+        guard let run else { return }
+        if clock - crossing.at > 0.5 { crossing = (clock, run.crossing()) }
+        voice.step(.init(time: clock, distance: run.distance, speed: track.speed, gait: movement.gait, cadence: movement.cadence, even: movement.trend == .even, genre: run.genre,
+                         busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next))
     }
 
     // MARK: дев-меню
