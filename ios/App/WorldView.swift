@@ -11,7 +11,7 @@ struct WorldView: View {
     @State private var fitting = Fitting()
     var body: some View {
         WorldCanvas(model: model, lens: lens, fitting: fitting)
-            .overlay(alignment: .bottom) { if fitting.waiting, lens == .live { Gathering(progress: fitting.progress).padding(.bottom, 84).transition(.opacity) } }
+            .overlay(alignment: .bottom) { if fitting.waiting, lens == .live { Gathering(progress: fitting.progress).padding(.bottom, 96).transition(.opacity) } }
             .animation(.easeOut(duration: 0.3), value: fitting.waiting)
     }
 }
@@ -66,7 +66,7 @@ private struct WorldCanvas: UIViewRepresentable {
     private let root = AnchorEntity(world: .zero), camera = PerspectiveCamera()
     /// Дальше этого ворота не рисуем: их уже не разглядеть.
     static let sight = 110.0
-    private var shown: [Int: (e: Entity, born: Double)] = [:], signs: [Int: (e: Entity, arrow: Entity)] = [:], bursting: [(e: Entity, t: Double, flying: Bool)] = []
+    private var shown: [Int: (e: Entity, born: Double)] = [:], signs: [String: (e: TurnSign, born: Double)] = [:], edge = RingEdge(), eye = AnchorEntity(.camera), way: (fork: Int, course: Double)?, side: Float = 0, lastGate: Entity.ID?, bursting: [(e: Entity, t: Double, flying: Bool)] = []
     /// Ворота собираются из лепестков столько секунд.
     private static let gather = 0.9
     private var pins = Pins(), epoch = 0, tracking = false
@@ -81,13 +81,13 @@ private struct WorldCanvas: UIViewRepresentable {
     func attach(_ v: ARView) {
         view = v; v.scene.addAnchor(root); Ring.warm()
         if model.isDemo {
-            ground = 0; v.scene.addAnchor({ let a = AnchorEntity(world: .zero); camera.camera.fieldOfViewInDegrees = 62; a.addChild(camera); return a }())
+            ground = 0; v.scene.addAnchor({ let a = AnchorEntity(world: .zero); camera.camera.fieldOfViewInDegrees = 62; a.addChild(camera); camera.addChild(edge); return a }())
             if let d = model.demo { let s = Scenery(model.network, truth: d.truth); scenery = s; root.addChild(s.root); s.light(v) }
         } else {
             #if DEBUG
             journal = ArJournal()
             #endif
-            startAR(v)
+            startAR(v); v.scene.addAnchor(eye); eye.addChild(edge)
         }
         sub = v.scene.subscribe(to: SceneEvents.Update.self) { [weak self] e in self?.frame(e.deltaTime) }
         model.onPass = { [weak self] g in self?.burst(g) }
@@ -123,6 +123,8 @@ private struct WorldCanvas: UIViewRepresentable {
     private func world(_ v: ARView, light: Bool) -> ARWorldTrackingConfiguration {
         let c = ARWorldTrackingConfiguration()
         c.worldAlignment = .gravityAndHeading
+        // Чем шире кадр, тем дольше ворота видны вблизи. Обычно ARKit отдаёт только основную камеру; список форматов пишет журнал.
+        if let wide = ARWorldTrackingConfiguration.supportedVideoFormats.first(where: { $0.captureDeviceType == .builtInUltraWideCamera && $0.imageResolution.width * 3 == $0.imageResolution.height * 4 }) { c.videoFormat = wide }
         if light { return c }
         c.planeDetection = [.horizontal]; c.environmentTexturing = .automatic
         // Прохожие закрывают собой ворота, которые стоят за ними.
@@ -167,6 +169,9 @@ private struct WorldCanvas: UIViewRepresentable {
             #if !targetEnvironment(simulator)
             guard let f = v.session.currentFrame else { return }
             cam = follow(f, v, dt)
+            // Якорь камеры бывает повёрнут вместе с матрицей, а не с экраном: доворачиваем на четверть оборота.
+            let q = eye.orientation(relativeTo: nil).inverse * v.cameraTransform.rotation
+            edge.orientation = simd_quatf(angle: (2 * atan2(q.imag.z, q.real) / (.pi / 2)).rounded() * .pi / 2, axis: [0, 0, 1])
             if time - lastRay > 0.4 {
                 lastRay = time
                 let y = v.raycast(from: CGPoint(x: v.bounds.midX, y: v.bounds.height * 0.88), allowing: .estimatedPlane, alignment: .horizontal).first?.worldTransform.columns.3.y
@@ -175,7 +180,7 @@ private struct WorldCanvas: UIViewRepresentable {
             }
             #endif
         }
-        SoundLevel.shared.advance(dt); place(cam)
+        SoundLevel.shared.advance(dt); place(cam); closeUp(cam, v, dt)
         // Пройденные ворота разлетаются вокруг бегуна.
         bursting = bursting.filter { b in
             let k = Float((time - b.t) / (b.e is Ring ? b.flying ? 0.8 : 0.55 : 0.5)); if k > 1 { b.e.removeFromParent(); return false }
@@ -229,7 +234,6 @@ private struct WorldCanvas: UIViewRepresentable {
         let near = run.near(model.here, radius: Self.sight).sorted { simd_distance_squared($0.position, model.here) < simd_distance_squared($1.position, model.here) }.prefix(12)
         let ids = Set(near.map(\.id)), me = P2(Double(cam.x), Double(-cam.z))
         for (id, x) in shown where !ids.contains(id) { x.e.removeFromParent(); shown[id] = nil }
-        pins.forget(except: ids)
         for g in near {
             let (e, born) = shown[g.id] ?? { let n = (Ring.gate(g) ?? Props.gate(g), time); root.addChild(n.0); shown[g.id] = n; return n }()
             let at = pins.place(g.id, at: g.position, direction: g.direction, me: me, by: al), pos = onGround(at.at), part = Float(max(0, 1 - (time - born) / Self.gather)), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z))
@@ -240,29 +244,58 @@ private struct WorldCanvas: UIViewRepresentable {
             else { let emblem = e.children[0]; emblem.position.y = 2.7 + sin(Float(time) * 2 + Float(g.id % 7)) * 0.1; emblem.scale = .one * (1 + 0.12 * Float(pow(1 - model.beat(), 2))) }
             e.components.set(OpacityComponent(opacity: min(1, max(0, (Float(Self.sight) - d) / 30)) * (e is Ring ? 1 : 1 - part)))
         }
-        placeSigns(run, cam)
+        let kept = placeSigns(cam, me, al); pins.forget(except: ids.union(kept))
     }
     /// Указатели на развилке впереди: за 45 м, у каждого ответвления, кроме того, откуда бежим.
-    private func placeSigns(_ run: Run, _ cam: SIMD3<Float>) {
-        var keep: Set<Int> = []
-        if let f = model.fork, simd_distance(f.position, model.here) < 45 {
-            for (i, e) in f.exits.enumerated() {
-                let to = f.position - model.here
-                // Ответвление смотрит нам в лицо: по нему мы и пришли.
-                if simd_length(to) > 6, abs(angleDiff(e.direction, atan2(-to.y, -to.x))) < 0.7 { continue }
-                let id = f.id &* 8 &+ i; keep.insert(id)
-                let s = signs[id] ?? { let n = Props.sign(e); root.addChild(n.e); signs[id] = n; return n }()
-                let pos = spot(e.at + P2(cos(e.direction), sin(e.direction)) * 3), look = atan2(cam.x - pos.x, cam.z - pos.z)
-                s.e.position = pos + [0, 2.5, 0]; s.e.orientation = simd_quatf(angle: look, axis: [0, 1, 0])
-                // Поворот стрелки: вверх - прямо от нас, вбок - в сторону улицы.
-                let away = atan2(Double(cam.z - pos.z), Double(pos.x - cam.x)), turn = angleDiff(e.direction - model.aligner.angle, away)
-                s.arrow.orientation = simd_quatf(angle: Float(turn), axis: [0, 0, 1])
-                s.e.scale = .one * (1 + min(0.6, max(0, simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z)) - 12) * 0.03))
-            }
+    private func placeSigns(_ cam: SIMD3<Float>, _ me: P2, _ al: Aligner) -> Set<Int> {
+        var keep: Set<String> = []
+        func put(_ key: String, _ p: P2, yaw: Float?, along: Double, _ make: () -> TurnSign) {
+            keep.insert(key)
+            let (e, born) = signs[key] ?? { let n = (make(), time); root.addChild(n.0); signs[key] = n; return n }()
+            let at = pins.place(key.hashValue, at: p, direction: along, me: me, by: al), pos = onGround(at.at)
+            e.position = pos; e.orientation = yaw.map { simd_quatf(angle: $0, axis: [0, 1, 0]) } ?? facing(at.angle + .pi)
+            e.components.set(OpacityComponent(opacity: Float(min(1, (time - born) / 0.4))))
         }
+        if let f = model.fork, simd_distance(f.position, model.here) < 45 {
+            let to = f.position - model.here
+            // У самой развилки направление подхода прыгает, поэтому помним его с шести метров.
+            if way?.fork != f.id || simd_length(to) > 6 { way = (f.id, atan2(to.y, to.x)) }
+            let course = way!.course
+            for (i, e) in f.exits.enumerated() {
+                let turn = angleDiff(e.direction, course)
+                // Ответвление смотрит нам в лицо: по нему мы и пришли.
+                if abs(turn) > 2.4 { continue }
+                let side: TurnSign.Direction = abs(turn) < 0.5 ? .straight : turn > 0 ? .left : .right
+                put("развилка \(f.id) \(i) \(side) \(e.genre)", e.at + P2(cos(e.direction), sin(e.direction)) * 3, yaw: nil, along: course) { TurnSign(direction: side, genre: e.genre) }
+            }
+        } else { way = nil }
         for (id, s) in signs where !keep.contains(id) { s.e.removeFromParent(); signs[id] = nil }
+        return Set(keep.map(\.hashValue))
     }
-    private func burst(_ g: Gate) { if let x = shown.removeValue(forKey: g.id) { bursting.append((x.e, time, true)) } }
+
+    /// Ворота вблизи шире кадра: их продолжение идёт по краям экрана, пока бегун не пройдёт сквозь них.
+    private func closeUp(_ cam: SIMD3<Float>, _ v: ARView, _ dt: Double) {
+        let size = v.bounds.size; guard size.width > 0, size.height > 0, let run = model.run else { return }
+        var half = SIMD2<Float>(tan(camera.camera.fieldOfViewInDegrees * .pi / 360) * Float(size.width / size.height), tan(camera.camera.fieldOfViewInDegrees * .pi / 360)), look = v.cameraTransform.rotation.act([0, 0, -1])
+        #if !targetEnvironment(simulator)
+        if !model.isDemo, let c = v.session.currentFrame?.camera { let m = c.projectionMatrix(for: .portrait, viewportSize: size, zNear: 0.05, zFar: 100); half = SIMD2(1 / m.columns.0.x, 1 / m.columns.1.y) }
+        #endif
+        look.y = 0
+        // Ближайшие ворота, в проём которых бегун сейчас бежит.
+        var best: (g: Int, d: Float, z: Float)?
+        for (id, x) in shown where x.e is Ring {
+            let p = x.e.convert(position: cam, from: nil), to = x.e.position - cam, d = abs(p.z)
+            guard d < RingEdge.from + 1, d < best?.d ?? .infinity, abs(p.x) < 4.5 else { continue }
+            // Прошли сквозь проём: край раскрывается сразу, не дожидаясь, пока проход засчитает карта.
+            if x.e.id == lastGate, side * p.z < 0, d < 2 { edge.pass(id, time: time) }
+            guard d < 0.6 || simd_dot(look, SIMD3(to.x, 0, to.z)) > 0.5 * simd_length(look) * simd_length(SIMD2(to.x, to.z)) else { continue }
+            best = (id, d, p.z)
+        }
+        lastGate = best.flatMap { shown[$0.g]?.e.id }; side = best?.z ?? 0
+        let gate = best.flatMap { b in run.gates[b.g] ?? run.visibleRares.first { $0.id == b.g }.map(\.gate) }
+        edge.update(gate, distance: best?.d ?? 0, view: half, camera: cam, time: time, dt: dt, sound: .shared)
+    }
+    private func burst(_ g: Gate) { edge.pass(g.id, time: time); if let x = shown.removeValue(forKey: g.id) { bursting.append((x.e, time, true)) } }
     /// Прежние места неверны: ворота рассыпаются, указатели пропадают.
     private func scatter() {
         for x in shown.values { bursting.append((x.e, time, false)) }
@@ -350,18 +383,5 @@ extension WorldScene: ARSessionDelegate {
             text(name, in: r.insetBy(dx: 70, dy: 45))
         }); title.position.y = 5.55; for c in title.children { c.position.z *= 1.1 }; e.addChild(title)
         return e
-    }
-    /// Указатель развилки: стрелка, инструмент первых ворот на этой дороге и её жанр.
-    static func sign(_ to: Fork.Exit) -> (e: Entity, arrow: Entity) {
-        let e = Entity(), arrow = Entity(), g = to.genre
-        func shape(_ k: Double) -> Path { var p = Path(); p.addLines([CGPoint(x: 0, y: 0.78 + k), CGPoint(x: 0.66 + k * 1.3, y: 0.05 - k * 0.4), CGPoint(x: 0.25 + k, y: 0.05 - k * 0.4), CGPoint(x: 0.25 + k, y: -0.7 - k), CGPoint(x: -0.25 - k, y: -0.7 - k), CGPoint(x: -0.25 - k, y: 0.05 - k * 0.4), CGPoint(x: -0.66 - k * 1.3, y: 0.05 - k * 0.4)]); p.closeSubpath(); return p }
-        arrow.addChild(ModelEntity(mesh: mesh("arrow rim") { extrude(shape(0.13), depth: 0.1) }, materials: [plain(.white)])); arrow.addChild(ModelEntity(mesh: mesh("arrow") { extrude(shape(0), depth: 0.2) }, materials: [plain(g.uiColor)]))
-        arrow.position.y = 1.65; e.addChild(arrow)
-        let label = board(3.2, 1.3, picture("sign \(g) \(to.instrument?.name ?? "")", size: CGSize(width: 960, height: 390)) { r in
-            UIColor.white.setFill(); UIBezierPath(roundedRect: r, cornerRadius: 80).fill(); g.uiColor.setFill(); UIBezierPath(roundedRect: r.insetBy(dx: 14, dy: 14), cornerRadius: 68).fill(); 
-            guard let i = to.instrument else { text(g.title, in: r.insetBy(dx: 70, dy: 110)); return }
-            icon(i.icon, in: CGRect(x: 50, y: 60, width: 170, height: 170)); text(i.name, in: CGRect(x: 245, y: 45, width: 660, height: 170)); text(g.title, in: CGRect(x: 60, y: 235, width: 840, height: 105))
-        }); for c in label.children { c.position.z *= 0.1 }; e.addChild(label)
-        return (e, arrow)
     }
 }
