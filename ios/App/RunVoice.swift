@@ -10,6 +10,8 @@ import SwiftUI
     private(set) var speaking = false
     /// Ждёт ответа на вопрос: микрофон открыт.
     private(set) var listening = false
+    /// Что ухо поняло в последний раз, с числами. Для дев-меню.
+    private(set) var verdict: String?
     /// Кнопка голоса. Помнится между пробежками. Выключенный голос выключает и вопросы.
     var on = UserDefaults.standard.object(forKey: "voice") as? Bool ?? true { didSet {
         guard on != oldValue else { return }
@@ -33,6 +35,8 @@ import SwiftUI
     @ObservationIgnored private let ear = Ear()
     @ObservationIgnored private var cleared = false
     @ObservationIgnored private var requested = false
+    /// Спросить сразу, как дадут микрофон: вопрос вызвали кнопкой.
+    @ObservationIgnored private var retry = false
 
     init() {
         lines = Bundle.main.url(forResource: "run-lines", withExtension: "json").flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([Remark].self, from: $0) } ?? []
@@ -48,7 +52,12 @@ import SwiftUI
     /// Зовётся 10 раз в секунду.
     func step(_ m: RunTalk.Moment) {
         var m = m; m.speaking = speaking || listening
-        switch talk.next(m) {
+        act(talk.next(m))
+    }
+    /// Реплика сразу, по кнопке из дев-меню.
+    func now(_ k: RunTalk.Kind) { hush(); if k == .ask { talk.microphone = Ear.permission; requested = false; retry = talk.microphone == .unknown; if talk.microphone == .denied { verdict = "microphone is off in Settings" } }; act(talk.now(k)) }
+    private func act(_ a: RunTalk.Act?) {
+        switch a {
         case .say(let l): l.kind == .ask ? ask(l.remarks) : say(l.remarks, l.kind.rawValue)
         case .requestMicrophone: request()
         case nil: break
@@ -72,7 +81,7 @@ import SwiftUI
     private func request() {
         guard !requested, UIApplication.shared.applicationState == .active else { return }
         requested = true
-        Task { let ok = await AVAudioApplication.requestRecordPermission(); note("mic \(ok ? "allowed" : "denied")"); talk.microphone = ok ? .allowed : .denied }
+        Task { let ok = await AVAudioApplication.requestRecordPermission(); note("mic \(ok ? "allowed" : "denied")"); talk.microphone = ok ? .allowed : .denied; if ok, retry { act(talk.now(.ask)) }; retry = false }
     }
     /// Вопрос и ответ: сначала две секунды слышно, как шумно вокруг, потом она спрашивает и восемь секунд слушает.
     private func ask(_ remarks: [Remark]) {
@@ -83,7 +92,7 @@ import SwiftUI
             let session = openMicrophone()
             if session { try? await Task.sleep(for: .seconds(0.2)); guard !Task.isCancelled else { return } }
             guard session, ear.open() else {
-                note("mic closed \(session ? "input" : "session")"); if !session { talk.microphone = .denied }
+                verdict = session ? "microphone didn't open" : "music would move, no microphone"; note("mic closed \(session ? "input" : "session")"); if !session { talk.microphone = .denied }
                 talk.unheard(); deafen(); speaking = false; return
             }
             let before = await loudest(2); guard !Task.isCancelled else { return }
@@ -94,7 +103,7 @@ import SwiftUI
             ear.listen(); listening = true; speaking = false
             let during = await loudest(8); guard !Task.isCancelled else { return }
             let r = ear.result(louder: during.flatMap { d in before.map { d - $0 } } ?? 0); deafen(); line = nil
-            if let r { note(String(format: "talk %@ speech %.1f longest %.1f phrases %d pauses %.2f above %.0f", r.breath.rawValue, r.speech, r.longest, r.phrases, r.pauses, r.above)) }
+            if let r { let t = String(format: "%@ speech %.1f longest %.1f phrases %d pauses %.2f above %.0f", r.breath.rawValue, r.speech, r.longest, r.phrases, r.pauses, r.above); verdict = t; note("talk \(t)") }
             talk.heard(r?.breath ?? .none)
         }
     }

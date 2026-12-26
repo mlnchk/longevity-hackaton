@@ -160,3 +160,14 @@ private func arrival(_ r: Run, _ f: Fork) -> Double? {
     let kinds = Dictionary(grouping: j.said, by: \.line.kind).mapValues(\.count); print("старый город, 20 минут:", kinds, j.said.map { "\(Int($0.at)) \($0.line.ids.joined(separator: "+"))" }.joined(separator: "  "))
     #expect(j.ids(.distance).filter { $0.hasPrefix("km") }.count >= 5); #expect((3...14).contains(kinds[.fork] ?? 0)); #expect(j.said.count <= 28)
 }
+
+@Test func buttonsForTryingItOutSpeakAtOnceAndAsOftenAsAsked() throws {
+    var j = try Jog(); j.go(10)
+    func ids(_ a: RunTalk.Act?) -> [String] { if case .say(let l) = a { l.ids } else { [] } }
+    #expect(ids(j.talk.now(.fork)) == ["fork-left-\(Genre.allCases.first { $0 != .funk }!.word)", "fork-right-rare"]); #expect(ids(j.talk.now(.distance)) == ["km-0-5"])
+    for _ in 0..<9 {
+        #expect(ids(j.talk.now(.ask)).first?.hasPrefix("talk-ask") == true); j.go(1); j.talk.heard(.hard); j.said = []; j.go(1)
+        #expect(j.ids(.answer).first?.hasPrefix("talk-hard") == true); j.go(5)
+    }
+    j.talk.microphone = .unknown; #expect(j.talk.now(.ask) == .requestMicrophone)
+}

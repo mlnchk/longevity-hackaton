@@ -31,6 +31,8 @@ struct DevMenu: View {
                     HStack(spacing: Gap.tight) { play("Solo", .white) { m.stage() }; play("Rare", rareTint) { m.stage(rare: true) } }
                     HStack(spacing: Gap.tight) { ForEach(Genre.allCases.prefix(3), id: \.self) { g in play(g.short, g.color) { m.stage(g) } } }
                     HStack(spacing: Gap.tight) { ForEach(Genre.allCases.dropFirst(3), id: \.self) { g in play(g.short, g.color) { m.stage(g) } } }
+                    HStack(spacing: Gap.tight) { play("Fork", .white) { m.voice.now(.fork) }; play("Distance", .white) { m.voice.now(.distance) }; play("Talk check", .white) { m.voice.now(.ask) } }.disabled(!m.voice.on).opacity(m.voice.on ? 1 : 0.5)
+                    if let v = m.voice.verdict { Text(v).font(.system(size: 14, weight: .medium, design: .monospaced)).foregroundStyle(quiet).fixedSize(horizontal: false, vertical: true) }
                     if m.phase != .running { Text("Start a run to hear these.").font(.text(15, .medium)).foregroundStyle(quiet) }
                 }.disabled(m.phase != .running).opacity(m.phase == .running ? 1 : 0.5)
                 Voice()

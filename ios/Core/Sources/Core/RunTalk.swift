@@ -48,6 +48,7 @@ public struct RunTalk: Sendable {
     public var voice = true
     public var microphone = Microphone.unknown
 
+    private let all: [Remark]
     private var left: [Remark], random: SeededRandom
     private var last = Moment(time: 0, distance: 0, speed: 0, gait: .standing)
     /// Когда закончилась последняя реплика, последняя кроме развилок и дистанции и последняя развилка.
@@ -58,7 +59,7 @@ public struct RunTalk: Sendable {
     private var asked: [(at: Double, cadence: Double)] = [], waiting = false, breath: (answer: Breath, at: Double)?
     private var beat = 0.0, faster = 0.0, started = false, over = false
 
-    public init(_ lines: [Remark], seed: UInt64) { left = lines; random = SeededRandom(seed) }
+    public init(_ lines: [Remark], seed: UInt64) { all = lines; left = lines; random = SeededRandom(seed) }
 
     /// Зовётся несколько раз в секунду, и пока она говорит, тоже.
     public mutating func next(_ m: Moment) -> Act? {
@@ -88,6 +89,28 @@ public struct RunTalk: Sendable {
         guard !over else { return nil }; over = true
         guard voice, last.time > 120, last.distance > 200, let r = pick("finish") else { return nil }
         return Line(kind: .finish, remarks: [r])
+    }
+
+    /// То же, но сразу, не дожидаясь случая: для проверки на месте. Развилку берёт настоящую, а пока её нет - придуманную.
+    public mutating func now(_ k: Kind) -> Act? {
+        guard voice, !over else { return nil }
+        waiting = false; breath = nil
+        switch k {
+        case .fork:
+            var exits = last.crossing.map { worth($0, last.genre) } ?? []
+            if exits.isEmpty { exits = [.init(.left, Genre.allCases.first { $0 != last.genre }!), .init(.right, last.genre, rare: true)] }
+            passedFork = last.crossing?.id; return say(.fork, exits.compactMap(announce))
+        case .distance:
+            let k = min(20, max(1, Int(last.distance / 500))), pace = k % 2 == 0 ? ["pace-6-00"] : []
+            return say(.distance, (["km-\(k / 2)" + (k % 2 == 0 ? "" : "-5")] + pace).compactMap(find))
+        case .ask:
+            guard microphone == .allowed else { return microphone == .unknown ? .requestMicrophone : nil }
+            // Проверяют много раз подряд, а вопросов и ответов в запасе немного.
+            left += all.filter { r in r.tag.hasPrefix("talk") && !left.contains(r) }
+            guard let r = pick("talk-ask") else { return nil }
+            waiting = true; return say(.ask, [r])
+        default: return nil
+        }
     }
 
     // MARK: что происходит
@@ -122,12 +145,13 @@ public struct RunTalk: Sendable {
 
     /// О чём стоит сказать: только то, что меняет музыку. Редкая арка первой.
     private func worth(_ c: Crossing, _ playing: Genre) -> [Crossing.Exit] { let g = c.arriving ?? playing; return Array(c.exits.filter { $0.rare || $0.genre != g }.sorted { $0.rare && !$1.rare }.prefix(2)) }
+    private func announce(_ e: Crossing.Exit) -> Remark? { find("fork-\(e.side.rawValue)-\(e.rare ? "rare" : e.genre.word)") }
     private mutating func fork(_ m: Moment) -> Act? {
         guard let c = m.crossing, c.id != passedFork else { return nil }
         // Восемь секунд до поворота. Ближе пяти уже поздно: реплика догнала бы его за поворотом.
         guard c.distance <= min(45, max(30, m.speed * 8)) else { return nil }
         guard c.distance >= max(12, m.speed * 5) else { passedFork = c.id; return nil }
-        let all = worth(c, m.genre).compactMap { find("fork-\($0.side.rawValue)-\($0.rare ? "rare" : $0.genre.word)") }
+        let all = worth(c, m.genre).compactMap(announce)
         guard m.time - forkAt > Self.forkGap, m.speed > 0.7, !all.isEmpty else { return nil }
         passedFork = c.id; return say(.fork, all)
     }
