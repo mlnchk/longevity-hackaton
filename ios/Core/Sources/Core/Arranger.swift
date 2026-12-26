@@ -101,7 +101,7 @@ public struct Arranger: Sendable {
     /// Что звучало, от старого к новому.
     private var heard: [SIMD2<Int>] = []
     // Режим движения.
-    private var tone = Tone(), heat = 0.0, plain = false, arc: (rising: Bool, left: Int)?, quiet = 0
+    private var tone = Tone(), heat = 0.0, plain = false, arc: (rising: Bool, left: Int)?, quiet = 0, answered = Movement.Trend.even
 
     /// `tracks` не пуст, и в каждом есть хотя бы один кусок. Нет клипов нужного жанра - звучит первый попавшийся.
     public init(tracks: [StemTrack], genre: Genre, mode: MusicMode = .gates, seed: UInt64) {
@@ -222,7 +222,9 @@ public struct Arranger: Sendable {
         quiet = max(0, quiet - 1)
         if let a = arc { arc = a.left > 1 ? (a.rising, a.left - 1) : nil; if arc == nil { quiet = Self.rest; wish = a.rising ? .bright : .calm } }
         if gait == .standing { arc = nil } else if arc == nil, quiet == 0 {
-            if movement.trend == .rising { arc = (true, Self.build) } else if movement.trend == .falling { arc = (false, Self.build) }
+            // На одно ускорение или замедление музыка отвечает один раз, сколько бы оно ни длилось.
+            if movement.trend != .even, movement.trend != answered { arc = (movement.trend == .rising, Self.build) }
+            answered = movement.trend
         }
     }
 
@@ -233,7 +235,7 @@ public struct Arranger: Sendable {
         switch mode {
         case .route: for l in Layer.gated.prefix(open) { set(l, 1) }
         case .gates:
-            let full: [Double] = switch gait { case .running: [1, 1, 1]; case .walking: [0.55, 0.7, 0.8]; case .standing: [0, 0, 0.3] }
+            let full: [Double] = switch gait { case .running: [1, 1, 1]; case .walking: [0.8, 0.8, 0.85]; case .standing: [0, 0, 0.6] }
             // На стоянке мелодия тихо звучит, даже если её слой ещё закрыт.
             for l in Layer.gated where l.rawValue < open || (gait == .standing && l == .band) { set(l, full[l.rawValue]) }
         case .motion:

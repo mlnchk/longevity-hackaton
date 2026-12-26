@@ -212,3 +212,12 @@ private func render(_ seconds: Double, _ mode: MusicMode = .gates, move: Movemen
     let still = x[(14 * 48000)..<(17 * 48000)]
     #expect(click(14..<17) < click(4..<7) * 0.05); #expect(still.map(abs).max()! > 0.02)
 }
+
+@Test func oneSpeedUpGivesOneBuildHoweverLongItLasts() {
+    var s = Session(library, .motion, move: walking); s.play(24)
+    s.arranger.move(Movement(gait: .running, cadence: 150, energy: 0.6, trend: .rising)); s.play(64)
+    func builds() -> Int { zip(s.beats, s.beats.dropFirst()).filter { $0.tone.rise > 0.5 && $1.tone.rise == 0 }.count }
+    #expect(builds() == 1)
+    s.arranger.move(running); s.play(8); s.arranger.move(Movement(gait: .running, cadence: 150, energy: 0.6, trend: .rising)); s.play(24)
+    #expect(builds() == 2, "новое ускорение - новый разгон")
+}

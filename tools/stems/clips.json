@@ -1,9 +1,9 @@
 {
   "funk-1": {"genre": "funk", "bpm": 160, "file": "genres/funk.wav"},
   "garage-1": {"genre": "garageRock", "bpm": 150, "file": "free/02-switchback.wav", "pad": "modes/pads/garage_rock-pad.wav", "sections": [
-    {"name": "Рифф", "kind": "intro", "first_bar": 1, "bars": 4, "density": 2, "drums_from": 5, "bass_from": 15},
-    {"name": "Рифф и том", "first_bar": 5, "bars": 4, "density": 3, "bass_from": 15},
-    {"name": "Саксофон отвечает", "first_bar": 9, "bars": 4, "density": 3.5, "bass_from": 15},
+    {"name": "Рифф", "kind": "intro", "first_bar": 1, "bars": 4, "density": 2, "drums_from": 15, "bass_from": 15},
+    {"name": "Рифф и том", "first_bar": 5, "bars": 4, "density": 3, "drums_from": 15, "bass_from": 15},
+    {"name": "Саксофон отвечает", "first_bar": 9, "bars": 4, "density": 3.5, "drums_from": 15, "bass_from": 15},
     {"name": "Погоня", "kind": "chorus", "first_bar": 15, "bars": 4, "density": 5},
     {"name": "Погоня выше", "kind": "chorus", "first_bar": 19, "bars": 2, "density": 5}
   ]},

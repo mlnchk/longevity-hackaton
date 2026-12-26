@@ -210,8 +210,9 @@ def pad(bars, ready):
     n, first, last = bars.stems["band"].shape[1], bars.at(1), bars.at(bars.count + 1)
     if ready is not None:
         # Волны аккордов внутри лупа доходят до 17 дБ, а на стоянке пэд звучит один.
-        level = np.sqrt(smooth((ready ** 2).mean(0), RATE))
-        ready = ready / np.maximum(level, level.max() * 0.1)
+        for _ in range(2):
+            level = np.sqrt(smooth((ready ** 2).mean(0), RATE * 0.4))
+            ready = ready / np.maximum(level, level.max() * 0.05)
         x = np.tile(ready, (1, n // ready.shape[1] + 1))[:, :n]
         return (x / np.sqrt((ready ** 2).mean()) * 10 ** (PAD / 20)).astype("f4")
     source = bars.stems["band"][:, first:last]
