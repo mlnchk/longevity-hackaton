@@ -24,13 +24,14 @@ import UIKit
     /// Направление взгляда или бега.
     @ObservationIgnored private(set) var look = Double.pi / 2
     private(set) var speed = 0.0
-    /// Что бегун играет: какая партия пишется, что уже в составе, как темп меняет музыку.
-    private(set) var jam: Jam?
+    /// Что звучит: жанр, открытые слои и их громкость.
+    private(set) var music: StemPlayer.Now?
+    /// Как бегун движется: стоит, идёт, бежит, насколько резко.
+    private(set) var movement = Movement()
     /// Ближайшие ворота впереди: что они предлагают и сколько до них.
     private(set) var ahead: (gate: Gate, distance: Double)?
     /// Развилка впереди, на которой пора выбирать дорогу.
     @ObservationIgnored private(set) var fork: Fork?
-    private(set) var level = 0
     private(set) var score = 0
     /// Жанр дорожки под ногами: в нём откроется следующий инструмент.
     private(set) var genre = Genre.garageRock
@@ -62,8 +63,25 @@ import UIKit
     private(set) var lens = Lens.live
     /// Есть чем смотреть: камера разрешена и ARKit работает на этом устройстве.
     private(set) var canSee = false
-    /// Тестовая раскладка: редкие ворота рядом, ступени открываются быстро.
-    var testLayout = UserDefaults.standard.bool(forKey: "testLayout") { didSet { UserDefaults.standard.set(testLayout, forKey: "testLayout"); rebuild(at: here) } }
+    /// Что управляет музыкой. Меняется и на ходу, маршрут от этого не меняется.
+    var mode = MusicMode(rawValue: UserDefaults.standard.integer(forKey: "mode")) ?? .gates { didSet {
+        guard mode != oldValue else { return }
+        UserDefaults.standard.set(mode.rawValue, forKey: "mode"); player?.setMode(mode); run?.only = only; genre = run?.genre ?? genre; recorder?.mark(mode)
+        // В «Движении» звучит выбранный жанр, в остальных - жанр дороги под ногами.
+        player?.choose(genre: genre)
+        if phase == .running { UISelectionFeedbackGenerator().selectionChanged(); say(mode.title) }
+    } }
+    /// Жанр из онбординга. В режиме «Движение» звучит только он.
+    var taste: Genre { Tuning.saved.taste?.genre ?? .funk }
+    private var only: Genre? { mode == .motion ? taste : nil }
+    /// Онбординг прошли заново, и жанр мог смениться.
+    func tasteChanged() { if phase == .home { run?.only = only } }
+    /// Маршрут для сравнения режимов, один и тот же, пока не попросят новый. `nil`, пока не построен или дорог рядом нет.
+    private(set) var loop: Loop?
+    /// Маршрут сейчас строится.
+    private(set) var routing = false
+    /// Бегун ушёл с маршрута: путь обратно.
+    private(set) var back: [P2]?
     /// Выбранная программа. `nil` - свободный бег. Новичок начинает с первой пробежки.
     var plan: Program? = { let id = UserDefaults.standard.string(forKey: "plan"); return id == nil ? .first : Program.all.first { $0.id == id } }() { didSet { UserDefaults.standard.set(plan?.id ?? "free", forKey: "plan") } }
     /// Ведёт по программе. Для экрана обновляется 10 раз в секунду.
@@ -84,7 +102,14 @@ import UIKit
     @ObservationIgnored private(set) var demo: Demo?
     @ObservationIgnored var onPass: ((Gate) -> Void)?
     @ObservationIgnored var arPosition: P2?
-    @ObservationIgnored private var synth: Synth?
+    @ObservationIgnored private var player: StemPlayer?
+    @ObservationIgnored private var meter = MovementMeter()
+    @ObservationIgnored private var routeTask: Task<Void, Never>?
+    /// Кусок маршрута под ногами: на смене жанра музыка узнаёт о развилке.
+    @ObservationIgnored private var leg: Int?
+    @ObservationIgnored private var strayed = 0.0
+    /// Поворот маршрута впереди для указателя в камере.
+    @ObservationIgnored private(set) var turn: Turn?
     @ObservationIgnored private var recorder: Recorder?
     @ObservationIgnored private var lastMark = 0.0
     @ObservationIgnored private var lastKeep = 0.0
@@ -96,17 +121,13 @@ import UIKit
     @ObservationIgnored private var coveredAt: Double?
     @ObservationIgnored private var heated = false
     @ObservationIgnored private var track = GroundTrack(at: .zero)
-    @ObservationIgnored private var drive = Drive()
-    /// Программа каждого кадра и громкость партий по ней.
+    /// Программа каждого кадра.
     @ObservationIgnored private var guide: Coach?
-    @ObservationIgnored private var mix = Mix()
     @ObservationIgnored private var captionTask: Task<Void, Never>?
     @ObservationIgnored private var clock = 0.0
     @ObservationIgnored private var lastStep = 0.0
     @ObservationIgnored private var lastUI = 0.0
     @ObservationIgnored private var lastAR = -10.0
-    @ObservationIgnored private var lastPing = 0.0
-    @ObservationIgnored private var caught = 0
     @ObservationIgnored private var steps = (cadence: 0.0, at: -100.0)
     @ObservationIgnored private var knownRares: Set<Int> = []
     @ObservationIgnored private var warp = 1
@@ -128,8 +149,6 @@ import UIKit
 
     /// Вшитый участок: озёра Ang Kaew и Tad Chompoo, кампус Chiang Mai University.
     static let campus = GeoPoint(lat: 18.8054, lon: 98.9487)
-    /// Обычная скорость бегуна с прошлых пробежек.
-    private static var usual: Double { get { let v = UserDefaults.standard.double(forKey: "usual"); return (1.2...5).contains(v) ? v : beginnerPace } set { UserDefaults.standard.set(newValue, forKey: "usual") } }
     /// Раскладка меняется каждый день: на том же маршруте ворота стоят иначе.
     private static var today: UInt64 { UInt64(Date.now.timeIntervalSince1970 / 86400) }
 
@@ -183,7 +202,40 @@ import UIKit
         if [.denied, .imprecise].contains(status) { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
         else { loaded = nil; loadTask?.cancel(); loadTask = nil; loadIfNeeded() }
     }
-    private func rebuild(at p: P2) { run = Run(network: network, seed: seed, start: p, test: testLayout); here = p; place = p; track = GroundTrack(at: p); target = nil }
+    /// Новая пробежка: все ворота на месте, счёт с нуля.
+    private func rebuild(at p: P2) {
+        let test = Self.testLayout; run = Run(network: network, seed: seed, start: p, test: test, loop: test ? nil : loop?.placed(network.projection)); run?.only = only
+        here = p; place = p; track = GroundTrack(at: p); target = nil; genre = run?.genre ?? genre
+    }
+
+    /// `-testLayout YES` в запуске из терминала: ворота через 14 м вместо маршрута. Сохранённое на телефоне значение не в счёт.
+    private static var testLayout: Bool { (UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["testLayout"] as? String).map { ["YES", "1", "true"].contains($0) } ?? false }
+
+    // MARK: маршрут
+
+    /// Дальше этого от маршрута он уже не «от места старта»: ищем другой.
+    private static let routeReach = 250.0
+    /// Берёт сохранённый маршрут рядом с бегуном, а если его нет, строит. `fresh` строит новый в любом случае.
+    private func findRoute(fresh: Bool = false) {
+        guard routeTask == nil, covered, !Self.testLayout else { return }
+        if !fresh {
+            if let l = loop, l.placed(network.projection).nearest(here).distance < Self.routeReach { return }
+            if let l = Routes.near(network.projection.geo(here), within: Self.routeReach) { use(l); return }
+        }
+        let n = network, p = here, seed = fresh ? UInt64.random(in: 1...9999) : 1, old = fresh ? loop : nil
+        routing = true
+        routeTask = Task {
+            let l = await Task.detached(priority: .userInitiated) { fresh ? Loop.another(n, near: p, than: old, seed: seed) : Loop.make(n, near: p, seed: seed) }.value
+            routeTask = nil; routing = false
+            guard let l, phase != .running || loop == nil else { return }
+            Routes.save(l, instead: old); use(l)
+        }
+    }
+    private func use(_ l: Loop) {
+        loop = l; mapVersion += 1
+        if phase == .running { run?.adopt(network, loop: l.placed(network.projection)); run?.only = only } else { rebuild(at: here) }
+    }
+    func newRoute() { findRoute(fresh: true) }
 
     private func located(at g: GeoPoint, accuracy a: Double) {
         accuracy = a
@@ -221,7 +273,7 @@ import UIKit
         defer { if !Task.isCancelled { loadTask = nil } }
         // Кампус вшит в приложение и работает без интернета.
         if simd_length(Projection(origin: Self.campus).meters(g)) < 700, let url = Bundle.main.url(forResource: "cmu", withExtension: "json"), let d = try? Data(contentsOf: url) {
-            if await show(d, origin) { loaded = (Projection(origin: origin).meters(Self.campus), 1100); return }
+            if await show(d, origin) { loaded = (Projection(origin: origin).meters(Self.campus), 1100); findRoute(); return }
         }
         // Округляем примерно до 100 м: точное место серверу не нужно, а повторный запуск берёт кеш.
         let o = GeoPoint(lat: (g.lat * 1000).rounded() / 1000, lon: (g.lon * 1000).rounded() / 1000)
@@ -233,7 +285,9 @@ import UIKit
                 guard let d = await fetch(o, r, cache: file(r)), !Task.isCancelled, await show(d, origin) else { break }
                 done = r
             }
-            if done == 900 { loaded = (center, 900); return }
+            // Маршрут строим, когда загружено всё, иначе он упрётся в край карты.
+            if done == 900 { loaded = (center, 900); findRoute(); return }
+            if done > 0 { findRoute() }
             if done == 0, !covered { status = .offline }
             try? await Task.sleep(for: .seconds(15))
         }
@@ -281,15 +335,20 @@ import UIKit
     func startDemo() {
         loadTask?.cancel(); loadTask = nil; location.stopUpdatingLocation()
         guard let url = Bundle.main.url(forResource: "cmu", withExtension: "json"), let data = try? Data(contentsOf: url),
-              let net = try? PathNetwork(json: data, origin: Self.campus), let d = Demo(network: net) else { return }
-        network = net; status = .ready; demo = d; isDemo = true; rebuild(at: d.position); begin()
+              let net = try? PathNetwork(json: data, origin: Self.campus), let stray = Demo(network: net) else { return }
+        network = net; status = .ready; isDemo = true; here = P2(284, 100)
+        let l = Self.testLayout ? nil : Routes.near(net.projection.geo(here), within: Self.routeReach) ?? { let l = Loop.make(net, near: here, seed: 1); if let l { Routes.save(l) }; return l }(); loop = l
+        let branch = UserDefaults.standard.string(forKey: "branch") == "keep" ? 0 : 1, ways = l?.placed(net.projection).tours(forward: true) ?? []
+        let d = ways.isEmpty ? stray : Demo(line: ways[min(branch, ways.count - 1)]); demo = d; rebuild(at: d.position); begin()
     }
     private func begin() {
-        aligner = Aligner(); drive = Drive(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; geoAt = -10; lastPing = 0
-        target = nil; level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
-        let rate = audio.sampleRate, s = Synth(sampleRate: rate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970), usual: isDemo ? beginnerPace : Self.usual); synth = s; jam = s.jam; ahead = nil; fork = nil
-        recorder = Recorder(sampleRate: rate); audio.play(s, into: recorder, rate: rate)
-        guide = plan.map(Coach.init); coach = guide; mix = Mix(); caption = nil
+        aligner = Aligner(); meter = MovementMeter(); movement = Movement(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; geoAt = -10; leg = nil; back = nil; strayed = 0; turn = nil
+        target = nil; score = 0; seconds = 0; speed = 0; knownRares = []; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
+        // Одинаковый маршрут звучит одинаково: зерно от него, а не от часов.
+        player = StemPlayer(genre: only ?? run?.genre ?? taste, mode: mode, seed: loop.map { UInt64($0.lengths.upperBound * 100) } ?? seed); music = player?.now; ahead = nil; fork = nil
+        if let player { recorder = Recorder(sampleRate: player.rate); audio.play(player, into: recorder) } else { recorder = nil }
+        recorder?.mark(mode)
+        guide = plan.map(Coach.init); coach = guide; caption = nil
         panel = Panel(); grip = Grip(); pulling = false; coveredAt = nil; heated = false; lens = .live; trackingIssue = nil; arPosition = nil
         #if DEBUG
         let d = UserDefaults.standard
@@ -306,11 +365,10 @@ import UIKit
             }
         }
         // С программой первой приходит её надпись.
-        if !canSee || plan == nil { say(!canSee ? "Камеры нет, играем по карте" : network.playable.isEmpty ? "Беги, ворота появятся впереди" : "Беги к ближайшим воротам") }
+        if player == nil { say("Треков нет в приложении, бежим без музыки") } else if !canSee || plan == nil { say(!canSee ? "Камеры нет, играем по карте" : network.playable.isEmpty ? "Беги, ворота появятся впереди" : "Беги к ближайшим воротам") }
     }
     func finish() {
         timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
-        if !isDemo, let v = synth?.jam.usual { Self.usual = v }
         demo = nil; onPass = nil; mark(); audio.stop(); recorder?.close(); toast = nil; motion.stopDeviceMotionUpdates(); UIApplication.shared.isIdleTimerDisabled = false
         playback = recorder.flatMap { Playback($0.folder) }; finished = recorder?.log ?? RunLog(); recorder = nil; phase = .done; guide = nil; coach = nil; caption = nil
     }
@@ -321,7 +379,7 @@ import UIKit
     }
     private func mark() { if let run { recorder?.mark(run, origin: network.projection.origin) } }
     func home() {
-        playback?.close(); playback = nil; synth = nil; phase = .home; toast = nil; lastRun = Recorder.last()
+        playback?.close(); playback = nil; player = nil; music = nil; phase = .home; toast = nil; lastRun = Recorder.last()
         if isDemo { isDemo = false; located = false; loaded = nil; loadTask?.cancel(); loadTask = nil; network = .empty(origin: Self.campus); status = .locating; here = .zero }
         rebuild(at: here); bootAt = .now; findPlace()
     }
@@ -333,8 +391,9 @@ import UIKit
         guard !isDemo, motion.isDeviceMotionAvailable else { return }
         motion.deviceMotionUpdateInterval = 0.05
         motion.startDeviceMotionUpdates(to: .main) { [weak self] d, _ in
-            guard let g = d?.gravity else { return }
+            guard let g = d?.gravity, let a = d?.userAcceleration else { return }
             MainActor.assumeIsolated {
+                self?.meter.shake(a.x, a.y, a.z, dt: 0.05)
                 guard let self, self.phase == .running, !self.pulling, let h = self.grip.update(gravity: SIMD3(g.x, g.y, g.z), dt: 0.05) else { return }
                 self.panel.held(h); self.watchCamera()
             }
@@ -392,13 +451,10 @@ import UIKit
             if clock - lastKeep > 3 { lastKeep = clock; audio.keep() }
             let h = findHint(); if h != hint { hint = h }
             if seconds != Int(run?.elapsed ?? 0) { seconds = Int(run?.elapsed ?? 0) }
-            let was = jam?.take; jam = synth?.jam
-            // Партия дописана и закрепилась в треке.
-            if was != nil, jam?.take == nil { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            music = player?.now; movement = meter.movement
             coach = guide; watchCamera()
-            fork = run?.fork(ahead: here, look: look)
+            fork = run?.fork(ahead: here, look: look); turn = run?.turn(ahead: here, look: look); followRoute()
             ahead = nearest().map { ($0, simd_distance($0.position, here)) }
-            let lv = Stage.level(score) + Stage.lift(score); if lv != level { level = lv; if lv >= Stage.all.count - 1 { say(Stage.title(score)) } }
         }
     }
     private func tick(_ dt: Double) {
@@ -414,33 +470,25 @@ import UIKit
 
         let v = track.speed
         // Нет данных о шагах - оцениваем каденс по скорости.
-        drive.update(speed: v, cadence: cadence > 0 ? cadence : v < 0.5 ? 0 : min(186, max(90, 60 + v * 46)), dt: dt)
-        synth?.run(speed: v, cadence: cadence, dt: dt)
+        meter.update(speed: v, cadence: cadence > 0 ? cadence : v < 0.5 ? 0 : min(186, max(90, 60 + v * 46)), dt: dt)
         let got = run?.move(to: here, dt: dt) ?? []; for g in got { passed(g) }
         lead(dt, passed: got.map(\.id))
-        let sc = run?.score ?? 0
-        synth?.update { c in
-            c.level = Stage.level(sc); c.fraction = Stage.fraction(sc); c.lift = Stage.lift(sc); c.rares = Set(run?.sounds ?? []); c.genres = run?.genres ?? []
-            c.bpm = drive.bpm; c.effort = drive.effort
-            for (i, g) in mix.gains.enumerated() { c.layers[i] = g }
-        }
-        for r in run?.visibleRares ?? [] where !knownRares.contains(r.id) { knownRares.insert(r.id); say("Рядом редкие ворота: \(r.sound.name)") }
-        if clock - lastPing > 1.6, v > 0.4, let t = nearest() { lastPing = clock; synth?.ping(pan: pan(to: t.position), near: max(0, 1 - simd_distance(t.position, here) / 60)) }
+        for r in run?.visibleRares ?? [] where !knownRares.contains(r.id) { knownRares.insert(r.id); say("Рядом редкое кольцо") }
     }
     /// Шаг программы: время идёт, пока бегун движется, а громкость партий следует за отрезком.
     private func lead(_ dt: Double, passed: [Int]) {
         if var c = guide {
             let way = track.speed > 0.7 ? track.course ?? look : look
-            let events = c.update(dt: dt, standing: drive.gait == .standing, speed: track.speed, gates: c.looking ? run?.ahead(of: here, look: way) ?? [] : [], passed: passed); guide = c
+            let events = c.update(dt: dt, standing: meter.movement.gait == .standing, speed: track.speed, gates: c.looking ? run?.ahead(of: here, look: way) ?? [] : [], passed: passed); guide = c
             for e in events { coach = c; cue(e, c) }
         }
-        mix.update(leg: guide?.leg?.kind, lineup: jam?.loops.map(\.instrument) ?? [], live: jam?.take?.part.instrument, dt: dt)
+        player?.move(meter.movement, program: guide?.leg.map { $0.kind == .run ? .running : .walking })
     }
     /// Сигнал программы: надпись, вибрация и короткий звук. Звук слышно и в кармане.
     private func cue(_ e: Coach.Event, _ c: Coach) {
         switch e {
         case .begin(let l):
-            show("\(l.kind.verb) \(span(l.seconds))", c.index == 0 ? "ворота собирают трек" : l.kind == .run ? "весь трек звучит" : "музыка спокойнее", run: l.kind == .run)
+            show("\(l.kind.verb) \(span(l.seconds))", c.index == 0 ? "разогреваемся" : l.kind == .run ? "до следующего шага" : "отдышись", run: l.kind == .run)
             audio.cue(l.kind == .run ? [660, 880, 1320] : [880, 587]); buzz(l.kind == .run ? 3 : 2, .heavy)
         case .soon(let k): show("Ещё 10 секунд", k == .run ? c.start == nil ? "и бежим" : "бежим от ворот" : "и идём", run: false); audio.cue([990]); buzz(1, .medium)
         case .finished: show("Программа пройдена", "беги дальше сколько хочешь", run: true); audio.cue([660, 880, 1320, 1760]); buzz(3, .heavy)
@@ -468,6 +516,7 @@ import UIKit
     }
     private func findHint() -> String? {
         let near = nearest(), d = near.map { simd_distance($0.position, here) }
+        if back != nil, let far = run?.loop?.nearest(here).distance { return "До маршрута \(Int(far)) м, вернись по пунктиру" }
         if canSee, lens == .live, panel.level != .top {
             if clock - lastAR > 1 { return trackingIssue ?? "Включаю камеру. Наведи её на дорогу впереди" }
             guard let d else { return empty }
@@ -492,19 +541,34 @@ import UIKit
     /// Редкие ворота, если выбраны они.
     var targetRare: Rare? { run?.visibleRares.first { $0.id == target?.gate.id } }
     /// Фаза доли 0...1 для анимации.
-    func beat() -> Double { phase == .running ? synth?.beat.phase ?? 1 : 1 }
+    func beat() -> Double { phase == .running ? player?.now?.phase ?? 1 : 1 }
     private func passed(_ g: Gate) {
-        if case .rare(let s) = g.kind { synth?.collect(rare: s); say("Новый голос: \(s.name)") }
-        else {
-            synth?.collect(index: caught, pan: 0, record: false); caught += 1
-            synth?.gate(g.instrument, g.genre, zone: run?.test == true ? 12 : Jam.zone); recorder?.mark(Jam.Part(instrument: g.instrument, genre: g.genre))
-        }
+        player?.gate(id: g.id, genre: g.genre, rare: g.isRare); if g.isRare { say("Редкое кольцо твоё") }
         flash = (flash.count + 1, g.genre)
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred(); onPass?(g)
     }
+    /// Следит за маршрутом: сменилась ветка - музыка узнаёт жанр развилки, ушёл в сторону - путь обратно.
+    private func followRoute() {
+        guard let run, let l = run.loop else { return }
+        let near = l.nearest(here), on = l.legs[near.leg]
+        if near.distance < 20, near.leg != leg, on.length > 20 {
+            // На самой развилке ветка ещё не выбрана.
+            let ends = [on.points.first!, on.points.last!].map { simd_distance($0, here) }.min()!
+            if leg == nil || ends > 9 { let was = leg.map { l.legs[$0].genre }; leg = near.leg; if let was, was != on.genre { player?.fork(genre: on.genre) } }
+        }
+        if near.distance < 35 { if back != nil { back = nil } } else if clock - strayed > 2 { strayed = clock; back = run.wayBack(from: here) }
+    }
+    /// До чего ближайшие ворота: что они добавят в трек.
+    var gift: String {
+        guard let g = ahead?.gate else { return "" }
+        if g.isRare { return "до редкого кольца" }
+        guard mode != .motion, let open = music?.open else { return "до арки" }
+        return open < 2 ? "до баса" : open < 3 ? "до мелодии" : "до новой части"
+    }
+    /// Сейчас бежим: по программе или, без неё, на самом деле. Панель принимает цвет жанра.
+    var racing: Bool { if let c = coach, let l = c.leg { l.kind == .run } else { movement.gait == .running } }
     /// Угол до точки относительно взгляда, вправо положительный.
     func bearing(to p: P2) -> Double { let d = p - here; return angleDiff(look, atan2(d.y, d.x)) }
-    private func pan(to p: P2) -> Double { max(-0.9, min(0.9, sin(bearing(to: p)) * 1.2)) }
     /// Ближайшие ворота, с предпочтением тех, что впереди.
     func nearest() -> Gate? { run?.near(here, radius: 600).min { a, b in cost(a) < cost(b) } }
     private func cost(_ p: Gate) -> Double { simd_distance(p.position, here) * (1.4 - 0.6 * cos(bearing(to: p.position))) }
@@ -543,11 +607,33 @@ extension RunModel: CLLocationManagerDelegate {
     nonisolated func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}
 }
 
+/// Сохранённые маршруты, по файлу на место. Переживают перезапуск и смену дня.
+enum Routes {
+    private static var folder: URL { let u = URL.applicationSupportDirectory.appending(path: "routes"); try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u }
+    private static func file(_ l: Loop) -> URL { let g = Projection(origin: l.origin).geo(l.start); return folder.appending(path: "\(Int((g.lat * 1e5).rounded()))_\(Int((g.lon * 1e5).rounded())).json") }
+    /// Ближайший маршрут, если до него недалеко.
+    static func near(_ g: GeoPoint, within: Double) -> Loop? {
+        let all = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).compactMap { u in (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(Loop.self, from: $0) } }
+        return all.map { ($0, $0.nearest(Projection(origin: $0.origin).meters(g)).distance) }.filter { $0.1 < within }.min { $0.1 < $1.1 }?.0
+    }
+    static func save(_ l: Loop, instead old: Loop? = nil) {
+        if let old { try? FileManager.default.removeItem(at: file(old)) }
+        do { try JSONEncoder().encode(l).write(to: file(l), options: .atomic) } catch { print("Маршрут не сохранился:", error) }
+    }
+}
+extension Taste { var genre: Genre { switch self { case .funk: .funk; case .hyperpop: .hyperpop; case .rock: .industrialRock; case .orchestral: .orchestral; case .garage: .garageRock } } }
+extension MusicMode {
+    var title: String { switch self { case .gates: "Ворота и шаг"; case .motion: "Движение"; case .route: "Маршрут" } }
+    var about: String { switch self { case .gates: "Арки открывают партии, темп идёт за твоим шагом"; case .motion: "Музыка слушает тело: стоишь, идёшь или бежишь"; case .route: "Трек растёт на арках, шаг его не меняет" } }
+}
+
 /// Симуляция: бегун на реальных дорожках, но датчики врут так же, как на улице.
 /// GPS гуляет на несколько метров, компас повёрнут на 10 градусов. Выравнивание работает по-настоящему.
 struct Demo {
-    private var bot: PathBot
-    var position: P2 { bot.position }
+    /// Бежит по маршруту круг за кругом, а без маршрута - куда глаза глядят.
+    private var bot: PathBot?, line: [P2] = [], ran = 0.0
+    private(set) var position: P2
+    private var course: Double
     let twist = 10.0 * .pi / 180
     private(set) var ar = P2.zero
     private(set) var heading: Double
@@ -557,15 +643,21 @@ struct Demo {
     private(set) var speed = 0.0
     private var r = SeededRandom(4)
     private var started: P2
-    init?(network: PathNetwork) { guard let b = PathBot(network: network, near: P2(284, 100)) else { return nil }; bot = b; heading = b.course; started = b.position }
+    init?(network: PathNetwork) { guard let b = PathBot(network: network, near: P2(284, 100)) else { return nil }; bot = b; position = b.position; course = b.course; heading = b.course; started = b.position }
+    init(line l: [P2]) { line = l; position = l[0]; let d = Run.point(l, at: 3) - l[0]; course = atan2(d.y, d.x); heading = course; started = l[0] }
+    private mutating func run(_ metres: Double) {
+        if bot != nil { bot!.advance(metres); position = bot!.position; course = bot!.course; return }
+        ran += metres; let all = zip(line, line.dropFirst()).reduce(0) { $0 + simd_distance($1.0, $1.1) }; if ran > all { ran -= all }
+        position = Run.point(line, at: ran); let d = Run.point(line, at: min(all, ran + 3)) - position; if simd_length(d) > 0.5 { course = atan2(d.y, d.x) }
+    }
     /// Мир AR -> настоящая карта.
     var truth: (angle: Double, shift: P2) { (twist, started) }
     mutating func advance(dt: Double, kmh: Double) -> (gps: P2, course: Double)? {
-        speed += (kmh / 3.6 - speed) * min(1, dt * 2); bot.advance(speed * dt); bob += speed * dt
-        heading += angleDiff(bot.course, heading) * min(1, dt * 2.2)
-        let d = bot.position - started; ar = P2(d.x * cos(-twist) - d.y * sin(-twist), d.x * sin(-twist) + d.y * cos(-twist))
+        speed += (kmh / 3.6 - speed) * min(1, dt * 2); run(speed * dt); bob += speed * dt
+        heading += angleDiff(course, heading) * min(1, dt * 2.2)
+        let d = position - started; ar = P2(d.x * cos(-twist) - d.y * sin(-twist), d.x * sin(-twist) + d.y * cos(-twist))
         clock += dt; guard clock > 1 else { return nil }; clock = 0
         bias = bias * 0.95 + P2(r.unit() - 0.5, r.unit() - 0.5) * 2.6
-        return (bot.position + bias, bot.course)
+        return (position + bias, course)
     }
 }

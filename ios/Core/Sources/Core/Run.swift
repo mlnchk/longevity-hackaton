@@ -50,6 +50,8 @@ public struct Fork: Identifiable, Sendable {
     public struct Exit: Sendable { public let at: P2, direction: Double; public internal(set) var genre: Genre, instrument: Instrument?, gate: Int?; let way: Int, forward: Bool }
     public let id: Int, position: P2
     public internal(set) var exits: [Exit]
+    /// Кусок маршрута, с которого к развилке подбегают. `nil` вне маршрута.
+    var from: Int? = nil
 }
 
 /// Темп новичка: 8 минут на километр.
@@ -107,6 +109,12 @@ public struct Run: Sendable {
     static let testReach = 150.0
 
     public let start: P2, test: Bool
+    /// Маршрут для сравнения. С ним ворота стоят только на нём, остальные улицы пустые.
+    public private(set) var loop: Loop?
+    /// Повороты маршрута для указателей.
+    public private(set) var turns: [Turn] = []
+    /// Вся дорога одного жанра: в режиме «Движение» она музыку не меняет. Места ворот и инструменты те же.
+    public var only: Genre? { didSet { if only != oldValue { repaint() } } }
     /// Метры между воротами. В тестовой раскладке чаще, и каждые открывают новую ступень.
     var spacing: Double { test ? 14 : 44 }
     public private(set) var gates: [Int: Gate] = [:]
@@ -135,15 +143,16 @@ public struct Run: Sendable {
     private var stageGenres: [Genre] = [], split: (street: Int?, first: Int)?
     private var last: P2?
 
-    public init(network: PathNetwork, seed: UInt64, start: P2, test: Bool = false) {
-        self.network = network; self.seed = seed; self.start = start; self.test = test; random = SeededRandom(seed ^ 0xA11CE)
+    public init(network: PathNetwork, seed: UInt64, start: P2, test: Bool = false, loop: Loop? = nil) {
+        self.network = network; self.loop = loop; self.seed = seed; self.start = start; self.test = test; random = SeededRandom(seed ^ 0xA11CE)
         fromStart = network.reach(from: start); layOut(keeping: []); scatterRares()
-        if let w = nearestWay(start) { genre = paint(w, start) }
+        if let l = loop?.legs.first { genre = l.genre } else if let w = nearestWay(start) { genre = paint(w, start) }
         stageGenres = [genre]
     }
 
     /// Дорожки догрузились или бегун ушёл в новый район. Счёт, голоса и след остаются.
-    public mutating func adopt(_ n: PathNetwork) {
+    public mutating func adopt(_ n: PathNetwork, loop l: Loop? = nil) {
+        if let l { loop = l; rares = []; spawned = 0 }
         // Ворота, которые бегун уже видит, не двигаем.
         let seen = last.map { near($0, radius: 150).filter { g in !g.isRare && loose[g.id] == nil } } ?? []
         network = n; fromStart = n.reach(from: start); gates = [:]; cells = [:]; loose = [:]; layOut(keeping: seen)
@@ -156,6 +165,7 @@ public struct Run: Sendable {
 
     private mutating func layOut(keeping seen: [Gate]) {
         playable = network.playable(near: start)
+        if let loop { for g in loop.gates(only: only).plain { put(g) }; lanes = loop.legs.map { Lane(points: $0.points, genre: only ?? $0.genre) }; forks = loop.forks(only: only); turns = loop.turns; return }
         chooseSplit(); lanes = playable.flatMap(lanes(of:)); forks = findForks()
         let gap = spacing, first = test ? 12.0 : 22, corners = forks.map(\.position)
         for g in seen where nearestWay(g.position) != nil { put(g) }
@@ -184,11 +194,30 @@ public struct Run: Sendable {
         // Номер зависит от места, а не от порядка: при догрузке карты те же ворота остаются теми же.
         put(Gate(id: w.id * 4096 + Int(abs(p.x * 3 + p.y * 7)) % 4096, kind: .plain, position: p, direction: heading(w, p), width: Self.width(w), genre: paint(w, p), instrument: Instrument.band[0]))
     }
+    /// Перекрашивает маршрут на ходу. Пройденные ворота остаются пройденными.
+    private mutating func repaint() {
+        guard let loop else { return }
+        let shift = only == nil ? -500_000 : 500_000, all = loop.gates(only: only), taken = Set(gone.map { $0.gate.id % 500_000 })
+        gates = [:]; cells = [:]; for g in all.plain where !taken.contains(g.id % 500_000) { put(g) }
+        gone = gone.compactMap { x in all.plain.first { $0.id == x.gate.id + shift || $0.id == x.gate.id }.map { ($0, x.at) } }
+        rares = all.rare.filter { r in rares.contains { $0.sound == r.sound } }
+        lanes = loop.legs.map { Lane(points: $0.points, genre: only ?? $0.genre) }; forks = loop.forks(only: only)
+        if let only { genre = only } else if let last { genre = loop.legs[loop.nearest(last).leg].genre }
+    }
+    /// Ближайший поворот маршрута впереди по ходу бега.
+    public func turn(ahead p: P2, look: Double, within reach: Double = 60) -> Turn? {
+        turns.filter { t in let v = t.position - p, d = simd_length(v); return d < reach && cos(t.incoming - look) > 0.5 && (d < 6 || simd_dot(v, P2(cos(look), sin(look))) > 0.7 * d) }.min { simd_distance($0.position, p) < simd_distance($1.position, p) }
+    }
+    /// Бегун ушёл с маршрута: путь по дорогам до ближайшей его точки. `nil`, пока он на маршруте.
+    public func wayBack(from p: P2) -> [P2]? {
+        guard let near = loop?.nearest(p), near.distance > 35 else { return nil }
+        let way = network.reach(from: p), line = way.route(to: near.point); return line.isEmpty || (way.distance(to: near.point) ?? .infinity) > near.distance * 5 + 150 ? [p, near.point] : line
+    }
     private func heading(_ w: Way, _ p: P2) -> Double { network.nearest(p, in: [w], within: 5)?.direction ?? 0 }
     private static func width(_ w: Way) -> Double { switch w.kind { case .path: 7; case .tertiary: 11; default: 9 } }
 
-    static func point(_ pts: [P2], at s: Double) -> P2 {
-        var left = s
+    public static func point(_ pts: [P2], at s: Double) -> P2 {
+        var left = max(0, s)
         for (a, b) in zip(pts, pts.dropFirst()) { let d = simd_distance(a, b); if left <= d, d > 0 { return a + (b - a) * (left / d) }; left -= d }
         return pts.last ?? .zero
     }
@@ -287,6 +316,17 @@ public struct Run: Sendable {
     }
     /// Ближайшая развилка впереди на дороге, по которой бегут. Соседние дороги не в счёт.
     public func fork(ahead p: P2, look: Double, within reach: Double = 70) -> Fork? {
+        if let loop {
+            let near = loop.nearest(p); guard near.distance < 25 else { return nil }
+            // Развилку видит только тот, кто к ней подбегает: на ветках она уже позади. Дорога перед ней может изгибаться,
+            // поэтому считаем метры по дороге, а не направление на развилку.
+            return forks.first { f in
+                if simd_distance(f.position, p) < 10 { return true }
+                guard near.leg == f.from else { return false }
+                let l = loop.legs[near.leg], line = l.role == .home ? l.points.reversed() : l.points, s = Self.along(line, near.point), d = Self.point(line, at: s + 6) - Self.point(line, at: s - 3)
+                return l.length - s < reach && simd_dot(d, P2(cos(look), sin(look))) > 0
+            }
+        }
         guard let way = network.nearest(p, in: playable, course: look, within: 20)?.way else { return nil }
         return forks.filter { f in
             let v = f.position - p, d = simd_length(v)
@@ -372,6 +412,7 @@ public struct Run: Sendable {
 
     /// Свободный режим. Вдали от дорожек держим впереди двое ворот, они поворачивают вместе с бегуном.
     private mutating func roam(at p: P2) {
+        guard loop == nil else { return }
         for (id, born) in loose where elapsed - born > 90 { take(id) }
         guard trail.count > 2, network.nearest(p, in: playable, within: Self.offPath) == nil else { return }
         let d = p - trail[max(0, trail.count - 5)].p
@@ -402,6 +443,7 @@ public struct Run: Sendable {
     }
     /// Тестовая раскладка: до трёх редких ворот примерно в 50, 95 и 140 м от старта.
     private mutating func scatterRares() {
+        if let loop { if spawned == 0 { rares = loop.gates(only: only).rare; spawned = rares.count; if fromStart.distance(to: loop.start) != nil { place(from: fromStart) } }; return }
         guard test, spawned == 0 else { return }
         let calm = Set(playable.map(\.id))
         var free = network.spots.compactMap { s in fromStart.distance(to: s).flatMap { calm.contains(s.way) && (35...Self.testReach).contains($0) ? (p: s.p, d: $0) : nil } }
@@ -410,17 +452,20 @@ public struct Run: Sendable {
             addRare(at: best.p, distance: best.d); free.removeAll { simd_distance($0.p, best.p) < 35 }
         }
     }
-    private mutating func updateRares(at p: P2) {
-        let due = !test && spawned < Self.rareTimes.count && elapsed >= Self.rareTimes[spawned]
-        guard due || !rares.isEmpty else { return }
-        rares.removeAll { $0.expires <= elapsed }
-        let field = network.reach(from: p)
+    /// Метры до редких ворот и успеет ли к ним бегун.
+    private mutating func place(from field: Reach) {
         for i in rares.indices {
             let d = field.distance(to: rares[i].position) ?? .infinity
             rares[i].distance = d
             // Запас в 40 м, чтобы ворота на границе не мигали.
             rares[i].inReach = d <= Self.rareReach - (rares[i].inReach ? 0 : 40) && d <= (rares[i].expires - elapsed) * beginnerPace
         }
+    }
+    private mutating func updateRares(at p: P2) {
+        let due = !test && loop == nil && spawned < Self.rareTimes.count && elapsed >= Self.rareTimes[spawned]
+        guard due || !rares.isEmpty else { return }
+        rares.removeAll { $0.expires <= elapsed }
+        let field = network.reach(from: p); place(from: field)
         guard due else { return }
         let back = elapsed >= Self.turnBack, calm = Set(playable.map(\.id))
         var found: [(p: P2, d: Double, home: Double)] = network.spots.compactMap { s in

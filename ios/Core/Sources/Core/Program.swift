@@ -8,7 +8,7 @@ public struct Program: Sendable, Equatable, Identifiable {
     public var seconds: Double { legs.reduce(0) { $0 + $1.seconds } }
 
     /// Первая пробежка новичка.
-    public static let first = Program(id: "first", name: "Первая пробежка", about: "Идём 5 минут, потом три раза: бежим 1, идём 3", legs: [.init(kind: .walk, seconds: 300)] + (0..<3).flatMap { _ in [.init(kind: .run, seconds: 60), .init(kind: .walk, seconds: 180)] })
+    public static let first = Program(id: "first", name: "Первая", about: "Идём 5 минут, потом три раза: бежим 1, идём 3", legs: [.init(kind: .walk, seconds: 300)] + (0..<3).flatMap { _ in [.init(kind: .run, seconds: 60), .init(kind: .walk, seconds: 180)] })
     /// Чтобы за пару минут показать, как меняется музыка.
     public static let short = Program(id: "short", name: "Проба", about: "Идём и бежим по 30 секунд", legs: [.walk, .run, .walk, .run, .walk].map { .init(kind: $0, seconds: 30) })
     public static let all = [first, short]
@@ -73,24 +73,5 @@ public struct Coach: Sendable {
     private mutating func step() -> [Event] {
         index += 1; spent = 0; start = nil; warned = false
         return [leg.map { .begin($0) } ?? .finished]
-    }
-}
-
-/// Громкость каждой партии. Ничего не знает о том, кто их играет: синтезатор можно заменить дорожками.
-public struct Mix: Sendable {
-    /// Что остаётся на ходьбе. Ударные и мелодия ждут бега: он звучит как припев.
-    static let calm: Set<Instrument> = [.bass, .chords, .arp]
-    /// 0...1 по порядку `Instrument.band`.
-    public private(set) var gains = [Double](repeating: 1, count: Instrument.band.count)
-    public init() {}
-
-    /// `leg` - отрезок программы, `nil` в свободном беге: там играет всё. `live` - партия, которая пишется.
-    public mutating func update(leg: Program.Kind?, lineup: [Instrument], live: Instrument?, dt: Double) {
-        let soft = lineup.filter(Self.calm.contains), keep = soft.isEmpty ? Set(lineup.prefix(1)) : Set(soft)
-        for (i, x) in Instrument.band.enumerated() {
-            let want = leg != .walk || x == live || keep.contains(x) ? 1.0 : 0
-            // Возвращаются партии быстро, уходят плавно.
-            gains[i] += (want - gains[i]) * (1 - exp(-dt / (want > gains[i] ? 0.25 : 1.2)))
-        }
     }
 }

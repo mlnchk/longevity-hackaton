@@ -15,8 +15,8 @@ public struct RunLog: Sendable {
     /// Где на Земле ноль координат.
     public private(set) var origin = GeoPoint(lat: 0, lon: 0)
     public private(set) var points: [Point] = []
-    /// Ворота по порядку: с какой секунды какая партия писалась.
-    public private(set) var parts: [(time: Double, part: Jam.Part)] = []
+    /// С какой секунды какой режим музыки играл.
+    public private(set) var modes: [(time: Double, mode: MusicMode)] = []
     public init() {}
 
     /// Добавляет точку и возвращает строки для файла. Первая точка GPS может сдвинуть ноль, тогда он пишется заново.
@@ -26,15 +26,15 @@ public struct RunLog: Sendable {
         points.append(p)
         return out + "p \(p.time) \(p.position.x) \(p.position.y) \(p.score) \(p.genre.rawValue) \(p.distance) \(p.moving) \(p.gates)\n"
     }
-    public mutating func add(_ p: Jam.Part, time: Double) -> String { parts.append((time, p)); return "g \(time) \(p.instrument.rawValue) \(p.genre.rawValue)\n" }
-    /// Состав трека на этой секунде: на каждое место последняя партия. Порядок - по воротам.
-    public func lineup(at t: Double) -> [Jam.Part] { parts.prefix { $0.time <= t }.reduce(into: []) { all, x in all.removeAll { $0.instrument == x.part.instrument }; all.append(x.part) } }
+    public mutating func add(_ m: MusicMode, time: Double) -> String { modes.append((time, m)); return "m \(time) \(m.rawValue)\n" }
+    /// Режим на этой секунде. В старых записях его нет.
+    public func mode(at t: Double) -> MusicMode? { modes.last { $0.time <= t }?.mode }
     /// Оборванная последняя строка пропускается.
     public init(text: String) {
         for l in text.split(separator: "\n", omittingEmptySubsequences: false).dropLast() {
             let w = l.split(separator: " "), n = w.dropFirst().compactMap { Double($0) }
             if w.first == "o", n.count == 2 { origin = GeoPoint(lat: n[0], lon: n[1]) }
-            if w.first == "g", n.count == 3, let i = Instrument(rawValue: Int(n[1])), let g = Genre(rawValue: Int(n[2])) { parts.append((n[0], Jam.Part(instrument: i, genre: g))) }
+            if w.first == "m", n.count == 2, let m = MusicMode(rawValue: Int(n[1])) { modes.append((n[0], m)) }
             if w.first == "p", n.count == 8, let g = Genre(rawValue: Int(n[4])) { points.append(Point(time: n[0], position: P2(n[1], n[2]), score: Int(n[3]), genre: g, distance: n[5], moving: n[6], gates: Int(n[7]))) }
         }
     }

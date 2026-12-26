@@ -337,14 +337,14 @@ func replayFollowsTheSound() {
     // 10 секунд звука на 30 метрах, звонок на 60 метров без звука, ещё 10 секунд звука.
     let steps: [(t: Double, x: Double)] = (0...10).map { (Double($0), Double($0) * 3) } + [(10, 60), (10, 90)] + (1...10).map { (10 + Double($0), 90 + Double($0) * 3) }
     for s in steps { text += log.add(.init(time: s.t, position: P2(s.x, 0), score: s.t > 12 ? 4 : 1, genre: .industrialRock, distance: s.x, moving: s.t, gates: 1), origin: origin) }
-    for (t, i, g) in [(2.0, Instrument.bass, Genre.hyperpop), (6, .kick, .garageRock), (14, .bass, .industrialRock)] { text += log.add(Jam.Part(instrument: i, genre: g), time: t) }
+    for (t, m) in [(0.0, MusicMode.gates), (9, .route)] { text += log.add(m, time: t) }
     let back = RunLog(text: text + "p 21 12")
     #expect(back.origin.lat == origin.lat && back.points.count == steps.count)
     #expect(back.position(at: 4.5)!.x == 13.5)
     #expect(back.position(at: 15.5)!.x == 106.5)
     #expect(back.position(at: 99)!.x == 120)
     #expect(back.points[back.index(at: 15.5)!].level == 2)
-    #expect(back.lineup(at: 10) == [.init(instrument: .bass, genre: .hyperpop), .init(instrument: .kick, genre: .garageRock)]); #expect(back.lineup(at: 20) == [.init(instrument: .kick, genre: .garageRock), .init(instrument: .bass, genre: .industrialRock)])
+    #expect(back.mode(at: 5) == .gates); #expect(back.mode(at: 20) == .route)
 }
 
 // MARK: телефон в руке и панель
@@ -440,23 +440,4 @@ func begins(_ e: [(at: Double, event: Coach.Event)]) -> [Int] { e.compactMap { i
         }
     } }
     print("беговых отрезков \(all), начались в воротах \(atGate)"); #expect(Double(atGate) > Double(all) * 0.7)
-}
-@Test func walkingThinsTheTrackAndRunningBringsEverythingBack() {
-    let band: [Instrument] = [.kick, .bass, .clicks, .chords, .lead]; var m = Mix()
-    func loud(_ i: Instrument) -> Double { m.gains[Instrument.band.firstIndex(of: i)!] }
-    m.update(leg: .walk, lineup: band, live: nil, dt: 20); #expect(band.filter { loud($0) > 0.5 } == [.bass, .chords])
-    m.update(leg: .walk, lineup: band, live: .claps, dt: 20); #expect(loud(.claps) > 0.9, "то, что пишешь, слышно всегда")
-    m.update(leg: .run, lineup: band, live: nil, dt: 2); #expect(band.allSatisfy { loud($0) > 0.95 })
-    m.update(leg: .walk, lineup: [.kick, .claps], live: nil, dt: 20); #expect(loud(.kick) > 0.9, "одни ударные - трек всё равно не молчит"); #expect(loud(.claps) < 0.1)
-    m.update(leg: nil, lineup: band, live: nil, dt: 20); #expect(band.allSatisfy { loud($0) > 0.95 }, "свободный бег играет всё")
-}
-/// Через настоящий звук: на ходьбе трек тише, но слышен.
-@Test func walkingLegSoundsCalmerThanTheRun() {
-    func play(_ leg: Program.Kind) -> [Float] {
-        let s = Synth(sampleRate: 44100, seed: 2); var m = Mix(); m.update(leg: leg, lineup: Instrument.band, live: nil, dt: 30)
-        s.update { $0.bpm = 160; $0.level = 6; for (i, g) in m.gains.enumerated() { $0.layers[i] = g } }
-        for i in Instrument.band { s.gate(i, .industrialRock); for _ in 0..<20 { s.run(speed: beginnerPace, dt: 1); _ = render(s, 0.05) } }
-        return render(s, 6)
-    }
-    let walk = rms(play(.walk)), run = rms(play(.run)); print("громкость на ходьбе \(walk), на беге \(run)"); #expect(walk > 0.01); #expect(walk < run * 0.8)
 }

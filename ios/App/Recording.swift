@@ -42,8 +42,8 @@ final class Recorder: @unchecked Sendable {
         let line = log.add(.init(time: t, position: run.trail.last?.p ?? run.start, score: run.score, genre: run.genre, distance: run.distance, moving: run.moving, gates: run.passed.count), origin: origin)
         try? text.write(contentsOf: Data(line.utf8))
     }
-    /// Пройдены ворота: с этой секунды пишется их партия.
-    func mark(_ part: Jam.Part) { let line = log.add(part, time: lock.withLock { frames } / rate); try? text.write(contentsOf: Data(line.utf8)) }
+    /// С этой секунды музыкой управляет другой режим.
+    func mark(_ mode: MusicMode) { let line = log.add(mode, time: lock.withLock { frames } / rate); try? text.write(contentsOf: Data(line.utf8)) }
     func close() { lock.withLock { file = nil }; try? text.close() }
 }
 
