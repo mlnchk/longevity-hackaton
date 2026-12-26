@@ -145,6 +145,12 @@ let trio = set(.funk, .hyperpop, .orchestral)
     var back = 0; for s in stride(from: 0.0, through: 100, by: 1) { back += r.move(to: P2(x + (s < 50 ? s : 100 - s) + 1, 0), dt: 0.4).count }; for s in 0..<10 { back += r.move(to: P2(x - Double(s), 0), dt: 0.4).filter(\.solo).count }
     #expect(back == 1); #expect(r.passed.count == n)
 }
+/// На пути соло почти столько же, сколько смен жанра, и ни одна пробежка на 20 минут не остаётся без них.
+@Test(arguments: ["старый город", "кампус"]) func wanderingRunnerMeetsSoloArchesAboutAsOftenAsGenres(name: String) throws {
+    let city = name != "кампус", n = city ? try block() : try park(), all = (0..<16).map { trip(n, from: P2(Double($0 % 4) * 40 - 60, 0), seed: UInt64($0), metres: 3300, straight: 0.65, edge: city ? 340 : 850, genres: trio) }
+    let solos = all.reduce(0) { $0 + $1.solos }, changes = all.reduce(0) { $0 + $1.gaps.count + 1 }; print("\(name): соло \(solos), смен жанра \(changes), по пробежкам \(all.map(\.solos).sorted())")
+    #expect(solos * 10 >= changes * 6); #expect(all.filter { $0.solos >= 3 }.count >= 14)
+}
 /// Пока впереди соло, музыка всё равно знает, сколько до смены жанра.
 @Test func buildUpAimsAtTheNextGenreEvenWhenASoloArchIsCloser() throws {
     var r = Run(network: try town([long]), seed: 1, start: .zero, genres: trio), seen = 0
