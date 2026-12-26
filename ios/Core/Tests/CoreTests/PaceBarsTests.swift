@@ -13,6 +13,11 @@ private func log(_ parts: [(Genre, seconds: Double, metres: Double)]) -> (log: R
     #expect(s.map(\.genre) == [.funk, .hyperpop, .hyperpop]); #expect(s.map(\.duration) == [120, 100, 90])
     #expect(abs(s[1].pace! - 333) < 2); #expect(RunLog.fastest(s) == 2); #expect(RunLog().sections(until: 5).isEmpty)
 }
+/// Соло-арка жанр не меняет: столбик один, хотя пройденных арок стало больше. И после чтения записи с телефона тоже.
+@Test func soloArchDoesNotCutTheSection() {
+    var l = RunLog(), text = ""; for t in 0..<200 { text += l.add(.init(time: Double(t), position: .zero, genre: .funk, distance: Double(t) * 3, moving: 0, gates: t < 50 ? 0 : t < 120 ? 1 : 2, drops: t < 120 ? 0 : 1), origin: GeoPoint(lat: 0, lon: 0)) }
+    let back = RunLog(text: text); #expect(back.sections(until: 200).map(\.duration) == [120, 80]); #expect(back.points.last?.gates == 2)
+}
 /// Срезал мимо арки: жанр сменился, арки нет, а цвет столбика всё равно один.
 @Test func genreThatChangedWithoutAnArchStartsItsOwnSection() {
     var l = RunLog(); for t in 0..<100 { _ = l.add(.init(time: Double(t), position: .zero, genre: t < 40 ? .funk : .orchestral, distance: Double(t) * 3, moving: 0, gates: 0), origin: GeoPoint(lat: 0, lon: 0)) }

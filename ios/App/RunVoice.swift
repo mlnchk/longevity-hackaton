@@ -64,6 +64,8 @@ import SwiftUI
         }
     }
     /// Пробежал арку: дальше восемь тактов слышно только музыку.
+    /// Соло-арка: музыка та же, тишина короче.
+    func passedSolo() { talk.passedSolo() }
     func passed(surprise: Bool = false) { talk.passed(surprise: surprise) }
     func finish() { hush(); if let l = talk.finish() { say(l.remarks, l.kind.rawValue) } }
     /// Замолкает сразу и отпускает музыку.

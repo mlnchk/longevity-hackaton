@@ -556,5 +556,29 @@
   "tag": "reveal",
   "text": "Okay, good surprise. We're keeping it.",
   "direction": "Warm, decided."
+ },
+ {
+  "id": "solo-1",
+  "tag": "solo",
+  "text": "Okay, who was that? Give them a raise.",
+  "direction": "Impressed, playful, quick."
+ },
+ {
+  "id": "solo-2",
+  "tag": "solo",
+  "text": "That solo was just for you.",
+  "direction": "Close and sincere, a small smile."
+ },
+ {
+  "id": "solo-3",
+  "tag": "solo",
+  "text": "I'd clap, but... no hands.",
+  "direction": "Deadpan. Real pause before 'no hands'."
+ },
+ {
+  "id": "solo-4",
+  "tag": "solo",
+  "text": "Same song, better mood.",
+  "direction": "Easy, satisfied, almost to herself."
  }
 ]

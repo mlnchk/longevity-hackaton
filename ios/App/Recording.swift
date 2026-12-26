@@ -39,7 +39,7 @@ final class Recorder: @unchecked Sendable {
     }
     func mark(_ run: Run, origin: GeoPoint) {
         let t = lock.withLock { frames } / rate
-        let line = log.add(.init(time: t, position: run.trail.last ?? run.start, genre: run.genre, distance: run.distance, moving: run.moving, gates: run.passed.count), origin: origin)
+        let line = log.add(.init(time: t, position: run.trail.last ?? run.start, genre: run.genre, distance: run.distance, moving: run.moving, gates: run.passed.count + run.solos.count, drops: run.passed.count), origin: origin)
         try? text.write(contentsOf: Data(line.utf8))
     }
     /// Пометка между точками следа. `RunLog` её пропускает.

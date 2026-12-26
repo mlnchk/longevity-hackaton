@@ -171,6 +171,25 @@ extension Jog {
     var j = try Jog(.denied); j.through(150 + 300 * 8); let n = j.said.filter { $0.line.kind == .drop }.count; print("дропов \(j.drops.count), похвал \(n)"); #expect((2...3).contains(n))
 }
 
+// MARK: соло-арки
+
+/// Соло-арки каждые `every` метров, первая через 120. Возвращает, когда их пробежали.
+private func solos(_ j: inout Jog, _ metres: Double, every: Double, playing: Double = 0) -> [Double] {
+    let end = j.m.distance + metres; var next = j.m.distance + 120, at: [Double] = []
+    while j.m.distance < end { j.go(0.25) { $0.solo = max(0, next - $0.distance); let t = $0.time; $0.busy = at.last.map { t - $0 < playing } ?? false }; if j.m.distance >= next { j.talk.passedSolo(); at.append(j.m.time); next += every } }
+    return at
+}
+@Test func soloArchIsNeverAnnouncedAndGetsAShortSilence() throws {
+    var j = try Jog(); let at = solos(&j, 5000, every: 160); #expect(at.count > 25); #expect(j.ids(.arch).isEmpty)
+    #expect(at.flatMap { a in stride(from: -3.5, to: 7.5, by: 0.5).filter { j.sounds(at: a + $0) } }.isEmpty)
+    // Короткая тишина остальному не мешает: километры и вопросы на месте.
+    #expect(j.ids(.distance).filter { $0.hasPrefix("km") }.count >= 9); #expect(j.ids(.ask).count == 2)
+}
+@Test func wordAfterASoloIsRareAndWaitsForTheSoloToEnd() throws {
+    var j = try Jog(.denied); let at = solos(&j, 2500, every: 160, playing: 20), words = j.said.filter { $0.line.kind == .solo }.map(\.at); print("соло \(at.count), слов после них \(words.count)")
+    #expect(!words.isEmpty); #expect(words.count <= (at.count + 3) / 4); #expect(words.allSatisfy { w in at.last { $0 < w }.map { w - $0 >= 19 } ?? false })
+}
+
 // MARK: настоящие улицы
 
 @Test func sheStaysQuietUntilTheDirectionIsClear() throws {

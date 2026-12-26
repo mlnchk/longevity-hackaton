@@ -5,8 +5,8 @@ import Foundation
 /// Перед самой аркой и сразу после неё молчит совсем: там говорит музыка.
 /// Очереди нет: реплика, которой не нашлось места вовремя, выбрасывается.
 public struct RunTalk: Sendable {
-    public enum Kind: String, Sendable { case fork, arch, drop, distance, ask, answer, start, walk, back, joke, finish }
-    /// Ближайшая арка: номер, метры до неё по дороге и бежит ли человек именно к ней. На повороте это не сразу ясно, а тишина рядом с аркой нужна всё равно.
+    public enum Kind: String, Sendable { case fork, arch, drop, solo, distance, ask, answer, start, walk, back, joke, finish }
+    /// Ближайшая арка, которая меняет жанр: номер, метры до неё по дороге и бежит ли человек именно к ней. На повороте это не сразу ясно, а тишина рядом с аркой нужна всё равно.
     public struct Ahead: Sendable, Equatable {
         public let id: Int, distance: Double, closing: Bool, surprise: Bool
         public init(id: Int, distance: Double, closing: Bool = true, surprise: Bool = false) { self.id = id; self.distance = distance; self.closing = closing; self.surprise = surprise }
@@ -40,8 +40,10 @@ public struct RunTalk: Sendable {
         public var arch: Ahead?
         /// Метры по дороге до ближайшей из арок, к которым отсюда можно прибежать: на развилке бегун может свернуть не к той, что в `arch`. Напрямик считать нельзя: арка на соседней улице заглушила бы её зря.
         public var nearest: Double?
-        public init(time: Double, distance: Double, speed: Double, gait: Drive.Gait = .running, cadence: Double = 160, even: Bool = true, genre: Genre = .funk, busy: Bool = false, speaking: Bool = false, crossing: Crossing? = nil, arch: Ahead? = nil, nearest: Double? = nil) {
-            self.time = time; self.distance = distance; self.speed = speed; self.gait = gait; self.cadence = cadence; self.even = even; self.genre = genre; self.busy = busy; self.speaking = speaking; self.crossing = crossing; self.arch = arch; self.nearest = nearest
+        /// То же до ближайшей соло-арки. Она жанр не меняет: о ней не предупреждают, но прямо в ней молчат.
+        public var solo: Double?
+        public init(time: Double, distance: Double, speed: Double, gait: Drive.Gait = .running, cadence: Double = 160, even: Bool = true, genre: Genre = .funk, busy: Bool = false, speaking: Bool = false, crossing: Crossing? = nil, arch: Ahead? = nil, nearest: Double? = nil, solo: Double? = nil) {
+            self.time = time; self.distance = distance; self.speed = speed; self.gait = gait; self.cadence = cadence; self.even = even; self.genre = genre; self.busy = busy; self.speaking = speaking; self.crossing = crossing; self.arch = arch; self.nearest = nearest; self.solo = solo
         }
     }
 
@@ -57,6 +59,8 @@ public struct RunTalk: Sendable {
 
     /// Секунды тишины перед аркой и после неё: восемь тактов дропа при 160 ударах в минуту.
     static let hush = 12.0, drop = 12.0
+    /// То же у соло-арки. Слово после соло ждёт, пока оно доиграет, но не дольше `soloWord` секунд.
+    static let soloHush = 4.0, soloAfter = 8.0, soloWord = 40.0
     /// Про арки не чаще, чем раз в столько секунд: даже если арки стоят часто.
     static let archGap = 45.0
     /// Между двумя любыми репликами, кроме развилки и ответа. Иначе «километр» и «двести метров» слипаются.
@@ -80,6 +84,7 @@ public struct RunTalk: Sendable {
     private var archAt = -1000.0, archSaid: (id: Int, far: Bool, near: Bool)?, farNext = true, archLines: [String: Int] = [:]
     private var recent: [Double] = []
     private var arches = 0, dropAt = -1000.0, praise = false, unwrapped = false
+    private var solos = 0, soloAt = -1000.0, cheer = false
     private var passedFork: Int?, busySince: Double?
     private var mark = 0, split: (at: Double, moving: Double) = (0, 0), moving = 0.0, due: (ids: [String], at: Double)?
     private var running = 0.0, off = 0.0, resting = 0.0, back: Double?, walkDone = false
@@ -94,7 +99,7 @@ public struct RunTalk: Sendable {
         let dt = min(2, max(0, m.time - last.time)); follow(m, dt); last = m
         guard voice else { due = nil; waiting = false; breath = nil; speaking = nil; return nil }
         if m.speaking { return nil }
-        if let k = speaking { speaking = nil; spokeAt = m.time; if k == .fork { forkAt = m.time } else if k == .arch { archAt = m.time } else if k != .distance, k != .drop { otherAt = m.time } }
+        if let k = speaking { speaking = nil; spokeAt = m.time; if k == .fork { forkAt = m.time } else if k == .arch { archAt = m.time } else if k != .distance, k != .drop, k != .solo { otherAt = m.time } }
         // Место музыки: нарастание перед аркой и дроп после неё.
         if hushed(m) { return nil }
 
@@ -108,6 +113,8 @@ public struct RunTalk: Sendable {
         if let a = arch(m) { return a }
         guard !m.busy || (busySince.map { m.time - $0 > Self.chain } ?? false) else { return nil }
         if praise, m.time - spokeAt > 3 { praise = false; if due == nil, !crowded(m), m.time - dropAt < Self.drop + 6, fits(m), let r = (unwrapped ? pick("reveal") : nil) ?? pick("drop") { return say(.drop, [r]) } }
+        if cheer, m.time - soloAt > Self.soloWord { cheer = false }
+        if cheer, due == nil, !crowded(m), m.time - spokeAt > Self.breather, fits(m), !archSoon(m), let r = pick("solo") { cheer = false; return say(.solo, [r]) }
         // Реплика про арку вот-вот подойдёт: остальное подождёт. Километр ждёт недолго, иначе устареет.
         if !started { return small(m) }
         if archSoon(m), due.map({ m.time - $0.at < 10 }) ?? true { return nil }
@@ -119,6 +126,8 @@ public struct RunTalk: Sendable {
     }
     /// Пробежал арку: музыка сменилась, несколько секунд слышно только её. Хвалит примерно каждую третью, начиная с первой, а после сюрприза говорит всегда.
     public mutating func passed(surprise: Bool = false) { dropAt = last.time; praise = surprise || arches % 3 == 0; unwrapped = surprise; arches += 1 }
+    /// Пробежал соло-арку. Слово после неё говорит не чаще, чем после каждой четвёртой.
+    public mutating func passedSolo() { soloAt = last.time; cheer = solos % 4 == 0; solos += 1 }
     /// Что услышал микрофон после вопроса.
     public mutating func heard(_ b: Breath) { if waiting { breath = (b, last.time) } }
     /// Вопрос не прозвучал или микрофон не включился: ответа не будет.
@@ -183,9 +192,10 @@ public struct RunTalk: Sendable {
     // MARK: арки
 
     private func eta(_ m: Moment) -> Double { min(m.arch?.distance ?? .infinity, m.nearest ?? .infinity) / max(0.5, m.speed) }
-    private func hushed(_ m: Moment) -> Bool { m.time - dropAt < Self.drop || eta(m) < Self.hush }
+    private func soloEta(_ m: Moment) -> Double { (m.solo ?? .infinity) / max(0.5, m.speed) }
+    private func hushed(_ m: Moment) -> Bool { m.time - dropAt < Self.drop || eta(m) < Self.hush || m.time - soloAt < Self.soloAfter || soloEta(m) < Self.soloHush }
     /// Столько фраз успеет закончиться до тишины перед аркой. Самая длинная идёт около четырёх секунд.
-    private func fits(_ m: Moment, _ phrases: Int = 1) -> Bool { eta(m) > Self.hush + 4 * Double(phrases) }
+    private func fits(_ m: Moment, _ phrases: Int = 1) -> Bool { eta(m) > Self.hush + 4 * Double(phrases) && soloEta(m) > Self.soloHush + 4 * Double(phrases) }
     private func done(_ a: Ahead) -> (far: Bool, near: Bool) { archSaid?.id == a.id ? (archSaid!.far, archSaid!.near) : (false, false) }
     /// На бегу за 200 и за 100 метров подряд - уже навигатор, поэтому у одной арки говорит за 200, у следующей за 100.
     private mutating func arch(_ m: Moment) -> Act? {
@@ -233,7 +243,7 @@ public struct RunTalk: Sendable {
     // MARK: разговорный темп
 
     private mutating func ask(_ m: Moment) -> Act? {
-        guard microphone != .denied, asked.count < Self.asks, eta(m) > Self.askRoom, m.gait == .running, m.even, m.time - otherAt > Self.gap, m.time - spokeAt > 20 else { return nil }
+        guard microphone != .denied, asked.count < Self.asks, eta(m) > Self.askRoom, soloEta(m) > Self.askRoom - Self.hush + Self.soloHush, m.gait == .running, m.even, m.time - otherAt > Self.gap, m.time - spokeAt > 20 else { return nil }
         if let c = m.crossing, c.distance < 25 { return nil }
         if let a = asked.last { guard m.time - a.at > Self.askGap && running > Self.steady || faster > 90 else { return nil } } else { guard running > Self.steady else { return nil } }
         guard microphone == .allowed else { return .requestMicrophone }
