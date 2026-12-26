@@ -147,7 +147,7 @@ public struct Arranger: Sendable {
     private var lows: Set<Int> = []
     private var lead: Layer?, leadName: String?, leadBars = 0, longLead = false, leads: [Layer] = []
     private struct Arch { let id: Int, rare: Bool }
-    private var arch: Arch?, nextGenre: Genre?
+    private var arch: Arch?, nextGenre: Genre?, newTheme = false, ahead: (seconds: Double, genre: Genre)?
     /// Шаг сбился. Подъём к следующему состоянию: сколько долей до него и сколько было.
     private var plain = false, lift: (left: Int, whole: Int)?
 
@@ -174,6 +174,13 @@ public struct Arranger: Sendable {
         let known = g != (nextGenre ?? genre) && has(g)
         if known { nextGenre = g; if !rare { arch = nil } }
         if !known || rare { arch = Arch(id: id, rare: rare) }
+    }
+    /// До арки столько секунд, и она такого жанра. nil - рядом арки нет или человек свернул.
+    public mutating func approach(_ seconds: Double?, genre g: Genre?) { ahead = seconds.map { (max(0, $0), g ?? genre) } }
+    /// Арка пройдена: новая тема, а у чужой арки и новый жанр.
+    public mutating func arch(id: Int, genre g: Genre) {
+        random = SeededRandom(UInt64(bitPattern: Int64(id)) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(random.unit() * 0x1p52)); ahead = nil
+        if g != genre, has(g) { nextGenre = g } else { nextGenre = nil; newTheme = true }
     }
     /// Жанр выбрал человек.
     public mutating func choose(_ g: Genre) { nextGenre = g != genre && has(g) ? g : nil }
@@ -236,6 +243,8 @@ public struct Arranger: Sendable {
         } else if resting, !changed, lead == nil {
             // Отбивка кончилась: тема вступает со своего начала.
             if restBars == 0 { theme.beat = 0; low.beat = 0; fresh.formUnion([.bass, .band]) }
+        } else if newTheme, !changed, lead == nil {
+            move(to: pickTheme(genre, bright: true)); fresh.formUnion([.bass, .band])
         } else if themeOver, lead == .solo {
             // Мелодия темы под соло молчит: тема ждёт и не считается сыгранной.
             theme.beat = 0
@@ -251,6 +260,7 @@ public struct Arranger: Sendable {
                 move(to: lead == .band || lead == .bass || lead == .drums ? pickSolo(lead!, long: false) : pickTheme(genre, bright: false)); fresh.formUnion([.bass, .band]) }
         }
         // Вторая фраза соло продолжает первую без стыка.
+        newTheme = false
         if let s = solo, s.beat >= part(s).bars * Self.perBar {
             if let n = next(after: s) { solo = n; soloed[genre, default: []].insert(n.key) } else { solo?.beat = 0; fresh.insert(.solo) }
         }

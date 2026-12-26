@@ -138,6 +138,12 @@ private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawVal
     #expect(s.beats[i...].allSatisfy { b in b.spots[0..<4].allSatisfy { s.tracks[$0.track].genre == .hyperpop } }, "ни один слой не остался в старом жанре")
 }
 
+@Test func passingAnArchBringsAnotherThemeAndNoSolo() {
+    var s = Session(); s.play(18); let before = s.last; s.arranger.arch(id: 1, genre: .garageRock); s.play(12)
+    #expect(s.beats.allSatisfy { $0.lead == nil }); #expect(s.last.track != before.track || s.last.part != before.part)
+    s.arranger.arch(id: 2, genre: .hyperpop); s.play(12); #expect(s.genre(s.last) == .hyperpop && s.last.lead == nil)
+}
+
 // MARK: повторы
 
 /// Темы по порядку: новая запись на каждой смене куска.

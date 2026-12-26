@@ -86,6 +86,10 @@ final class StemPlayer: @unchecked Sendable {
     func move(_ m: Movement) { tell { $0.move(m) } }
     /// Пройдена арка: своего жанра - соло, другого - смена жанра с начала такта. Редкая - длинное соло и самая яркая тема.
     func arch(id: Int, genre: Genre, rare: Bool) { tell { $0.arch(id: id, genre: genre, rare: rare) } }
+    /// Сколько секунд до арки и какого она жанра, около 4 раз в секунду. nil - рядом арки нет или бегун свернул.
+    func approach(_ seconds: Double?, genre: Genre?) { tell { $0.approach(seconds, genre: genre) } }
+    /// Прошёл арку: дроп. Силу плеер берёт из состояния.
+    func arch(id: Int, genre: Genre) { tell { $0.arch(id: id, genre: genre) } }
     /// Жанр выбрал человек.
     func choose(genre: Genre) { tell { $0.choose(genre) } }
     /// Что слышно сейчас: тема, кто солирует, состояние и насколько горячая музыка, 0...1. `phase` - место внутри доли.
