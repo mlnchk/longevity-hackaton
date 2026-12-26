@@ -234,6 +234,9 @@ public struct Arranger: Sendable {
         } else if resting, !changed, lead == nil {
             // Отбивка кончилась: тема вступает со своего начала.
             if restBars == 0 { theme.beat = 0; low.beat = 0; fresh.formUnion([.bass, .band]) }
+        } else if themeOver, lead == .solo {
+            // Мелодия темы под соло молчит: тема ждёт и не считается сыгранной.
+            theme.beat = 0
         } else if themeOver, !changed, stage == 0, lead == nil {
             // Пока человек стоит, тему не слышно: она ждёт его и не считается сыгранной.
             theme.beat = 0; fresh.formUnion([.bass, .band])
@@ -254,7 +257,7 @@ public struct Arranger: Sendable {
         // Во время записанного соло тема чужой тональности не вступает.
         if let s = solo, tracks[s.track].key != tracks[theme.track].key { endSolo() }
         // Бас: с новой темой свой или подходящий чужой, внутри темы без стыка.
-        if fresh.contains(.band), !(resting && theme == was) { low = pickLow(); fresh.insert(.bass) }
+        if fresh.contains(.band), !(resting && theme.key == was.key) { low = pickLow(); fresh.insert(.bass) }
         else if theme != was, theme.beat == 0 {
             if low.track == was.track, low.part == was.part { low = theme }
             else if !fits(low) { low = theme; fresh.insert(.bass) }

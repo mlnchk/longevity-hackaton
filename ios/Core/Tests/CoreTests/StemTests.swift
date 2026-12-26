@@ -105,6 +105,7 @@ private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawVal
     s.play(30); #expect(level(s.last, .solo) == 0 && level(s.last, .band) > 0.6); let first = heard(0)
     let second = s.beats.count; s.arch(2); s.play(40); #expect(Set(first + heard(second)) == Set(0..<16), "вторая арка играет другую фразу")
     let third = s.beats.count; s.arch(3, rare: true); s.play(80); #expect(heard(third) == Array(0..<16), "редкая арка играет обе")
+    #expect(Set(s.beats[third...].filter { $0.lead == .solo }.map { $0.track * 100 + $0.part }).count == 1, "темы под соло не тратятся")
     #expect(s.beats.allSatisfy { $0.track != own }, "соло никогда не становится темой")
 }
 

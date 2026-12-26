@@ -367,7 +367,8 @@ def prepare(name, clip, args):
         bars.stems["pad"] = pad(bars, ready)
         for k in LAYERS + EXTRA:
             encode(bars.stems[k], args.out / f"{name}-{k}.m4a", BITRATE[k])
-    return {"id": name, "genre": clip["genre"], "bpm": clip["bpm"], "lead": clip.get("lead", "Guitar"), "key": clip.get("key", args.keys.get(clip["genre"], "")),
+    key = clip.get("key", args.keys.get(clip["genre"], ""))
+    return {"id": name, "genre": clip["genre"], "bpm": clip["bpm"], "lead": clip.get("lead", "Guitar"), "key": key, "in_key": in_key([b for p in out for b in p["tones"]["band"]], key),
             "loop": min(bars.count, round(ready.shape[1] / RATE * clip["bpm"] / 240)) if ready is not None else bars.count,
             "bars": [round(int(e) / RATE, 5) for e in edges], "parts": out}
 
@@ -379,6 +380,16 @@ def tones(x, lo, hi):
     k = (f > lo) & (f < hi)
     np.add.at(c, np.round(12 * np.log2(f[k] / 440) + 69).astype(int) % 12, p[k])
     return (c / (c.sum() + 1e-20)).round(3).tolist()
+
+
+def in_key(tones, key):
+    """Доля энергии мелодии на нотах тональности. В миноре шестая ступень бывает высокой и низкой."""
+    if not key:
+        return 1.0
+    root, kind = key.split()
+    steps = (0, 2, 4, 5, 7, 9, 11) if kind == "major" else (0, 2, 3, 5, 7, 8, 9, 10)
+    root = "C C# D D# E F F# G G# A A# B".split().index(root)
+    return round(float(np.mean(tones, 0)[[(root + s) % 12 for s in steps]].sum()), 2)
 
 
 # Насколько нота мелодии согласна с басом, по расстоянию в полутонах вверх от баса.
@@ -401,6 +412,7 @@ def basses(tracks):
             if fit and "band" in p["layers"]:
                 p["basses"] = fit
     for t in tracks:
+        t.pop("in_key", None)
         for p in t["parts"]:
             p.pop("tones", None)
 
@@ -434,7 +446,9 @@ def solo(name, clip, mix, args):
     mix = np.pad(mix, ((0, 0), (0, max(0, int((start + count * bar) * RATE) + 1 - mix.shape[1]))))
     if not args.check:
         encode(mix, args.out / f"{name}-solo.m4a", BITRATE["solo"])
-    return {"id": name, "genre": clip["genre"], "bpm": clip["bpm"], "lead": clip.get("lead", "Solo"), "key": clip.get("key", args.keys.get(clip["genre"], "")), "loop": count, "bars": [round(start + b * bar, 5) for b in range(count + 1)],
+    key = clip.get("key", args.keys.get(clip["genre"], ""))
+    own = in_key([tones(mix[:, int(start * RATE):int((start + count * bar) * RATE)][:, i:i + RATE], 100, 2500) for i in range(0, int((count - 1) * bar * RATE), RATE)], key)
+    return {"id": name, "genre": clip["genre"], "bpm": clip["bpm"], "lead": clip.get("lead", "Solo"), "key": key, "in_key": own, "loop": count, "bars": [round(start + b * bar, 5) for b in range(count + 1)],
             "parts": [{"name": clip.get("title", "Solo"), "first": b, "bars": min(SOLO, count - b), "energy": 4, "layers": ["solo"], "groove": "", "shine": {}} for b in range(0, count, SOLO) if count - b > 1]}
 
 
