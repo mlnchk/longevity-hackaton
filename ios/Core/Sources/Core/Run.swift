@@ -14,6 +14,8 @@ public struct Gate: Identifiable, Sendable {
     public let surprise: Bool
     /// Номер зоны за аркой.
     public let leadsTo: Int
+    /// Арка внутри зоны: жанр тот же, вступает соло.
+    public var solo = false
     /// Стоит на дороге. В свободном режиме арка стоит просто впереди.
     var onRoad: Bool { id >= 0 }
 }
@@ -75,14 +77,16 @@ public struct Run: Sendable {
     public private(set) var layout = 0
     /// Арка, к которой бегун бежит.
     public private(set) var ahead: Ahead?
+    /// Ближайшая впереди арка, за которой другая зона: к ней музыка нарастает. `ahead` бывает и аркой-соло.
+    public private(set) var drop: Ahead?
     /// Точка на пути к `ahead` в 25 м от бегуна: туда показывает стрелка. Ближе к арке - сама арка.
     public private(set) var toward: P2?
     /// Метры по дорогам от бегуна до каждой арки. Арки, до которой не дойти, здесь нет.
     public private(set) var far: [Int: Double] = [:]
     /// Метры после прошлой арки или от старта.
     public private(set) var sinceArch = 0.0
-    /// Все пройденные арки по порядку.
-    public private(set) var passed: [(gate: Gate, at: Double)] = []
+    /// Все пройденные арки со сменой жанра по порядку. Арки-соло отдельно.
+    public private(set) var passed: [(gate: Gate, at: Double)] = [], solos: [(gate: Gate, at: Double)] = []
     /// Жанр, который звучит.
     public var genre: Genre
     public private(set) var distance = 0.0, moving = 0.0, elapsed = 0.0
@@ -182,7 +186,7 @@ public struct Run: Sendable {
         if trail.last.map({ simd_distance($0, p) > 3 }) ?? true { if !trail.isEmpty { stepped = elapsed }; trail.append(p); course = heading ?? course }
         if let r = resting, simd_distance(r.at, p) > Self.rest { resting = nil }
         if jump > 0, jump < 25, let g = crossed(from, p) {
-            passed.append((g, elapsed)); sinceArch = 0; ahead = nil; resting = (g.id >> 1, g.position)
+            passed.append((g, elapsed)); sinceArch = 0; ahead = nil; drop = nil; resting = (g.id >> 1, g.position)
             if g.onRoad { enter(g.leadsTo, at: g.position) } else { genre = g.genre; gates[g.id] = nil; layout += 1 }
             self.look(p); return [g]
         }
@@ -214,10 +218,11 @@ public struct Run: Sendable {
 
     /// Арка, к которой бегун бежит: ближайшая по дороге, если не разворачиваться. Та, что за спиной, годится, только если впереди нет ни одной.
     private mutating func look(_ p: P2) {
-        let going = elapsed - stepped < 4 && course != nil, course = going ? course : facing ?? course; var best: (cost: Double, x: Ahead, toward: P2)?; far = [:]
+        let going = elapsed - stepped < 4 && course != nil, course = going ? course : facing ?? course; var best: (cost: Double, x: Ahead, toward: P2)?, change: (cost: Double, x: Ahead)?; far = [:]
         func offer(_ x: Ahead, _ behind: Bool, _ toward: @autoclosure () -> P2) {
             far[x.gate.id] = x.distance; guard x.gate.id >> 1 != resting?.arch else { return }
-            let c = x.distance + (behind ? 1e5 : 0) - (x.gate.id == ahead?.gate.id ? 15 : 0); if (c, x.gate.id) < (best?.cost ?? .infinity, best?.x.gate.id ?? 0) { best = (c, x, toward()) }
+            let c = x.distance + (behind ? 1e5 : 0) - (x.gate.id == ahead?.gate.id ? 15 : 0); if !x.gate.solo, c < change?.cost ?? .infinity { change = (c, x) }
+            if (c, x.gate.id) < (best?.cost ?? .infinity, best?.x.gate.id ?? 0) { best = (c, x, toward()) }
         }
         if let foot = network.foot(p, course: course, within: 60) {
             let ab = network.nodes[foot.b] - network.nodes[foot.a], along = course.map { cos(angleDiff(atan2(ab.y, ab.x), $0)) } ?? 0, off = foot.off > Self.offPath ? foot.off : 0
@@ -233,7 +238,7 @@ public struct Run: Sendable {
             let v = g.position - p, d = simd_length(v), toward = course.map { cos(angleDiff(atan2(v.y, v.x), $0)) } ?? 0
             offer(Ahead(gate: g, distance: d, closing: going && toward > 0.5), toward < 0, g.position)
         }
-        ahead = best?.x; toward = best?.toward
+        ahead = best?.x; drop = change?.x; toward = best?.toward
     }
     /// Раз в три метра: не убежал ли бегун от дорог.
     private mutating func check(_ p: P2) {

@@ -482,7 +482,7 @@ import UIKit
             let left = 12 - (clock - r.at); player?.approach(max(0, left), genre: r.genre); guard left <= 0 else { return }
             rehearsal = nil; staged += 1; run?.genre = r.genre; hit(id: -1_000_000 - staged, r.genre); return
         }
-        let a = run?.ahead.flatMap { $0.closing && pace.speed > 0.6 ? $0 : nil }
+        let a = run?.drop.flatMap { $0.closing && pace.speed > 0.6 ? $0 : nil }
         player?.approach(a.map { $0.distance / pace.speed }, genre: a?.gate.genre)
     }
     /// Говорит, кто вышел солировать и какой жанр вступил.
@@ -508,7 +508,7 @@ import UIKit
     func pace(_ c: Double) { let off = simulated && cadence == c; cadence = c; simulated = !off; UISelectionFeedbackGenerator().selectionChanged() }
     private func simulate() { meter.simulate(cadence: simulated ? cadence : nil, broken: broken) }
     /// Нарастание и дроп, как перед настоящей аркой, только стоя на месте.
-    func buildUp() { guard phase == .running, rehearsal == nil else { return }; rehearsal = (clock, ahead?.gate.genre ?? genre) }
+    func buildUp() { guard phase == .running, rehearsal == nil else { return }; rehearsal = (clock, run?.drop?.gate.genre ?? genre) }
 
     /// Нажали на ворота: строим к ним путь по дорожкам. `nil` снимает выбор.
     func select(_ g: Gate?) {
