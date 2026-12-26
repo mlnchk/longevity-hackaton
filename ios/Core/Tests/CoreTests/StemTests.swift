@@ -114,8 +114,8 @@ private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawVal
 /// Темы по порядку: новая запись на каждой смене куска.
 private func themes(_ s: Session) -> [Int] { var out: [Int] = []; for b in s.beats { let k = b.track * 100 + b.part; if out.last != k { out.append(k) } }; return out }
 
-@Test(arguments: 1...6 as ClosedRange<UInt64>) func aThemeReturnsOnlyAfterAllTheOthers(seed: UInt64) {
-    var s = Session(seed: seed); s.play(4 * 4 * 40); let t = themes(s)
+@Test(arguments: 1...4 as ClosedRange<UInt64>, [0, 45]) func aThemeReturnsOnlyAfterAllTheOthers(seed: UInt64, archEvery: Int) {
+    var s = Session(seed: seed); for i in 0..<4 * 4 * 40 { if archEvery > 0, i % archEvery == archEvery - 1 { s.arch(i) }; s.play(1) }; let t = themes(s)
     for i in stride(from: 0, to: 40, by: 10) { #expect(Set(t[i..<i + 10]).count == 10, "круг \(i / 10): \(t[i..<i + 10])") }
     #expect(zip(t, t.dropFirst()).allSatisfy { $0 != $1 })
 }

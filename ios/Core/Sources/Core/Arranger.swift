@@ -242,11 +242,15 @@ public struct Arranger: Sendable {
     // MARK: выбор
 
     private func parts(_ g: Genre) -> [Place] { tracks.indices.filter { tracks[$0].genre == g && !tracks[$0].isSolo }.flatMap { t in tracks[t].parts.indices.map { Place(track: t, part: $0) } } }
-    /// Тема, которой ещё не было в этом круге. Когда сыграны все, круг начинается заново, но не с той же самой.
-    private mutating func pickTheme(_ g: Genre, bright: Bool) -> Place {
+    /// Темы, которых ещё не было в этом круге. Когда сыграны все, круг начинается заново, но не с той же самой.
+    private mutating func unheard(_ g: Genre) -> [Place] {
         let all = parts(g).filter { part($0).layers.contains(.band) }, pool = all.isEmpty ? parts(g) : all
         var left = pool.filter { !(played[g] ?? []).contains($0.key) }
         if left.isEmpty { played[g] = []; left = pool.filter { $0.key != lastPart[g] }; if left.isEmpty { left = pool } }
+        return left
+    }
+    private mutating func pickTheme(_ g: Genre, bright: Bool) -> Place {
+        let left = unheard(g)
         // Чем быстрее бежим, тем плотнее тема. Клип по возможности другой, чем только что.
         let want = bright ? 6 : 1.5 + Double(stage) / 2
         return best(left.map { ($0, abs(part($0).energy - want) * 0.4 + ($0.track == theme.track ? 0.5 : 0)) })
@@ -306,10 +310,10 @@ public struct Arranger: Sendable {
         return sameTheme ? [] : [.bass, .band]
     }
     private mutating func set(_ l: Layer, _ name: String?) { lead = l; leadName = name; leads.append(l); if leads.count > 8 { leads.removeFirst() } }
-    /// Кусок, где слой звучит ярче всего. Уже сыгранные в этом круге идут последними.
+    /// Кусок, где слой звучит ярче всего, из ещё не сыгранных в этом круге.
     private mutating func pickSolo(_ l: Layer, long: Bool) -> Place {
-        let seen = played[genre] ?? []
-        return best(parts(genre).map { ($0, (seen.contains($0.key) ? 1.2 : 0) + ($0 == theme || $0.key == lastPart[genre] ? 5 : 0) - part($0).shine(l) * 2 - (long ? part($0).energy * 0.4 : 0)) })
+        let left = unheard(genre)
+        return best(left.map { ($0, -part($0).shine(l) * 2 - (long ? part($0).energy * 0.4 : 0)) })
     }
     private mutating func endSolo() { lead = nil; leadName = nil; leadBars = 0; solo = nil }
 
