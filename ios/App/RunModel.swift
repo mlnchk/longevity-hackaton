@@ -26,11 +26,15 @@ import UIKit
     private(set) var level = 0
     private(set) var score = 0
     private(set) var toast: String?
+    /// Секунды пробежки: часы на экране и таймеры редких нот идут и на стоянке.
+    private(set) var seconds = 0
     /// Ошибка GPS в метрах, `nil`, пока точек нет.
     private(set) var accuracy: Double?
     private(set) var bySteps = false
     /// Камера с AR вместо карты.
     private(set) var camera = false
+    /// Тестовая раскладка: редкие ноты рядом, ступени открываются быстро.
+    var testLayout = UserDefaults.standard.bool(forKey: "testLayout") { didSet { UserDefaults.standard.set(testLayout, forKey: "testLayout"); rebuild(at: here) } }
     /// Скорость симуляции, км/ч.
     var demoSpeed = 8.0
     private(set) var playingBack = false
@@ -118,7 +122,7 @@ import UIKit
         if [.denied, .imprecise].contains(status) { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
         else { loaded = nil; loadTask?.cancel(); loadTask = nil; loadIfNeeded() }
     }
-    private func rebuild(at p: P2) { run = Run(network: network, seed: seed, start: p); here = p; place = p; track = GroundTrack(at: p) }
+    private func rebuild(at p: P2) { run = Run(network: network, seed: seed, start: p, test: testLayout); here = p; place = p; track = GroundTrack(at: p) }
 
     private func located(at g: GeoPoint, accuracy a: Double) {
         accuracy = a
@@ -215,7 +219,7 @@ import UIKit
     }
     private func begin() {
         aligner = Aligner(); drive = Drive(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; lastPing = 0
-        level = 0; score = 0; caught = 0; speed = 0; knownRares = []; camera = false; playingBack = false; warp = 1
+        level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; camera = false; playingBack = false; warp = 1
         let s = Synth(sampleRate: audio.sampleRate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970)); synth = s; audio.play(s)
         phase = .running; UIApplication.shared.isIdleTimerDisabled = true; lastStep = CACurrentMediaTime()
         timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
@@ -261,6 +265,7 @@ import UIKit
         for _ in 0..<(isDemo ? warp : 1) { tick(dt) }
         if clock - lastUI > 0.1 * Double(warp) {
             lastUI = clock; place = here; score = run?.score ?? 0; speed = track.speed; accuracy = track.accuracy; bySteps = track.bySteps
+            if seconds != Int(run?.elapsed ?? 0) { seconds = Int(run?.elapsed ?? 0) }
             let lv = Stage.level(score); if lv != level { level = lv; say(Stage.all[lv].name); UINotificationFeedbackGenerator().notificationOccurred(.success) }
         }
     }

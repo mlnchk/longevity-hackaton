@@ -9,6 +9,9 @@ func heat(_ l: Int) -> Color { let t = Double(l) / 10; return Color(hue: t < 0.5
 extension Font { static func wide(_ s: CGFloat, _ w: Font.Weight = .bold) -> Font { .system(size: s, weight: w).width(.expanded) } }
 extension GeoPoint { var cl: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) } }
 
+let rareTint = Color(red: 0.56, green: 0.2, blue: 0.95)
+func countdown(_ s: Double) -> String { let t = max(0, Int(s)); return String(format: "%d:%02d", t / 60, t % 60) }
+
 struct RootView: View {
     @Environment(RunModel.self) private var m
     var body: some View {
@@ -26,7 +29,7 @@ struct RunMap: View {
     @State private var camera = MapCameraPosition.automatic
     var body: some View {
         Map(position: $camera, interactionModes: mode == .mini || mode == .follow ? [] : .all) {
-            let net = m.network; if let run = m.run {
+            let net = m.network; let _ = m.seconds; if let run = m.run {
                 if mode != .trail {
                     ForEach(run.near(m.place, radius: mode == .overview ? 420 : mode == .mini ? 90 : 230)) { p in
                         MapCircle(center: net.projection.geo(p.position).cl, radius: (p.kind == .note ? 3 : 5) * (mode == .overview ? 1.5 : 1))
@@ -37,6 +40,14 @@ struct RunMap: View {
                     MapPolyline(coordinates: s.points.map { net.projection.geo($0).cl }).stroke(heat(s.level), style: StrokeStyle(lineWidth: mode == .mini ? 4 : 7, lineCap: .round, lineJoin: .round))
                 }
                 if mode != .trail {
+                    ForEach(run.visibleRares) { r in
+                        Annotation("", coordinate: net.projection.geo(r.position).cl) {
+                            VStack(spacing: 2) {
+                                Text(countdown(r.expires - run.elapsed)).font(.system(size: 17, weight: .heavy)).monospacedDigit()
+                                Image(systemName: "sparkles").font(.system(size: 22, weight: .black))
+                            }.foregroundStyle(.white).padding(8).background(rareTint, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(.white, lineWidth: 2)).accessibilityLabel("Редкая нота: \(r.sound.name)")
+                        }
+                    }
                     Annotation("", coordinate: net.projection.geo(m.place).cl) {
                         Image(systemName: mode == .overview ? "circle.fill" : "location.north.fill").font(.system(size: mode == .mini ? 16 : 26)).foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 3)
                     }
@@ -68,11 +79,13 @@ struct RunMap: View {
 struct HomeView: View {
     @Environment(RunModel.self) private var m
     var body: some View {
+        @Bindable var m = m
         ZStack(alignment: .bottom) {
             RunMap(mode: .overview).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 14) {
                 Text("Трек").font(.wide(54, .black))
                 Text(status).font(.system(size: 17)).fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: $m.testLayout) { Text("Тестовая раскладка").font(.system(size: 17, weight: .semibold)); Text("Редкие ноты и все ступени в двух минутах пешком").font(.system(size: 14)).foregroundStyle(.white.opacity(0.75)) }.tint(sun)
                 Button("Побежали") { m.start() }.buttonStyle(Big(fill: sun))
                 if let fix { Button(fix) { m.retry() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white)) }
                 Button("Симуляция: кампус CMU") { m.startDemo() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white))

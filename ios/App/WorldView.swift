@@ -136,6 +136,11 @@ struct WorldView: UIViewRepresentable {
         return (try? MeshResource(extruding: p, extrusionOptions: o)) ?? .generateSphere(radius: 0.2)
     }
     private static let noteMesh = extrude(notePath, depth: 0.12, chamfer: 0.02)
+    /// Редкая нота: крупная звезда, её не спутать с обычными даже издалека.
+    private static let starMesh: MeshResource = {
+        var p = Path(); for i in 0..<10 { let a = Double(i) * .pi / 5 + .pi / 2, q = i % 2 == 0 ? 0.75 : 0.34, c = CGPoint(x: cos(a) * q, y: sin(a) * q); if i == 0 { p.move(to: c) } else { p.addLine(to: c) } }
+        p.closeSubpath(); return extrude(p, depth: 0.22, chamfer: 0.04)
+    }()
     private static let ring: MeshResource = { var p = Path(); p.addEllipse(in: CGRect(x: -0.55, y: -0.55, width: 1.1, height: 1.1)); p = p.strokedPath(StrokeStyle(lineWidth: 0.07)); return extrude(p, depth: 0.004, chamfer: 0) }()
     private static let gold: any RealityKit.Material = {
         var m = PhysicallyBasedMaterial(); m.baseColor = .init(tint: UIColor(red: 1, green: 0.74, blue: 0.06, alpha: 1)); m.metallic = 0.65; m.roughness = 0.22
@@ -144,8 +149,13 @@ struct WorldView: UIViewRepresentable {
     private static func plain(_ c: UIColor, _ a: Float = 1) -> any RealityKit.Material { var m = UnlitMaterial(color: c); if a < 1 { m.blending = .transparent(opacity: .init(floatLiteral: a)) }; return m }
 
     static func pickup(_ k: Pickup.Kind) -> Entity {
-        let e = Entity(), body = Entity(), tint: UIColor = k == .note ? UIColor(red: 1, green: 0.78, blue: 0.15, alpha: 1) : UIColor(red: 1, green: 0.3, blue: 0.2, alpha: 1)
+        var rare = false; if case .rare = k { rare = true }
+        let e = Entity(), body = Entity(), tint = rare ? UIColor(red: 0.56, green: 0.2, blue: 0.95, alpha: 1) : k == .note ? UIColor(red: 1, green: 0.78, blue: 0.15, alpha: 1) : UIColor(red: 1, green: 0.3, blue: 0.2, alpha: 1)
         if k == .note { let n = ModelEntity(mesh: noteMesh, materials: [gold]); n.position = [-0.08, -0.3, 0]; body.addChild(n) }
+        else if rare {
+            var g = PhysicallyBasedMaterial(); g.baseColor = .init(tint: tint); g.metallic = 0.4; g.roughness = 0.12; g.clearcoat = .init(floatLiteral: 1); g.emissiveColor = .init(color: tint); g.emissiveIntensity = 0.9
+            let star = ModelEntity(mesh: starMesh, materials: [g]); body.addChild(star)
+        }
         else {
             var v = PhysicallyBasedMaterial(); v.baseColor = .init(tint: UIColor(white: 0.03, alpha: 1)); v.roughness = 0.18; v.clearcoat = .init(floatLiteral: 1); v.metallic = 0.2
             let disc = ModelEntity(mesh: .generateCylinder(height: 0.03, radius: 0.55), materials: [v]), label = ModelEntity(mesh: .generateCylinder(height: 0.04, radius: 0.2), materials: [plain(tint)]), hole = ModelEntity(mesh: .generateCylinder(height: 0.045, radius: 0.03), materials: [plain(.white)])

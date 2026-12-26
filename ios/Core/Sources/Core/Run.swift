@@ -76,7 +76,12 @@ public struct Run: Sendable {
     /// Дальше этого от дорожек включается свободный режим: ноты появляются впереди по ходу бега.
     static let offPath = 25.0
 
-    public let start: P2
+    /// Тестовая раскладка: редкие ноты в двух минутах ходьбы от старта.
+    static let testReach = 150.0
+    /// В тестовой раскладке нота стоит столько очков, чтобы все ступени открылись за эти две минуты.
+    static let testGain = 24
+
+    public let start: P2, test: Bool
     public private(set) var pickups: [Int: Pickup] = [:]
     public private(set) var rares: [Rare] = []
     /// Голоса собранных редких нот.
@@ -91,9 +96,9 @@ public struct Run: Sendable {
     private var last: P2?
     public var level: Int { Stage.level(score) }
 
-    public init(network: PathNetwork, seed: UInt64, start: P2) {
-        self.network = network; self.seed = seed; self.start = start; random = SeededRandom(seed ^ 0xA11CE)
-        fromStart = network.reach(from: start); layOut()
+    public init(network: PathNetwork, seed: UInt64, start: P2, test: Bool = false) {
+        self.network = network; self.seed = seed; self.start = start; self.test = test; random = SeededRandom(seed ^ 0xA11CE)
+        fromStart = network.reach(from: start); layOut(); scatterRares()
     }
 
     /// Дорожки догрузились или бегун ушёл в новый район. Счёт, голоса и след остаются.
@@ -101,6 +106,7 @@ public struct Run: Sendable {
         network = n; fromStart = n.reach(from: start); pickups = [:]; cells = [:]; loose = [:]; layOut()
         // Только что собранное не должно вырасти заново под ногами.
         for g in gone { for p in near(g.note.position, radius: 9) where pickups[p.id] != nil { take(p.id) } }
+        scatterRares()
     }
 
     private mutating func layOut() {
@@ -113,7 +119,7 @@ public struct Run: Sendable {
             while s < w.length - 2, k < 1000 {
                 let n = 4 + Int(r.unit() * 4)
                 for i in 0..<n where s < w.length - 2 {
-                    let p = Self.point(w.points, at: s), c = Self.cell(p), big = i == n - 1 && r.unit() < 0.3
+                    let p = Self.point(w.points, at: s), c = Self.cell(p), big = i == n - 1 && r.unit() < 0.3 && !test
                     // Параллельные дорожки и улицы не должны давать двойной ряд нот.
                     let crowded = Self.around(c).contains { taken[$0]?.contains { let d = simd_distance($0.p, p); return d < ($0.way == w.id ? 8 : 10) } ?? false }
                     // Тихая улица упирается в крупную: на самом перекрёстке ноты нет.
@@ -152,7 +158,7 @@ public struct Run: Sendable {
 
         let close = { (q: P2) in simd_distance_squared(q, p) < Self.reach * Self.reach }
         var got = near(p, radius: Self.reach * 1.5).filter { close($0.position) || loose[$0.id] != nil }.filter { pickups[$0.id] != nil }.sorted { $0.id < $1.id }
-        for g in got { if loose[g.id] == nil { gone.append((g, elapsed)) }; take(g.id); score += g.value; if g.kind == .note { notes += 1 } else { records += 1 } }
+        for g in got { if loose[g.id] == nil { gone.append((g, elapsed)) }; take(g.id); score += g.value * (test ? Self.testGain : 1); if g.kind == .note { notes += 1 } else { records += 1 } }
         for r in rares where r.expires > elapsed && close(r.position) { got.append(r.pickup); sounds.append(r.sound) }
         rares.removeAll { r in r.expires <= elapsed || got.contains { $0.id == r.id } }
         return got
@@ -186,8 +192,24 @@ public struct Run: Sendable {
         looseCount += 1; put(Pickup(id: -looseCount, kind: looseCount % 18 == 0 ? .record : .note, position: q)); loose[-looseCount] = elapsed
     }
 
+    private mutating func addRare(at p: P2, distance: Double) {
+        let sound = RareSound.allCases[spawned % RareSound.allCases.count]
+        rares.append(Rare(pickup: Pickup(id: 1_000_000 + spawned, kind: .rare(sound), position: p), sound: sound, born: elapsed, expires: elapsed + 480 + random.unit() * 240, distance: distance))
+        spawned += 1
+    }
+    /// Тестовая раскладка: до трёх редких нот примерно в 50, 95 и 140 м от старта.
+    private mutating func scatterRares() {
+        guard test, spawned == 0 else { return }
+        let calm = Set(playable.map(\.id))
+        var free = network.spots.compactMap { s in fromStart.distance(to: s).flatMap { calm.contains(s.way) && (35...Self.testReach).contains($0) ? (p: s.p, d: $0) : nil } }
+        for want in [50.0, 95, 140] {
+            guard let best = free.min(by: { abs($0.d - want) < abs($1.d - want) }) else { return }
+            addRare(at: best.p, distance: best.d); free.removeAll { simd_distance($0.p, best.p) < 35 }
+        }
+    }
+
     private mutating func updateRares(at p: P2) {
-        let due = spawned < Self.rareTimes.count && elapsed >= Self.rareTimes[spawned]
+        let due = !test && spawned < Self.rareTimes.count && elapsed >= Self.rareTimes[spawned]
         guard due || !rares.isEmpty else { return }
         let field = network.reach(from: p)
         for i in rares.indices {
@@ -207,8 +229,7 @@ public struct Run: Sendable {
         // Некуда положить: попробуем снова, когда бегун сдвинется.
         guard !found.isEmpty else { return }
         if back { found.sort { $0.home < $1.home }; found = Array(found.prefix(max(1, found.count / 5))) }
-        let f = found[Int(random.unit() * Double(found.count))], sound = RareSound.allCases[spawned % RareSound.allCases.count]
-        rares.append(Rare(pickup: Pickup(id: 1_000_000 + spawned, kind: .rare(sound), position: f.p), sound: sound, born: elapsed, expires: elapsed + 480 + random.unit() * 240, distance: f.d))
-        spawned += 1
+        let f = found[Int(random.unit() * Double(found.count))]
+        addRare(at: f.p, distance: f.d)
     }
 }

@@ -188,3 +188,22 @@ func grow(_ run: inout Run, _ next: (Double) -> P2) -> [String: Double] {
     let second = try await load { s, _ in if s == PathLoader.servers[0] { return busy }; return good }
     #expect(second == good)
 }
+
+// MARK: тестовая раскладка
+
+/// Два соседних перекрёстка, кампус и одинокая улица: что есть в двух минутах ходьбы.
+let testPlaces: [String: P2] = ["квартал": P2(0, 0), "на tertiary": P2(-14, -23), "угол квартала": P2(-150, -150)]
+@Test(arguments: testPlaces.keys.sorted()) func testLayoutPutsRareNotesTwoMinutesAway(place: String) throws {
+    let n = try block(), run = Run(network: n, seed: 1, start: testPlaces[place]!, test: true), walk = n.reach(from: run.start)
+    print(place, run.rares.map { "\($0.sound.name) \(Int($0.distance)) м" })
+    #expect(run.visibleRares.count >= 2)
+    for r in run.rares { #expect(try #require(walk.distance(to: r.position)) < 160); #expect((8 * 60...12 * 60).contains(r.expires - r.born)) }
+}
+@Test func testLayoutOpensAllStagesInTwoMinutesOfWalking() throws {
+    let n = try block(); var run = Run(network: n, seed: 1, start: .zero, test: true), walked = 0.0
+    // Пешком к редкой ноте и дальше по улицам.
+    let goals = run.rares.map(\.position), line = Runner(n, through: [.zero] + goals); var me = line
+    while run.elapsed < 150 { me.advance(1.35 * step); walked += 1.35 * step; _ = run.move(to: me.position, dt: step) }
+    print("ступень", Stage.title(run.score), "за \(Int(walked)) м, голоса", run.sounds)
+    #expect(run.level == Stage.all.count - 1); #expect(run.sounds.count >= 2)
+}
