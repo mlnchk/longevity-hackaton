@@ -18,10 +18,13 @@ import SwiftUI
     @ObservationIgnored private var glide = P2.zero
     @ObservationIgnored private var time = 0.0
     @ObservationIgnored private var placed = false
+    /// Масштаб выбрал человек: сам он больше не меняется, пока карту не вернут кнопкой.
+    @ObservationIgnored private var pinched = false
 
     func tick(_ now: Double, target: P2, course: Double?, focus f: CGPoint, scale s: Double) {
         let dt = min(0.1, max(0, now - time)); time = now; focus = f
         if !placed || simd_distance(target, center) > 3000 { center = target; scale = s; placed = true }
+        if follow, !pinched { scale *= exp(log(s / scale) * (1 - exp(-dt * 1.2))) }
         if follow {
             center += (target - center) * (1 - exp(-dt * 6))
             if let course { up += angleDiff(course, up) * (1 - exp(-dt * 1.6)) }
@@ -29,7 +32,7 @@ import SwiftUI
             center += glide * dt; glide *= exp(-dt * 4)
         }
     }
-    func recenter() { follow = true; glide = .zero }
+    func recenter() { follow = true; pinched = false; glide = .zero }
     /// Метры карты -> точки экрана.
     var transform: CGAffineTransform {
         let a = .pi / 2 - up, c = cos(a) * scale, s = sin(a) * scale
@@ -42,7 +45,7 @@ import SwiftUI
     func pan(by d: CGPoint) { follow = false; glide = .zero; center -= world(CGPoint(x: focus.x + d.x, y: focus.y + d.y)) - center }
     func fling(_ v: CGPoint) { glide = (center - world(CGPoint(x: focus.x + v.x, y: focus.y + v.y))) * 0.8 }
     func zoom(by k: Double, at p: CGPoint) {
-        let was = world(p); scale = min(9, max(0.5, scale * k))
+        pinched = true; let was = world(p); scale = min(9, max(0.5, scale * k))
         if !follow { center += was - world(p) }
     }
 }
@@ -86,7 +89,7 @@ struct MapTouch: UIViewRepresentable {
     }
 }
 
-/// Карта-игра: дорожки цветом жанра, арки на них кольцами, редкие с таймером видны и за краем экрана.
+/// Карта-игра: дороги цветом ближайшей арки, арки кольцами с метрами до них.
 struct GameMap: View {
     enum Mode { case home, run, trail }
     let mode: Mode, camera: MapCamera
@@ -108,7 +111,7 @@ struct GameMap: View {
         .overlay { if mode != .trail { MapTouch(camera: camera) { m.select(hit($0)) } } }
         // Часы и заряд читаются на светлой карте.
         .overlay(alignment: .top) { if mode == .home { LinearGradient(colors: [night.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom).frame(height: 66).allowsHitTesting(false) } }
-        .accessibilityElement().accessibilityLabel("Map with arches around you").accessibilityValue("Arches nearby: \(m.run?.near(m.place, radius: 150).count ?? 0)")
+        .accessibilityElement().accessibilityLabel("Map with arches around you").accessibilityValue(m.run.map { r in r.gates.values.compactMap { g in r.far[g.id].map { "\(g.genre.title), \(Int($0)) metres" } }.joined(separator: "; ") } ?? "")
     }
 
     private var size: CGSize { camera.size }
@@ -125,7 +128,14 @@ struct GameMap: View {
             camera.scale = min(5, 0.8 * min(size.width / max(30, d.x), size.height / max(30, d.y))); return
         }
         let moving = m.phase == .running && m.speed > 0.7, clear = size.height - top - bottom
-        camera.tick(now, target: m.here, course: moving ? m.look : nil, focus: CGPoint(x: size.width / 2, y: top + clear * (mode == .home ? 0.5 : 0.79)), scale: mode == .home ? 1.9 : 2.6)
+        camera.tick(now, target: m.here, course: moving ? m.look : nil, focus: CGPoint(x: size.width / 2, y: top + clear * (mode == .home ? 0.5 : 0.79)), scale: scale(clear))
+    }
+
+    /// До арки сотни метров, поэтому карта сама отдаляется, чтобы она была видна, и приближается вместе с ней.
+    private func scale(_ clear: Double) -> Double {
+        let half = size.width / 2 - 34
+        guard mode == .run, let a = m.ahead else { return min(1.9, max(0.8, min(half, clear / 2 - 40) / max(60, m.run?.gates.values.map { simd_distance($0.position, m.here) }.max() ?? 150))) }
+        return min(2.6, max(0.8, (clear * 0.79 - 60) / max(60, simd_distance(a.gate.position, m.here))))
     }
 
     // MARK: предметы
@@ -133,8 +143,8 @@ struct GameMap: View {
     /// Всё на карте чуть меньше, когда она отдалена.
     private var zoom: Double { min(1, max(0.42, camera.scale / 3)) }
     private func spot(_ p: P2, _ t: CGAffineTransform) -> CGPoint { CGPoint(x: p.x, y: p.y).applying(t) }
-    /// Редкие ворота за краем экрана прижимаются к краю: видно, в какую сторону бежать.
-    private func rareSpot(_ p: P2, _ t: CGAffineTransform) -> (at: CGPoint, outside: Bool) {
+    /// Арка за краем экрана прижимается к краю: видно, в какую сторону бежать.
+    private func edge(_ p: P2, _ t: CGAffineTransform) -> (at: CGPoint, outside: Bool) {
         let q = spot(p, t), box = CGRect(x: 48, y: top + 96, width: size.width - 96, height: max(80, size.height - top - bottom - 230))
         return box.contains(q) ? (q, false) : (CGPoint(x: min(box.maxX, max(box.minX, q.x)), y: min(box.maxY, max(box.minY, q.y))), true)
     }
@@ -144,9 +154,9 @@ struct GameMap: View {
     }
     private func hit(_ p: CGPoint) -> Gate? {
         let t = camera.transform
-        if let r = m.run?.visibleRares.map({ ($0.gate, rareSpot($0.position, t).at) }).min(by: { hypot($0.1.x - p.x, $0.1.y - p.y) < hypot($1.1.x - p.x, $1.1.y - p.y) }), hypot(r.1.x - p.x, r.1.y - p.y) < 44 { return r.0 }
-        let near = visible().filter { !$0.isRare }.map { ($0, spot($0.position, t)) }.min { hypot($0.1.x - p.x, $0.1.y - p.y) < hypot($1.1.x - p.x, $1.1.y - p.y) }
-        return near.flatMap { hypot($0.1.x - p.x, $0.1.y - p.y) < 32 ? $0.0 : nil }
+        if let g = m.phase == .running ? m.ahead?.gate : nil { let q = edge(g.position, t).at; if hypot(q.x - p.x, q.y - p.y) < 44 { return g } }
+        let near = visible().map { ($0, spot($0.position, t)) }.min { hypot($0.1.x - p.x, $0.1.y - p.y) < hypot($1.1.x - p.x, $1.1.y - p.y) }
+        return near.flatMap { hypot($0.1.x - p.x, $0.1.y - p.y) < 40 ? $0.0 : nil }
     }
 
     // MARK: рисование
@@ -174,8 +184,7 @@ struct GameMap: View {
             var p = Path(); p.addLines(way.map { CGPoint(x: $0.x, y: $0.y) }); let w = 5 / k
             land.stroke(p, with: .color(night), style: line(w * 2)); land.stroke(p, with: .color(.white), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round, dash: [w * 0.01, w * 1.9], dashPhase: -(time * w * 2).truncatingRemainder(dividingBy: w * 1.91)))
         }
-        rings(&g, run, t); forks(&g, run, t)
-        for r in run.visibleRares { rare(&g, r, run.elapsed, t, time) }
+        forks(&g, run, t); rings(&g, run, t)
         player(&g, t, time, at: m.here, look: m.look)
     }
 
@@ -205,24 +214,34 @@ struct GameMap: View {
         }
     }
     /// Подпись-капсула. Не уходит за край экрана.
-    private func tag(_ g: inout GraphicsContext, _ t: Text, at c: CGPoint, tint: Color, height h: Double = 40) {
-        let label = g.resolve(t.font(.text(19, .heavy)).foregroundStyle(night)), w = label.measure(in: CGSize(width: 260, height: h)).width + 32, x = min(size.width - w / 2 - 10, max(w / 2 + 10, c.x))
+    private func tag(_ g: inout GraphicsContext, _ t: Text, at c: CGPoint, tint: Color, height h: Double = 40, size: Double = 19) {
+        let label = g.resolve(t.font(.text(size, .heavy)).foregroundStyle(night)), w = label.measure(in: CGSize(width: 260, height: h)).width + 32, x = min(self.size.width - w / 2 - 10, max(w / 2 + 10, c.x))
         let box = CGRect(x: x - w / 2, y: c.y - h / 2, width: w, height: h), pill = Path(roundedRect: box, cornerRadius: h / 2)
         g.stroke(pill, with: .color(night), lineWidth: 6); g.fill(pill, with: .color(tint)); g.draw(label, at: CGPoint(x: box.midX, y: box.midY))
     }
+    /// Арки крупные, под каждой метры по дороге. Та, к которой бегут, видна и за краем экрана.
     private func rings(_ g: inout GraphicsContext, _ run: Run, _ t: CGAffineTransform) {
-        let beat = m.phase == .running ? pow(1 - m.beat(), 2) : 0, next = m.phase == .running ? m.ahead?.gate.id : nil
-        // Частые арки из дев-меню сливались бы в кашу.
-        let dense = min(1, max(0.45, run.spacing / 30))
-        for gate in visible() where !gate.isRare {
-            let q = spot(gate.position, t), chosen = m.target?.gate.id == gate.id, r = (chosen ? 27 : gate.id == next ? 21 : 14 * dense) * zoom * (1 + 0.08 * beat)
-            ring(&g, at: q, radius: r, look: gate.genre.look, edge: gate.id == next || chosen ? 3.5 : 3 * zoom)
+        let running = m.phase == .running, beat = running ? pow(1 - m.beat(), 2) : 0, next = running ? m.ahead?.gate.id : nil
+        for gate in visible() where gate.id != next { mark(gate, spot(gate.position, t), false) }
+        guard let gate = next.flatMap({ run.gates[$0] }) else { return }
+        let place = edge(gate.position, t), to = spot(gate.position, t), r = 34.0
+        if place.outside {
+            // Клюв смотрит туда, где арка на самом деле.
+            var beak = Path(); beak.addLines([CGPoint(x: r + 20, y: 0), CGPoint(x: r + 3, y: 13), CGPoint(x: r + 3, y: -13)]); beak.closeSubpath()
+            beak = beak.applying(CGAffineTransform(rotationAngle: atan2(to.y - place.at.y, to.x - place.at.x))).applying(CGAffineTransform(translationX: place.at.x, y: place.at.y))
+            g.stroke(beak, with: .color(night), style: StrokeStyle(lineWidth: 6, lineJoin: .round)); g.fill(beak, with: .color(gate.genre.color))
+        }
+        mark(gate, place.at, true)
+        func mark(_ gate: Gate, _ q: CGPoint, _ big: Bool) {
+            let chosen = m.target?.gate.id == gate.id, r = big ? 34 * (1 + 0.08 * beat) : 24.0
+            ring(&g, at: q, radius: r, look: gate.genre.look)
             if chosen { g.stroke(Path(ellipseIn: CGRect(x: q.x - r - 6, y: q.y - r - 6, width: r * 2 + 12, height: r * 2 + 12)), with: .color(.white), lineWidth: 4) }
+            if let d = run.far[gate.id] { tag(&g, Text("\(Int(d)) m").monospacedDigit(), at: CGPoint(x: q.x, y: q.y + r + 24), tint: big ? .white : gate.genre.color, height: 32, size: 17) }
         }
     }
     /// Развилка впереди: на каждой дороге кольцо, а если жанры разные, то и подпись.
     private func forks(_ g: inout GraphicsContext, _ run: Run, _ t: CGAffineTransform) {
-        guard m.phase == .running, let f = m.fork, camera.scale > 1.6 else { return }
+        guard m.phase == .running, let f = m.fork, camera.scale > 1.3 else { return }
         let to = f.position - m.here, a = spot(f.position, t), mixed = Set(f.exits.map(\.genre)).count > 1
         for e in f.exits {
             // Дорога, по которой прибежали, подписи не требует.
@@ -267,22 +286,5 @@ struct GameMap: View {
         g.stroke(Path(ellipseIn: box), with: .color(night), lineWidth: 8); g.fill(Path(ellipseIn: box), with: .color(.white))
         var arrow = Path(); arrow.addLines([CGPoint(x: 11, y: 0), CGPoint(x: -8, y: 9), CGPoint(x: -4, y: 0), CGPoint(x: -8, y: -9)]); arrow.closeSubpath()
         g.fill(arrow.applying(CGAffineTransform(rotationAngle: atan2(up.y - q.y, up.x - q.x))).applying(CGAffineTransform(translationX: q.x, y: q.y)), with: .color(night))
-    }
-    /// Редкое кольцо: форма своего жанра, цвет всегда фиолетовый. Рядом - сколько ему осталось.
-    private func rare(_ g: inout GraphicsContext, _ r: Rare, _ elapsed: Double, _ t: CGAffineTransform, _ time: Double) {
-        let place = rareSpot(r.position, t), q = place.at, to = spot(r.position, t), left = r.expires - elapsed, size = mode == .home ? 26.0 : 38
-        if place.outside {
-            // Клюв смотрит туда, где ворота на самом деле.
-            var beak = Path(); beak.addLines([CGPoint(x: size + 20, y: 0), CGPoint(x: size + 3, y: 13), CGPoint(x: size + 3, y: -13)]); beak.closeSubpath()
-            beak = beak.applying(CGAffineTransform(rotationAngle: atan2(to.y - q.y, to.x - q.x))).applying(CGAffineTransform(translationX: q.x, y: q.y))
-            g.stroke(beak, with: .color(night), style: StrokeStyle(lineWidth: 6, lineJoin: .round)); g.fill(beak, with: .color(rareTint))
-        }
-        ring(&g, at: q, radius: size, look: r.gate.genre.look, tint: rareTint)
-        // Последнюю минуту таймер мигает.
-        let on = left > 60 || mode == .home || Int(time * 2) % 2 == 0, right = q.x < self.size.width / 2, x = q.x + (right ? 1 : -1) * (size + 12), anchor: UnitPoint = right ? .leading : .trailing
-        for (words, y) in [(Text(mode == .home ? "" : countdown(left)).font(.big(mode == .home ? 24 : 34)).monospacedDigit().foregroundStyle(on ? .white : .white.opacity(0.35)), -9.0), (Text("rare arch").font(.text(17)).foregroundStyle(Color(uiColor: hex(0xD6BBFF))), mode == .home ? 12 : 18)] {
-            var soft = g; soft.addFilter(.shadow(color: night, radius: 3)); soft.draw(words, at: CGPoint(x: x, y: q.y + y), anchor: anchor)
-        }
-        if m.target?.gate.id == r.id { g.stroke(Path(ellipseIn: CGRect(x: q.x - size - 7, y: q.y - size - 7, width: size * 2 + 14, height: size * 2 + 14)), with: .color(.white), lineWidth: 4) }
     }
 }

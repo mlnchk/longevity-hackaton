@@ -3,295 +3,336 @@ import simd
 
 /// Арка поперёк дороги. Бегун меняет музыку, когда пробегает сквозь неё.
 public struct Gate: Identifiable, Sendable {
-    /// Номер зависит от места и жанра: перекрасили дорогу - на ней стоят другие арки.
-    public let id: Int, isRare: Bool, position: P2
+    /// Номер зависит от места и жанра: сменился жанр - это другая арка.
+    public let id: Int, position: P2
     /// Направление дороги в радианах, арка стоит поперёк.
     public let direction: Double
     /// Ширина прохода в метрах: вся дорога с запасом.
     public let width: Double
-    /// Жанр дороги, на которой стоит арка.
     public let genre: Genre
-    /// Дорога под аркой, в свободном режиме её нет.
-    let way: Int?
+    /// Редких арок больше нет. Уйдёт, когда камера и онбординг перестанут спрашивать.
+    public var isRare: Bool { false }
+    /// Стоит на дороге. В свободном режиме арка стоит просто впереди.
+    var onRoad: Bool { id >= 0 }
 }
 
-/// Редкая арка стоит в одном месте и исчезает по таймеру.
-public struct Rare: Identifiable, Sendable {
-    public internal(set) var gate: Gate
-    public let born: Double, expires: Double
-    /// Метры по дорогам от бегуна.
-    public internal(set) var distance: Double
-    /// Новичок успеет добежать. Недосягаемые на карте не показываем.
-    public internal(set) var inReach = true
-    public var id: Int { gate.id }
-    /// Не меняется, когда улицу перекрасили.
-    public var number: Int { gate.id / 8 }
-    public var position: P2 { gate.position }
+/// Арка, к которой бегун бежит.
+public struct Ahead: Sendable {
+    public let gate: Gate
+    /// Метры по дороге.
+    public let distance: Double
+    /// Бежит именно к ней. Стоит, свернул или бежит обратно - нет.
+    public let closing: Bool
 }
 
-/// Развилка: куда ведут ответвления и какой там жанр.
+/// Развилка: куда ведут ответвления, какая там арка и сколько до неё. Выходов без арки в списке нет.
 public struct Fork: Identifiable, Sendable {
-    public struct Exit: Sendable { public let at: P2, direction: Double; public internal(set) var genre: Genre; let way: Int }
-    public let id: Int, position: P2
-    public internal(set) var exits: [Exit]
+    public struct Exit: Sendable { public let at: P2, direction: Double, genre: Genre, distance: Double; let way: Int }
+    public let id: Int, position: P2, exits: [Exit]
 }
 
 /// Темп новичка: 8 минут на километр.
 public let beginnerPace = 1000.0 / 480
 
-/// Одна пробежка: арки на всех дорогах вокруг, проходы, жанры улиц.
+/// Одна пробежка: арки на горизонте, проходы, путь.
+///
+/// Арка встаёт на каждой дороге там, где до неё ровно шаг по кратчайшему пути, поэтому куда бы бегун ни свернул,
+/// одна его ждёт. Прошёл любую - остальные исчезают, и новый горизонт считается от этого места.
+/// Кто кружит внутри горизонта, получает новый, поближе.
 public struct Run: Sendable {
-    /// Запас вбок на ошибку GPS, метры с каждой стороны арки.
-    static let slack = 7.0
-    /// Дальше этого по дорогам редкие арки не показываем: около 5 минут бега новичка.
-    public static let rareReach = 600.0
-    /// Первая редкая арка через минуту, дальше каждые шесть.
-    static func rareTime(_ n: Int) -> Double { 60 + Double(n) * 360 }
-    /// С этой минуты редкие арки ведут обратно к старту.
-    static let turnBack = 600.0
-    /// Дальше этого от дорог включается свободный режим: арки появляются впереди по ходу бега.
+    /// Запас вбок на ошибку GPS, метры с каждой стороны арки. Арка одна на сотни метров, пропустить её обиднее, чем засчитать лишнюю.
+    static let slack = 12.0
+    /// Дальше этого от дорог включается свободный режим: арка стоит впереди по ходу бега.
     static let offPath = 25.0
-    /// Метры между арками, можно менять на ходу.
-    public static let spacings = 5.0...80, usualSpacing = 45.0
+    /// Метры между арками, можно менять на ходу. Первая от старта вдвое ближе.
+    public static let spacings = 60.0...500, usualSpacing = 300.0
 
     public let start: P2
     public private(set) var spacing: Double
+    /// Все арки, которые сейчас стоят.
     public private(set) var gates: [Int: Gate] = [:]
-    public private(set) var forks: [Fork] = []
-    public private(set) var rares: [Rare] = []
+    /// Арка, к которой бегун бежит сейчас. Не меняется, пока он к ней бежит.
+    public private(set) var ahead: Ahead?
+    /// Метры по дорогам от бегуна до каждой арки. Арки, до которой не дойти, здесь нет.
+    public private(set) var far: [Int: Double] = [:]
+    /// Метры после прошлой арки или от старта.
+    public private(set) var sinceArch = 0.0
     /// Все пройденные арки по порядку.
     public private(set) var passed: [(gate: Gate, at: Double)] = []
-    /// Дороги с арками, раскрашенные по жанрам.
+    /// Дороги, раскрашенные по ближайшей арке.
     public private(set) var lanes: [Lane] = []
+    /// Растёт, когда арки или цвета дорог сменились.
+    public private(set) var layout = 0
     /// Жанр, который звучит: выбранный или последней пройденной арки.
     public var genre: Genre
     public private(set) var distance = 0.0, moving = 0.0, elapsed = 0.0
     public private(set) var trail: [P2] = []
 
     private(set) var network: PathNetwork
-    private var fromStart: Reach, paint: Paint
-    private let seed: UInt64
-    private var cells: [SIMD2<Int>: Set<Int>] = [:], loose: [Int: Double] = [:], looseCount = 0, looseFrom = 0.0
-    /// Дороги, на которых арки уже стоят, и место, вокруг которого их ставили.
-    private var laid: Set<Int> = [], center: P2
-    private var gone: [(gate: Gate, at: Double)] = [], random: SeededRandom, spawned = 0, checked = -10.0
-    private var last: P2?
+    private var genres: GenreSet, joints: [Joint]
+    /// Через сколько метров после прошлой арки ждём следующую.
+    private var goal: Double
+    /// Откуда и на сколько метров отложен горизонт.
+    private var center: (p: P2, reach: Double)
+    /// Расстояния по дорогам до каждой арки.
+    private var fields: [Int: Field] = [:]
+    private var last: P2?, course: Double?, stepped = 0.0, checked = (at: P2.zero, off: 0.0), relaid = -1000.0
 
-    /// На карте только жанры набора, улица старта получает первый из них.
+    /// На карте только жанры набора, музыка начинается с первого из них.
     public init(network: PathNetwork, seed: UInt64, start: P2, genres: GenreSet, spacing: Double = Run.usualSpacing) {
-        self.network = network; self.seed = seed; self.start = start; self.spacing = spacing; center = start; genre = genres.first
-        random = SeededRandom(seed ^ 0xA11CE); paint = Paint(genres); fromStart = network.reach(from: start)
-        color(); grow(around: start)
+        self.network = network; self.start = start; self.spacing = spacing; self.genres = genres; genre = genres.first
+        joints = Joint.all(network); goal = spacing / 2; center = (start, spacing / 2)
+        // Каждый день цвета на тех же улицах другие.
+        shuffle = Int(seed % 5); lay(from: start, reach: goal); look(start)
     }
+    private let shuffle: Int
+    /// К этому метру арка должна быть на любой дороге. С запасом до полутора шагов: на резком повороте курс узнаём не сразу.
+    private var limit: Double { goal + spacing * 0.4 }
+    /// Если до арки он добежит позже этого, он кружит: пора ставить новые.
+    private var late: Double { goal + spacing * Self.patience }
+    private static let patience = 0.35, pause = 40.0, nearest = 0.25, net = 1.0
+    /// Две арки не ближе этого.
+    private var gap: Double { min(40, spacing * 0.4) }
 
-    /// Дороги догрузились или бегун ушёл в новый район. Цвета улиц, пройденное и след остаются.
+    /// Дороги догрузились или бегун ушёл в новый район. Арки, которые стоят, остаются на месте.
     public mutating func adopt(_ n: PathNetwork) {
-        // Арки, которые бегун уже видит, не двигаем.
-        let p = last ?? start, seen = near(p, radius: 150).filter { !$0.isRare && loose[$0.id] == nil }
-        network = n; fromStart = n.reach(from: start); clear(); color()
-        for g in seen where nearestWay(g.position) != nil { put(g) }
-        grow(around: p)
-        // Только что пройденные не должны вырасти заново под ногами.
-        for g in gone { for x in near(g.gate.position, radius: min(20, spacing * 0.45)) where !x.isRare { take(x.id) } }
+        let p = last ?? start; network = n; joints = Joint.all(n)
+        let keep = gates.values.filter { g in g.onRoad ? n.foot(g.position, course: g.direction, within: 6) != nil : ahead?.gate.id == g.id && ahead!.closing && simd_distance(g.position, p) < 150 }
+        if keep.contains(where: \.onRoad) { lay(from: center.p, reach: center.reach, keep: keep) } else { lay(from: p, reach: max(spacing / 3, goal - sinceArch), keep: keep) }
+        look(p)
     }
-    /// Новый шаг между арками действует сразу.
+    /// Новый шаг действует сразу.
     public mutating func space(_ metres: Double) {
         let m = min(Self.spacings.upperBound, max(Self.spacings.lowerBound, metres)); guard m != spacing else { return }
-        spacing = m; gone = []; clear(); grow(around: last ?? start)
+        spacing = m; goal = last == nil ? m / 2 : m; sinceArch = 0; lay(from: last ?? start, reach: goal); look(last ?? start)
     }
-    /// Набор жанров сменился: лишние улицы и арки перекрашены, остальные прежние. `under` - жанр дороги под ногами, он и звучит.
+    /// Набор жанров сменился: арки стоят где стояли, жанр меняют только лишние. `under` теперь звучит.
     public mutating func pick(_ set: GenreSet, under: Genre? = nil) {
-        paint.pick(set, under: under, here: nearestWay(last ?? start)?.id, network); looseFrom = distance; if let under { genre = under }
-        lanes = network.playable.map { Lane(points: $0.points, genre: paint.genre($0.id)) }
-        for i in forks.indices { for k in forks[i].exits.indices { forks[i].exits[k].genre = paint.genre(forks[i].exits[k].way) } }
-        // Арка стоит где стояла, а жанр берёт у своей дороги. Без дороги меняется, если её жанр убрали или бегун выбрал новый.
-        func dyed(_ g: Gate) -> Gate {
-            let new = g.way.map { paint.genre($0) } ?? under ?? (set.contains(g.genre) ? g.genre : looseGenre)
-            return Gate(id: g.id - g.id % 8 + (g.id < 0 ? -1 : 1) * new.rawValue, isRare: g.isRare, position: g.position, direction: g.direction, width: g.width, genre: new, way: g.way)
-        }
-        let all = gates.values.map { (dyed($0), loose[$0.id]) }; gates = [:]; cells = [:]; loose = [:]
-        for (g, born) in all { put(g); if let born { loose[g.id] = born } }
-        gone = gone.map { (dyed($0.gate), $0.at) }; for i in rares.indices { rares[i].gate = dyed(rares[i].gate) }
+        let added = set.list.filter { !genres.contains($0) }; genres = set; if let under { genre = under }
+        let p = last ?? start, all = gates.values.sorted { ($0.onRoad ? simd_distance($0.position, p) : 0, $0.id) < ($1.onRoad ? simd_distance($1.position, p) : 0, $1.id) }
+        var kept = all.filter { set.contains($0.genre) }, free = all.filter { !set.contains($0.genre) }
+        // Новому жанру нужны свои арки: берём ближние у тех, кому досталось больше равной доли.
+        for g in added { for _ in 0..<max(1, all.count / set.list.count) where !free.contains(where: { $0.genre == g }) {
+            let count = Dictionary(grouping: kept, by: \.genre).mapValues(\.count); guard let i = kept.firstIndex(where: { count[$0.genre]! * set.list.count > all.count && !added.contains($0.genre) }) else { break }
+            free.append(kept.remove(at: i))
+        } }
+        let new = color(free, near: kept); fields = [:]; gates = [:]; for g in kept + new { put(g) }
+        paint(); look(p)
     }
-    /// Жанр дороги под ногами.
-    public var underfoot: Genre { nearestWay(last ?? start).map { paint.genre($0.id) } ?? looseGenre }
+    /// Жанр, который ждёт впереди.
+    public var underfoot: Genre { ahead?.gate.genre ?? genres.first }
 
-    // MARK: раскладка
+    // MARK: горизонт
 
-    private mutating func clear() { gates = [:]; cells = [:]; loose = [:]; laid = [] }
-    private mutating func color() {
-        paint.lay(network, here: nearestWay(last ?? start)?.id); lanes = network.playable.map { Lane(points: $0.points, genre: paint.genre($0.id)) }; forks = findForks()
-    }
-    /// Арки встают на дороги вокруг бегуна, по мере бега - на следующие. Частых нужно меньше: дальше двухсот метров их не видно.
-    private mutating func grow(around c: P2) {
-        center = c; let reach = spacing < 15 ? 220.0 : 420
-        // Дорожка и улица рядом делят одни ворота, и достаются они дорожке. Длинные дороги первыми: на них ровный шаг важнее.
-        let fresh = network.stretches.indices.filter { !laid.contains($0) && network.stretches[$0].touches(c, reach) }.sorted { a, b in
-            let x = network.stretches[a], y = network.stretches[b]; return x.quiet != y.quiet ? x.quiet : x.length != y.length ? x.length > y.length : a < b
-        }
-        for i in fresh { laid.insert(i); lay(network.stretches[i]) }
-    }
-    /// Между двумя перекрёстками всегда есть хотя бы одна арка, поэтому поворот в любую сторону приводит к ней.
-    private mutating func lay(_ w: Stretch) {
-        guard w.length > 12 else { return }
-        let n = max(1, Int((w.length / spacing).rounded())), slot = w.length / Double(n), edge = min(9, spacing * 0.2, w.length * 0.35)
-        for i in 0..<n {
-            let middle = (Double(i) + 0.5) * slot
-            // Место занято или рядом шоссе: сдвигаемся вдоль дороги, но не дальше своего отрезка.
-            for shift in [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45] {
-                let s = middle + shift * slot; guard s >= edge, s <= w.length - edge else { continue }
-                let (p, direction, way) = w.at(s); guard calm(p, way), free(p, direction) else { continue }
-                let g = paint.genre(way); put(Gate(id: Self.number(p) + g.rawValue, isRare: false, position: p, direction: direction, width: width(way), genre: g, way: way)); break
+    /// Ставит арки на всех дорогах в `reach` метрах от точки. Те, что остаются, загораживают дорогу: за ними новые не нужны.
+    private mutating func lay(from p: P2, reach: Double, keep: [Gate] = []) {
+        center = (p, reach); gates = [:]; fields = [:]; for g in keep { put(g) }
+        defer { paint() }
+        guard let foot = network.foot(p, within: 60) else { return }
+        let clear = min(gap, reach * 0.6); var new: [Gate] = []
+        // Второй и третий круг ищут дороги, на которых арка не поместилась или встала слишком близко к соседней: там она чуть дальше.
+        for round in 0..<3 {
+            let field = Field(network, from: [foot], reach: reach + 160, walls: (keep + new).filter(\.onRoad).flatMap(feet))
+            let spots = field.ring(reach, network, slip: round == 0 ? min(60, reach * 0.4) : 120) { q, way in
+                calm(q, way) && simd_distance(q, p) > clear && (round == 0 || !(keep + new).contains { simd_distance($0.position, q) < gap })
             }
+            // Дорожка и улица рядом делят одну арку, и достаётся она дорожке. Дворы и тупики в последнюю очередь.
+            let sorted = spots.sorted { a, b in
+                if a.dead != b.dead { return b.dead }
+                let x = network.kinds[a.foot.way] == .path, y = network.kinds[b.foot.way] == .path; if x != y { return x }
+                return (a.at, a.foot.point.x, a.foot.point.y) < (b.at, b.foot.point.x, b.foot.point.y)
+            }
+            let count = new.count
+            for s in sorted where !(keep + new).contains(where: { simd_distance($0.position, s.foot.point) < gap }) && !(s.dead && !new.isEmpty && reach > 60) { new.append(gate(s.foot.point, s.direction, s.foot.way, .funk)) }
+            if new.count == count, round > 0 { break }
+        }
+        for g in color(new, near: keep) { put(g) }
+    }
+    /// На переходе, лестнице, перекрёстке и у шоссе арки не место.
+    private func calm(_ p: P2, _ way: Int, _ room: Double = 9) -> Bool {
+        switch network.kinds[way] { case .path: break; case .street, .road, .tertiary: if network.nearest(p, in: network.majors, within: 12) != nil { return false }; default: return false }
+        return !network.crossroads.contains { simd_distance_squared($0, p) < room * room }
+    }
+    private func gate(_ p: P2, _ direction: Double, _ way: Int, _ g: Genre) -> Gate { Gate(id: Self.number(p) + g.rawValue, position: p, direction: direction, width: network.kinds[way] == .path ? 7 : network.kinds[way] == .tertiary ? 11 : 9, genre: g) }
+    private static func number(_ p: P2) -> Int { ((Int((p.x * 2).rounded()) + 1 << 20) << 21 | (Int((p.y * 2).rounded()) + 1 << 20)) * 8 }
+    private func feet(_ g: Gate) -> [Foot] {
+        let all = network.feet(g.position, direction: g.direction, half: g.width / 2 + 5); return all.isEmpty ? network.foot(g.position, within: 8).map { [$0] } ?? [] : all
+    }
+    private mutating func put(_ g: Gate) { gates[g.id] = g; if g.onRoad { fields[g.id] = Field(network, from: feet(g), reach: spacing * 2.5 + 200) } }
+
+    /// Раздаёт жанры: чем позже расходятся дороги к двум аркам, тем важнее, чтобы жанры были разными.
+    private func color(_ free: [Gate], near fixed: [Gate]) -> [Gate] {
+        guard !free.isEmpty else { return [] }
+        let all = free + fixed, paths = all.map { g in g.onRoad ? feet(g) : [] }, fields = paths.map { $0.isEmpty ? nil : Field(network, from: $0, reach: spacing * 2.5) }
+        func bond(_ i: Int, _ j: Int) -> Double {
+            let apart = min(1, 60 / max(1, simd_distance(all[i].position, all[j].position))); guard let f = fields[i], let q = paths[j].first else { return apart }
+            let shared = max(0, 1 - f.distance(to: q) / (2 * max(60, center.reach))); return 4 * shared * shared + apart
+        }
+        let bonds = free.indices.map { i in all.indices.map { i == $0 ? 0 : bond(i, $0) } }
+        var pick: [Genre?] = free.map { _ in nil } + fixed.map(\.genre); let list = genres.list
+        func best(_ i: Int) -> Genre {
+            func cost(_ k: Int) -> Double { let g = list[k]; return all.indices.reduce(0.0) { $0 + (pick[$1] == g && $1 != i ? bonds[i][$1] + 0.15 : 0) } + (g == genre ? 0.05 : 0) + 0.01 * Double((k + shuffle + passed.count) % list.count) }
+            return list[list.indices.min { cost($0) < cost($1) }!]
+        }
+        for _ in 0..<4 { for i in free.indices { pick[i] = best(i) } }
+        return free.enumerated().map { i, g in Gate(id: g.onRoad ? g.id - g.id % 8 + pick[i]!.rawValue : -(8 + pick[i]!.rawValue), position: g.position, direction: g.direction, width: g.width, genre: pick[i]!) }
+    }
+    /// Красит дороги: каждое место в жанр арки, до которой оттуда ближе.
+    private mutating func paint() {
+        layout += 1; let all = gates.values.filter(\.onRoad).sorted { $0.id < $1.id }; var roots: [Foot] = [], owner: [Genre] = []
+        for g in all { for f in feet(g) { roots.append(f); owner.append(g.genre) } }
+        let field = Field(network, from: roots), usual = genres.first
+        func genre(_ r: Int) -> Genre { r < 0 ? usual : owner[r] }
+        var on: [Int: [Int]] = [:]; for (k, f) in roots.enumerated() { on[f.way, default: []].append(k) }
+        lanes = network.playable.flatMap { w -> [Lane] in
+            guard let line = network.line[w.id], line.count == w.points.count else { return [] }
+            var out: [Lane] = [], points = [w.points[0]], now = genre(field.root[line[0]])
+            func turn(_ p: P2, _ g: Genre) { guard g != now else { return }; points.append(p); if points.count > 1 { out.append(Lane(points: points, genre: now)) }; points = [p]; now = g }
+            for k in 1..<line.count {
+                let a = line[k - 1], b = line[k], p = w.points[k - 1], q = w.points[k], l = simd_distance(p, q)
+                var knots = [(t: 0.0, d: field.dist[a], r: field.root[a])]
+                knots += (on[w.id] ?? []).compactMap { i in let f = roots[i]; return (f.a, f.b) == (a, b) ? (f.t, 0, i) : (f.b, f.a) == (a, b) ? (f.length - f.t, 0, i) : nil }.sorted { $0.t < $1.t }
+                knots.append((l, field.dist[b], field.root[b]))
+                for (x, y) in zip(knots, knots.dropFirst()) where genre(x.r) != genre(y.r) && y.r >= 0 && x.r >= 0 { let t = min(y.t, max(x.t, (x.t + y.t + y.d - x.d) / 2)); turn(p + (q - p) * (l > 0 ? t / l : 0), genre(y.r)) }
+                points.append(q)
+            }
+            return out + [Lane(points: points, genre: now)]
         }
     }
-    private static func number(_ p: P2) -> Int { ((Int((p.x * 2).rounded()) + 1 << 20) << 21 | (Int((p.y * 2).rounded()) + 1 << 20)) * 8 }
-    /// Мешают только арки на том же ходу: соседняя параллельная улица получает свои.
-    private func free(_ p: P2, _ direction: Double) -> Bool {
-        let u = P2(cos(direction), sin(direction)), gap = min(22, spacing * 0.5)
-        return !near(p, radius: gap).contains { g in let v = g.position - p; return g.isRare || abs(v.x * u.y - v.y * u.x) < 10 || simd_length(v) < min(15, gap) }
+
+    // MARK: развилки
+
+    /// Первая арка, если уйти с развилки на дорогу через её следующую точку и не возвращаться.
+    public func arch(leaving n: P2, via m: P2) -> (gate: Gate, distance: Double)? {
+        guard let a = network.node[n], let b = network.node[m] else { return nil }; return arch(a, b, simd_distance(n, m))
     }
-    /// Тихая улица упирается в крупную: на самом перекрёстке арки нет.
-    private func calm(_ p: P2, _ way: Int) -> Bool { network.kinds[way] == .path || network.nearest(p, in: network.majors, within: 12) == nil }
-    private func width(_ way: Int) -> Double { switch network.kinds[way] { case .path: 7; case .tertiary: 11; default: 9 } }
+    private func arch(_ n: Int, _ m: Int, _ length: Double) -> (gate: Gate, distance: Double)? {
+        fields.compactMap { id, f in f.distance(leaving: n, to: m, length).map { (gates[id]!, $0) } }.min { ($0.1, $0.0.id) < ($1.1, $1.0.id) }
+    }
+    private func fork(_ j: Joint) -> Fork? {
+        let e = j.exits.compactMap { x in arch(j.node, x.via, x.length).map { Fork.Exit(at: x.at, direction: x.direction, genre: $0.gate.genre, distance: $0.distance, way: x.way) } }
+        return e.count > 1 ? Fork(id: j.id, position: j.position, exits: e) : nil
+    }
+    /// Все развилки, с которых видно хотя бы две арки.
+    public var forks: [Fork] { joints.compactMap(fork) }
+    /// Ближайшая развилка впереди на дороге, по которой бегут. Соседние дороги не в счёт.
+    public func fork(ahead p: P2, look: Double, within reach: Double = 70) -> Fork? {
+        guard let way = network.nearest(p, in: network.playable, course: look, within: 20)?.way else { return nil }
+        return joints.filter { f in
+            let v = f.position - p, d = simd_length(v)
+            return d < reach && f.exits.contains { $0.way == way } && (d < 10 || simd_dot(v, P2(cos(look), sin(look))) > 0.4 * d)
+        }.min { simd_distance($0.position, p) < simd_distance($1.position, p) }.flatMap(fork)
+    }
 
     public static func point(_ pts: [P2], at s: Double) -> P2 {
         var left = max(0, s)
         for (a, b) in zip(pts, pts.dropFirst()) { let d = simd_distance(a, b); if left <= d, d > 0 { return a + (b - a) * (left / d) }; left -= d }
         return pts.last ?? .zero
     }
-    private static func cell(_ p: P2) -> SIMD2<Int> { SIMD2(Int((p.x / 25).rounded(.down)), Int((p.y / 25).rounded(.down))) }
-    private mutating func put(_ g: Gate) { gates[g.id] = g; cells[Self.cell(g.position), default: []].insert(g.id) }
-    private mutating func take(_ id: Int) { if let g = gates.removeValue(forKey: id) { cells[Self.cell(g.position)]?.remove(id) }; loose[id] = nil }
-
-    /// Развилки: места, где сходятся три и больше заметных направления.
-    private func findForks() -> [Fork] {
-        var at: [Int: [Fork.Exit]] = [:], place: [Int: P2] = [:]
-        for w in network.playable where w.length > 12 {
-            var walked = 0.0
-            for k in w.points.indices {
-                if k > 0 { walked += simd_distance(w.points[k - 1], w.points[k]) }
-                let n = w.nodes[k], p = w.points[k]
-                for s in [walked + 9, walked - 9] where s > 0 && s < w.length {
-                    let q = Self.point(w.points, at: s), d = q - p
-                    at[n, default: []].append(.init(at: q, direction: atan2(d.y, d.x), genre: paint.genre(w.id), way: w.id)); place[n] = p
-                }
-            }
-        }
-        var out: [Fork] = []
-        for n in at.keys.sorted() {
-            guard let p = place[n], at[n]!.count > 2, !out.contains(where: { simd_distance($0.position, p) < 16 }) else { continue }
-            var exits: [Fork.Exit] = []
-            for e in at[n]! where !exits.contains(where: { abs(angleDiff($0.direction, e.direction)) < 0.6 }) { exits.append(e) }
-            if exits.count > 2 { out.append(Fork(id: n, position: p, exits: exits)) }
-        }
-        return out
-    }
-    /// Ближайшая развилка впереди на дороге, по которой бегут. Соседние дороги не в счёт.
-    public func fork(ahead p: P2, look: Double, within reach: Double = 70) -> Fork? {
-        guard let way = network.nearest(p, in: network.playable, course: look, within: 20)?.way else { return nil }
-        return forks.filter { f in
-            let v = f.position - p, d = simd_length(v)
-            return d < reach && f.exits.contains { $0.way == way } && (d < 10 || simd_dot(v, P2(cos(look), sin(look))) > 0.4 * d)
-        }.min { simd_distance($0.position, p) < simd_distance($1.position, p) }
-    }
-    private func nearestWay(_ p: P2) -> Way? { network.nearest(p, in: network.playable, within: 60).flatMap { s in network.playable.first { $0.id == s.way } } }
-    /// Вдали от дорог жанр меняется сам, чтобы трек не застрял в одном.
-    private var looseGenre: Genre { paint.genres[Int((distance - looseFrom) / 250) % paint.genres.count] }
 
     // MARK: бег
 
-    /// Возвращает арки, пройденные за этот шаг.
+    /// Возвращает арку, пройденную за этот шаг.
     public mutating func move(to p: P2, dt: Double) -> [Gate] {
         elapsed += dt
         let from = last ?? p, jump = simd_distance(p, from)
         // Телепорт больше 12 м/с: это поправка координат, а не бег.
-        if last != nil, jump < 12 * max(dt, 0.03) { distance += jump; if jump / max(dt, 0.001) > 0.6 { moving += dt } }
+        if last != nil, jump < 12 * max(dt, 0.03) { distance += jump; sinceArch += jump; if jump / max(dt, 0.001) > 0.6 { moving += dt } }
         last = p
-        if trail.last.map({ simd_distance($0, p) > 3 }) ?? true { trail.append(p) }
-        if simd_distance(p, center) > 60 { grow(around: p) }
-        // Пройденные арки возвращаются, чтобы второй круг не был пустым, но не под ногами.
-        let regrow = min(90, max(15, spacing * 2)), back = gone.filter { elapsed - $0.at > regrow && simd_distance($0.gate.position, p) > 8 }
-        if !back.isEmpty { let ids = Set(back.map(\.gate.id)); gone.removeAll { ids.contains($0.gate.id) }; for g in back { put(g.gate) } }
-        if elapsed - checked > 2 { checked = elapsed; updateRares(at: p) }
-        roam(at: p)
-        guard jump > 0, jump < 25 else { return [] }
-
+        if trail.last.map({ simd_distance($0, p) > 3 }) ?? true { trail.append(p); stepped = elapsed; course = heading ?? course }
+        if jump > 0, jump < 25, let g = crossed(from, p) {
+            passed.append((g, elapsed)); genre = g.genre; sinceArch = 0; goal = spacing; relaid = -1000; ahead = nil
+            lay(from: p, reach: spacing); look(p); return [g]
+        }
+        if simd_distance(p, checked.at) > 3 { check(p) }
+        look(p); return []
+    }
+    private func crossed(_ from: P2, _ p: P2) -> Gate? {
         // Куда бегун бежит последние метры: мелкое дрожание GPS через линию арки проходом не считается.
         let run = p - trail[max(0, trail.count - 3)], way = simd_length(run) > 1 ? simd_normalize(run) : simd_normalize(p - from)
-        let got = near(p, radius: 30 + jump).filter { g in
+        return gates.values.filter { g in
             let u = P2(cos(g.direction), sin(g.direction)), a = simd_dot(from - g.position, u), b = simd_dot(p - g.position, u)
             guard a * b <= 0, a != b, abs(simd_dot(way, u)) > 0.4 else { return false }
             let c = from + (p - from) * (a / (a - b)) - g.position
-            return abs(c.x * u.y - c.y * u.x) < g.width / 2 + Self.slack * (loose[g.id] == nil ? 1 : 2)
-        }.sorted { $0.id < $1.id }
-        for g in got {
-            passed.append((g, elapsed)); genre = g.genre
-            if g.isRare { rares.removeAll { $0.id == g.id }; continue }
-            if loose[g.id] == nil { gone.append((g, elapsed)) }
-            take(g.id)
-        }
-        return got
+            return abs(c.x * u.y - c.y * u.x) < g.width / 2 + Self.slack * (g.onRoad ? 1 : 2)
+        }.min { simd_distance($0.position, p) < simd_distance($1.position, p) }
     }
-    /// Редкие арки, до которых бегун успевает.
-    public var visibleRares: [Rare] { rares.filter(\.inReach) }
-    /// Все видимые арки вокруг точки, вместе с редкими.
-    public func near(_ p: P2, radius: Double) -> [Gate] {
-        let a = Self.cell(p - P2(radius, radius)), b = Self.cell(p + P2(radius, radius)), inside = { (q: P2) in simd_distance_squared(q, p) < radius * radius }
-        var out = visibleRares.map(\.gate).filter { inside($0.position) }
-        for x in a.x...b.x { for y in a.y...b.y { for id in cells[SIMD2(x, y)] ?? [] { if let g = gates[id], inside(g.position) { out.append(g) } } } }
-        return out
-    }
+    /// Все арки ближе `radius` метров.
+    public func near(_ p: P2, radius: Double) -> [Gate] { gates.values.filter { simd_distance_squared($0.position, p) < radius * radius } }
 
-    /// Свободный режим. Вдали от дорог держим впереди две арки, они поворачивают вместе с бегуном.
-    private mutating func roam(at p: P2) {
-        for (id, born) in loose where elapsed - born > 90 { take(id) }
-        guard trail.count > 2, network.nearest(p, in: network.playable, within: Self.offPath) == nil else { return }
-        let d = p - trail[max(0, trail.count - 5)]
-        guard simd_length(d) > 5 else { return }
-        let dir = simd_normalize(d)
-        let ahead = near(p, radius: spacing * 2.2).filter { let v = $0.position - p; return simd_dot(v, dir) > 0.8 * simd_length(v) }.map { simd_distance($0.position, p) }.max() ?? -spacing * 0.55
-        guard ahead < spacing else { return }
-        var q = p + dir * (ahead + spacing * 1.15)
+    /// Арка, к которой бегун бежит: ближайшая по дороге, если не разворачиваться.
+    private mutating func look(_ p: P2) {
+        let going = elapsed - stepped < 4 && course != nil; var best: (cost: Double, x: Ahead)?; far = [:]
+        func offer(_ cost: Double, _ x: Ahead) { far[x.gate.id] = x.distance; let c = cost - (x.gate.id == ahead?.gate.id ? 15 : 0); if (c, x.gate.id) < (best?.cost ?? .infinity, best?.x.gate.id ?? 0) { best = (c, x) } }
+        if let foot = network.foot(p, course: course, within: 60) {
+            let ab = network.nodes[foot.b] - network.nodes[foot.a], along = course.map { cos(angleDiff(atan2(ab.y, ab.x), $0)) } ?? 0, off = foot.off > Self.offPath ? foot.off : 0
+            for (id, f) in fields {
+                let w = f.ways(from: foot), back = 80.0, a = w.a + (along > 0.3 ? back : 0), b = w.b + (along < -0.3 ? back : 0); guard min(w.a, w.b).isFinite else { continue }
+                offer(min(a, b) + off, Ahead(gate: gates[id]!, distance: (a < b ? w.a : w.b) + off, closing: going && off == 0 && (a < b ? along < -0.3 : along > 0.3)))
+            }
+        }
+        for g in gates.values where !g.onRoad {
+            let v = g.position - p, d = simd_length(v), toward = course.map { cos(angleDiff(atan2(v.y, v.x), $0)) } ?? 0
+            offer(d + (toward > 0.5 ? 0 : 80), Ahead(gate: g, distance: d, closing: going && toward > 0.5))
+        }
+        ahead = best?.x
+    }
+    /// Бежит ли он к арке, до которой добежит вовремя.
+    private var promised: Bool { ahead.map { sinceArch + $0.distance + ($0.closing ? 0 : 40) <= late } ?? false }
+
+    /// Раз в три метра: не кружит ли бегун внутри горизонта и не убежал ли от дорог.
+    private mutating func check(_ p: P2) {
+        let off = network.foot(p, within: Self.offPath) == nil; checked = (p, off ? checked.off + simd_distance(p, checked.at) : 0); look(p)
+        let loose = gates.values.first { !$0.onRoad }
+        if off, checked.off > 40 || fields.isEmpty {
+            // Арка свободного режима стоит впереди и переезжает, только когда бегун от неё свернул.
+            if let l = loose { let v = l.position - p; if simd_length(v) < 25 { return }; if let c = course, cos(angleDiff(atan2(v.y, v.x), c)) > 0.7 { return } }
+            // Шаг уже пробежал, а арку всё не поймал, например в доме с плохим GPS: ставим почти под ноги.
+            free(p, sinceArch < goal ? max(60, goal - sinceArch) : 30); return
+        }
+        if let l = loose, !(ahead?.gate.id == l.id && ahead!.closing) { gates[l.id] = nil; layout += 1; look(p) }
+        guard let course, let foot = network.foot(p, course: course, within: 60) else { return }
+        // Дальше этого рисковать нельзя: на каждой дороге впереди должна быть арка.
+        if sinceArch >= goal * Self.net { close(p, Onward(network, foot, course: course)); return }
+        guard sinceArch >= goal / 3, !promised, sinceArch > relaid + min(Self.pause, spacing / 5) else { return }
+        // Новый горизонт поближе. Арки, до которых ещё добежать вовремя, стоят где стояли.
+        relaid = sinceArch; lay(from: p, reach: max(spacing * Self.nearest, goal - sinceArch), keep: reachable(foot, late - sinceArch)); look(p)
+    }
+    private func reachable(_ foot: Foot, _ metres: Double) -> [Gate] { gates.values.filter { g in fields[g.id].map { $0.distance(to: foot) <= metres } ?? false }.sorted { $0.id < $1.id } }
+    /// Закрывает арками все дороги вперёд, чтобы без арки не пробежать дольше `limit`. Если и так закрыты, ничего не меняет.
+    private mutating func close(_ p: P2, _ way: Onward) {
+        let left = limit - sinceArch, all = gates.values.filter(\.onRoad).flatMap(feet)
+        guard way.escapes(max(12, left), walls: all), sinceArch > relaid + 9, let foot = network.foot(p, course: course, within: 60) else { return }
+        relaid = sinceArch; let keep = reachable(foot, max(30, left)), stand = keep.flatMap(feet); var new: [Gate] = []
+        // Чем дальше арки, тем лучше, лишь бы ни одна дорога не вышла длиннее. В узле из коротких дорожек арки встают теснее.
+        search: for (gap, room) in [(gap, 9.0), (min(gap, 14), 5.0)] {
+            var start = max(20, left - 10)
+            while true {
+                new = []; var walls = stand
+                way.cast(from: start, to: max(100, left), walls: stand) { q, a, w in
+                    guard calm(q, w, room), !(keep + new).contains(where: { simd_distance($0.position, q) < gap }) else { return nil }
+                    let g = gate(q, a, w, .funk), f = feet(g); new.append(g); walls += f; return f
+                }
+                if !way.escapes(left, walls: walls) { break search }
+                if start <= 20 { break }; start = max(20, start - 15)
+            }
+        }
+        // Ни одного подходящего места: арка просто впереди.
+        guard !new.isEmpty else { if keep.isEmpty, !gates.values.contains(where: { !$0.onRoad }) { free(p, max(40, left - 10)) }; return }
+        gates = [:]; fields = [:]; for g in keep + color(new, near: keep) { put(g) }; paint(); look(p)
+    }
+    /// Свободный режим: одна арка впереди по ходу бега.
+    private mutating func free(_ p: P2, _ far: Double) {
+        guard let c = course, elapsed - stepped < 4 else { return }
+        let dir = P2(cos(c), sin(c)); var q = p + dir * far
         // Крупная дорога рядом: отодвигаем арку на ту сторону, где бегун.
         if let road = network.nearest(q, in: network.majors, within: 14) {
             var side = P2(-sin(road.direction), cos(road.direction)); if simd_dot(p - road.point, side) < 0 { side = -side }
             q = road.point + side * 14
         }
-        guard near(q, radius: min(10, spacing * 0.5)).isEmpty else { return }
-        looseCount += 1; let g = looseGenre, id = -(looseCount * 8 + g.rawValue); put(Gate(id: id, isRare: false, position: q, direction: atan2(dir.y, dir.x), width: 10, genre: g, way: nil)); loose[id] = elapsed
+        for g in gates.values where !g.onRoad { gates[g.id] = nil }
+        loose += 1; let g = color([Gate(id: -8, position: q, direction: c, width: 10, genre: .funk)], near: Array(gates.values))[0]
+        put(Gate(id: -(loose * 8 + g.genre.rawValue), position: q, direction: c, width: 10, genre: g.genre)); layout += 1; look(p)
     }
-
-    // MARK: редкие арки
-
-    /// Метры до редких арок и успеет ли к ним бегун.
-    private mutating func place(from field: Reach, _ p: P2) {
-        for i in rares.indices {
-            // На карте бывают дорожки, не связанные с остальными. Арка в сорока метрах не пропадает из-за них.
-            let straight = simd_distance(p, rares[i].position), d = min(field.distance(to: rares[i].position) ?? .infinity, straight < 40 ? straight : .infinity)
-            rares[i].distance = d
-            // Запас в 40 м, чтобы арка на границе не мигала.
-            rares[i].inReach = d <= Self.rareReach - (rares[i].inReach ? 0 : 40) && d <= (rares[i].expires - elapsed) * beginnerPace
-        }
-    }
-    private mutating func updateRares(at p: P2) {
-        let due = elapsed >= Self.rareTime(spawned) && rares.count < 3
-        guard due || !rares.isEmpty else { return }
-        rares.removeAll { $0.expires <= elapsed }
-        let field = network.reach(from: p); place(from: field, p)
-        guard due else { return }
-        let back = elapsed >= Self.turnBack
-        var found: [(p: P2, d: Double, home: Double, way: Int)] = network.spots.compactMap { s in
-            guard paint.of[s.way] != nil, let d = field.distance(to: s), d >= (back ? 150 : 250), d <= Self.rareReach - 60, !rares.contains(where: { simd_distance($0.position, s.p) < 150 }), !forks.contains(where: { simd_distance_squared($0.position, s.p) < 144 }) else { return nil }
-            return (s.p, d, fromStart.distance(to: s) ?? .infinity, s.way)
-        }
-        // Некуда поставить: попробуем снова, когда бегун сдвинется.
-        guard !found.isEmpty else { return }
-        if back { found.sort { $0.home < $1.home }; found = Array(found.prefix(max(1, found.count / 5))) }
-        let f = found[Int(random.unit() * Double(found.count))]
-        // Обычные арки вплотную к редкой мешали бы её разглядеть.
-        for g in near(f.p, radius: min(18, spacing * 0.4)) where !g.isRare { take(g.id) }
-        let genre = paint.genre(f.way), gate = Gate(id: (1 << 61) + spawned * 8 + genre.rawValue, isRare: true, position: f.p, direction: network.nearest(f.p, in: network.playable.filter { $0.id == f.way }, within: 5)?.direction ?? 0, width: width(f.way), genre: genre, way: f.way)
-        rares.append(Rare(gate: gate, born: elapsed, expires: elapsed + 480 + random.unit() * 240, distance: f.d)); spawned += 1
-    }
+    private var loose = 0
 }

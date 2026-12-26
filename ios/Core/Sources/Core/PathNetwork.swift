@@ -17,16 +17,15 @@ public struct PathNetwork: Sendable {
     public let buildings: [[P2]]
     public let water: [[P2]]
     let links: [Int: [(way: Int, index: Int)]]
-    let streets: Streets
     let kinds: [Int: Way.Kind]
     /// Те же дороги, разрезанные перекрёстками.
     let stretches: [Stretch]
     /// Крупные дороги: только для карты и чтобы не положить на них ноту.
     public let majors: [Way]
-    /// Места для редких нот через каждые 20 м, с соседними узлами графа.
-    let spots: [(p: P2, a: Int, b: Int, way: Int)]
     /// Граф для расчёта расстояний: дорожки вместе с тихими улицами.
-    let nodes: [P2], edges: [[(to: Int, d: Double)]], segments: [(a: Int, b: Int)]
+    let nodes: [P2], edges: [[(to: Int, d: Double, way: Int)]], segments: [(a: Int, b: Int, way: Int)]
+    /// Дорога -> её узлы в графе. Точка -> узел. Узлы, где сходятся три дороги и больше.
+    let line: [Int: [Int]], node: [P2: Int], crossroads: [P2]
 
     private struct Response: Decodable {
         struct Element: Decodable { let type: String; let id: Int; let tags: [String: String]?; let nodes: [Int]?; let geometry: [GeoPoint]?; let lat, lon: Double? }
@@ -72,27 +71,19 @@ public struct PathNetwork: Sendable {
         self.ways = ways
         // Сначала дорожки: если улица идёт вплотную, ноты достанутся дорожке.
         playable = ways.filter { $0.kind == .path } + ways.filter { $0.kind == .street } + ways.filter { $0.kind == .road || $0.kind == .tertiary }
-        kinds = Dictionary(ways.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a }); streets = Streets(playable); stretches = Stretch.cut(playable)
-        var index: [Int: Int] = [:], nodes: [P2] = [], edges: [[(to: Int, d: Double)]] = [], segments: [(a: Int, b: Int)] = []
+        kinds = Dictionary(ways.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a }); stretches = Stretch.cut(playable)
+        var index: [Int: Int] = [:], nodes: [P2] = [], edges: [[(to: Int, d: Double, way: Int)]] = [], segments: [(a: Int, b: Int, way: Int)] = [], line: [Int: [Int]] = [:]
         for w in ways {
             var prev: Int?
             for (n, p) in zip(w.nodes, w.points) {
                 let i = index[n] ?? { nodes.append(p); edges.append([]); index[n] = nodes.count - 1; return nodes.count - 1 }()
-                if let a = prev, a != i { let d = simd_distance(nodes[a], p); edges[a].append((i, d)); edges[i].append((a, d)); segments.append((a, i)) }
-                prev = i
+                if let a = prev, a != i { let d = simd_distance(nodes[a], p); edges[a].append((i, d, w.id)); edges[i].append((a, d, w.id)); segments.append((a, i, w.id)) }
+                prev = i; line[w.id, default: []].append(i)
             }
         }
         self.nodes = nodes; self.edges = edges; self.segments = segments
-        var spots: [(p: P2, a: Int, b: Int, way: Int)] = []
-        for w in ways where w.kind != .crossing && w.kind != .steps {
-            var next = 5.0, s = 0.0
-            for k in 1..<w.points.count {
-                let a = w.points[k - 1], b = w.points[k], d = simd_distance(a, b)
-                while next < s + d { spots.append((a + (b - a) * ((next - s) / d), index[w.nodes[k - 1]]!, index[w.nodes[k]]!, w.id)); next += 20 }
-                s += d
-            }
-        }
-        self.spots = spots
+        self.line = line; node = Dictionary(nodes.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let calm = Set(playable.map(\.id)); crossroads = nodes.indices.filter { n in Set(edges[n].filter { calm.contains($0.way) }.map(\.to)).count > 2 }.map { nodes[$0] }
         var links: [Int: [(way: Int, index: Int)]] = [:]
         for (i, w) in self.ways.enumerated() { for (k, n) in w.nodes.enumerated() { links[n, default: []].append((i, k)) } }
         self.links = links
@@ -151,10 +142,6 @@ public struct Reach: Sendable {
     }
     /// Метры по дорожкам, `nil`, если дойти нельзя.
     public func distance(to p: P2) -> Double? { end(p)?.d }
-    func distance(to s: (p: P2, a: Int, b: Int, way: Int)) -> Double? {
-        let d = min(dist[s.a] + simd_distance(net.nodes[s.a], s.p), dist[s.b] + simd_distance(net.nodes[s.b], s.p))
-        return d.isFinite ? d : nil
-    }
     public func route(to p: P2) -> [P2] {
         guard let h = home, let e = end(p) else { return [] }
         var back = [p, e.q], n = e.node ?? -1

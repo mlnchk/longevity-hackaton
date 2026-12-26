@@ -1,7 +1,7 @@
 import Core
 import SwiftUI
 
-/// Настройки для проверки на месте: шаг арок, соло и реплики без бега, голос. Всё действует сразу.
+/// Настройки для проверки на месте: шаг арок, нарастание с дропом и реплики без бега, голос. Всё действует сразу.
 /// Открывается долгим нажатием на метры или на заголовок главного экрана.
 struct DevMenu: View {
     @Environment(RunModel.self) private var m
@@ -11,10 +11,10 @@ struct DevMenu: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(spacing: 0) {
                     Row("Arch spacing", "\(Int(m.spacing)) m")
-                    Slider(value: $m.spacing, in: Run.spacings, step: 5).accessibilityLabel("Arch spacing").accessibilityValue("\(Int(m.spacing)) metres")
+                    Slider(value: $m.spacing, in: Run.spacings, step: 10).accessibilityLabel("Arch spacing").accessibilityValue("\(Int(m.spacing)) metres")
                 }
                 VStack(alignment: .leading, spacing: Gap.small) {
-                    HStack(spacing: Gap.tight) { play("Solo", .white) { m.stage() }; play("Rare", rareTint) { m.stage(rare: true) } }
+                    HStack(spacing: Gap.tight) { play("Build-up", .white) { m.buildUp() } }
                     HStack(spacing: Gap.tight) { play("Fork", .white) { m.voice.now(.fork) }; play("Distance", .white) { m.voice.now(.distance) }; play("Talk check", .white) { m.voice.now(.ask) } }.disabled(!m.voice.on).opacity(m.voice.on ? 1 : 0.5)
                     if let v = m.voice.verdict { Text(v).font(.system(size: 14, weight: .medium, design: .monospaced)).foregroundStyle(quiet).fixedSize(horizontal: false, vertical: true) }
                     if m.phase != .running { Text("Start a run to hear these.").font(.text(15, .medium)).foregroundStyle(quiet) }

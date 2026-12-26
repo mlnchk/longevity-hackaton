@@ -71,12 +71,11 @@ struct HomeView: View {
 struct TargetCard: View {
     @Environment(RunModel.self) private var m
     var body: some View {
-        let _ = m.seconds
         if let t = m.target {
             HStack(spacing: 14) {
-                Image(systemName: icon(t)).font(.text(24, .bold)).foregroundStyle(night).frame(width: 52, height: 52).background(tint(t), in: .circle)
+                Image(systemName: "music.note").font(.text(24, .bold)).foregroundStyle(night).frame(width: 52, height: 52).background(t.gate.genre.color, in: .circle)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title(t)).font(.text(19, .heavy))
+                    Text(t.gate.genre.title).font(.text(19, .heavy))
                     Text(gives(t)).font(.text(15, .medium)).fixedSize(horizontal: false, vertical: true)
                     Text("\(km(t.distance)), \(minutes(t.distance)) of running").font(.text(17, .bold)).foregroundStyle(quiet)
                 }
@@ -85,13 +84,7 @@ struct TargetCard: View {
             }.foregroundStyle(.white).padding(.leading, 14).padding(.vertical, 12).background(night, in: .rect(cornerRadius: 24))
         }
     }
-    private func icon(_ t: RunModel.Target) -> String { t.gate.isRare ? "sparkles" : "music.note" }
-    private func tint(_ t: RunModel.Target) -> Color { t.gate.isRare ? rareTint : t.gate.genre.color }
-    private func title(_ t: RunModel.Target) -> String { t.gate.isRare ? "Rare \(t.gate.genre.title)" : t.gate.genre.title }
-    private func gives(_ t: RunModel.Target) -> String {
-        if let r = m.targetRare { return "A long solo and the brightest theme. Gone in \(countdown(r.expires - (m.run?.elapsed ?? 0)))" }
-        return t.gate.genre == m.genre ? "Run through it for a solo" : "Run through it to switch genre"
-    }
+    private func gives(_ t: RunModel.Target) -> String { t.gate.genre == m.genre ? "Run through it for the drop and a new theme" : "Run through it to switch genre" }
     private func minutes(_ d: Double) -> String { let s = d / beginnerPace; return s < 60 ? "under a minute" : "\(Int((s / 60).rounded())) min" }
 }
 struct Big: ButtonStyle {

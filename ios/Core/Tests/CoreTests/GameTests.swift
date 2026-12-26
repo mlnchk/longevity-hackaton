@@ -30,36 +30,6 @@ let routes: [String: [P2]] = [
 ]
 let step = 0.25
 
-@Test(arguments: routes.keys.sorted(), [UInt64(1), 2, 3]) func beginnerCanMakeItToEveryRareGateOnTheMap(route: String, seed: UInt64) throws {
-    let n = try park(); var me = Runner(n, through: routes[route]!), run = Run(network: n, seed: seed, start: me.position, home: .funk), seen: [Int: Rare] = [:], missed: [Int: Double] = [:]; let start = n.reach(from: run.start)
-    // Бежим своим маршрутом. Если по пути нота не попалась, она просто исчезает.
-    while run.elapsed < 27 * 60 {
-        me.advance(beginnerPace * step); let was = Set(run.rares.map(\.id)), got = run.move(to: me.position, dt: step)
-        // Во второй половине арка не уводит от старта дальше пяти минут бега.
-        for r in run.rares where !was.contains(r.id) && r.born >= Run.turnBack { #expect(try #require(start.distance(to: r.position)) < max(Run.rareReach, start.distance(to: me.position) ?? 0)) }
-        for r in run.visibleRares where seen[r.id] == nil {
-            seen[r.id] = r
-            let life = (r.expires - r.born) / 60; #expect((8...12).contains(life))
-            // Настоящая проверка: свернуть к ноте прямо сейчас и добежать в темпе новичка.
-            var detour = Runner(n, past: r.position, from: me.position), chase = run, caught = false, t = 0.0
-            while t < 5 * 60, !caught { detour.advance(min(beginnerPace * step, detour.length - detour.at)); t += step; caught = chase.move(to: detour.position, dt: step).contains { $0.id == r.id } }
-            #expect(caught, "не успел за 5 минут, метров \(r.distance)")
-        }
-        for id in was.subtracting(run.rares.map(\.id)) where !got.contains(where: { $0.id == id }) { missed[id] = run.elapsed }
-    }
-    let list = seen.values.sorted { $0.born < $1.born }
-    print(route, seed, list.map { "\(Int($0.born / 60)) мин, \(Int($0.distance)) м, до старта \(Int(start.distance(to: $0.position) ?? -1)) м" }.joined(separator: "; "), "пропущено \(missed.count)")
-    #expect((3...5).contains(list.count))
-}
-
-@Test func missingARareGateCostsNothing() throws {
-    let n = try park(); var run = Run(network: n, seed: 1, start: P2(45, -60), home: .funk); let p = n.reach(from: P2(45, -60)).route(to: P2(284, 100))[0]
-    while run.rares.isEmpty { _ = run.move(to: p, dt: step) }
-    let id = run.rares[0].id, passed = run.passed.count
-    while run.rares.contains(where: { $0.id == id }) { _ = run.move(to: p, dt: step) }
-    #expect(run.elapsed < 14 * 60); #expect(run.passed.count == passed)
-}
-
 @Test func walkingCalmsTheTrackAndOnlyStoppingFadesIt() {
     var d = Drive()
     func go(_ speed: Double, _ cadence: Double, _ sec: Double) { for _ in 0..<Int(sec / 0.1) { d.update(speed: speed, cadence: cadence, dt: 0.1) } }
@@ -103,51 +73,38 @@ let oldCity = GeoPoint(lat: 18.7880, lon: 98.9930)
 func block() throws -> PathNetwork {
     try PathNetwork(json: Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "chiangmai-old-city.json")), origin: oldCity)
 }
-@Test func cityBlockHasGatesAroundEveryDoorstep() throws {
-    let n = try block()
-    var first: [Double] = [], around: [Int] = []
-    for w in n.playable where simd_length(w.points[0]) < 200 {
-        let start = w.points[0], run = Run(network: n, seed: 1, start: start, home: .funk)
-        first.append(run.near(start, radius: 150).map { simd_distance($0.position, start) }.min() ?? 999); around.append(run.near(start, radius: 150).count)
-        // Ни одних ворот на проезжей части крупной дороги.
-        for p in run.gates.values { #expect((n.nearest(p.position, in: n.majors, within: 5) == nil) || n.nearest(p.position, in: n.ways.filter { $0.kind == .path }, within: 1) != nil) }
-    }
-    first.sort(); around.sort()
-    print("квартал: до первых ворот медиана \(first[first.count / 2]) м, максимум \(first.last!); ворот в 150 м минимум \(around[0]), медиана \(around[around.count / 2])")
-    #expect(first[first.count / 2] < 31); #expect(first.last! < 45); #expect(around[0] >= 8)
-}
-@Test func startOnATertiaryLanePutsGatesOnThatLane() throws {
+@Test func startOnATertiaryLanePutsAnArchOnThatLane() throws {
     let n = try block(), lanes = n.ways.filter { $0.kind == .tertiary }
     var far: [Double] = []
     for w in lanes where w.length > 60 {
         // Берём точку улицы внутри загруженного круга.
         guard let start = stride(from: 20.0, to: w.length - 20, by: 20).map({ Run.point(w.points, at: $0) }).first(where: { simd_length($0) < 300 }) else { continue }
         let run = Run(network: n, seed: 1, start: start, home: .funk)
-        far.append(run.near(start, radius: 100).filter { n.nearest($0.position, in: lanes, within: 12) != nil }.map { simd_distance($0.position, start) }.min() ?? 999)
+        far.append(run.gates.values.filter { n.nearest($0.position, in: lanes, within: 12) != nil }.map { simd_distance($0.position, start) }.min() ?? 999)
     }
-    print("старт на tertiary: \(far.count) мест, до ворот на этой же улице", far.map { Int($0) })
-    #expect(far.count > 2); #expect(far.allSatisfy { $0 < 45 })
+    print("старт на tertiary: \(far.count) мест, до арки на этой же улице", far.map { Int($0) })
+    #expect(far.count > 2); #expect(far.filter { $0 < 160 }.count * 3 >= far.count * 2)
 }
 @Test func pathsArrivingMidRunKeepEverythingCollected() throws {
     let n = try park(); var me = Runner(n, through: routes["Ang Kaew"]!), run = Run(network: .empty(origin: origin), seed: 1, start: me.position, home: .funk)
     while run.elapsed < 5 * 60 { me.advance(beginnerPace * step); _ = run.move(to: me.position, dt: step) }
-    let score = run.passed.count, distance = run.distance; #expect(score > 8)
+    let score = run.passed.count, distance = run.distance; #expect(score >= 2)
     run.adopt(n); #expect(run.passed.count == score); #expect(run.distance == distance)
     while run.elapsed < 10 * 60 { me.advance(beginnerPace * step); _ = run.move(to: me.position, dt: step) }
-    #expect(run.passed.count > score + 8); #expect(!run.visibleRares.isEmpty || !run.rares.isEmpty)
+    #expect(run.passed.count >= score + 1)
 }
 @Test func gatesNeverStandOnABigRoadEvenWithoutPaths() throws {
     // Есть только шоссе, бегун бежит по его краю.
     let json = #"{"elements":[{"type":"way","id":1,"tags":{"highway":"primary"},"nodes":[1,2],"geometry":[{"lat":18.8054,"lon":98.93},{"lat":18.8054,"lon":98.97}]}]}"#
     var run = Run(network: try PathNetwork(json: Data(json.utf8), origin: origin), seed: 1, start: P2(0, 9), home: .funk), p = P2(0, 9)
     while run.elapsed < 5 * 60 { p.x += beginnerPace * step; _ = run.move(to: p, dt: step); #expect(run.gates.values.allSatisfy { abs($0.position.y) > 11 }) }
-    #expect(run.passed.count > 7)
+    #expect(run.passed.count == 2)
 }
 @Test func indoorsWithoutGPSStepsKeepTheTrackGoing() {
     var t = GroundTrack(at: .zero), run = Run(network: .empty(origin: origin), seed: 1, start: .zero, home: .funk)
     // Дом: точки грубые и прыгают, шагомер работает.
-    for i in 0..<(3 * 60 * 10) { if i % 30 == 0 { t.fix(P2(i % 60 == 0 ? 12 : -9, 6), accuracy: 40, speed: nil, course: nil, network: nil) }; t.advance(0.1, cadence: 110); _ = run.move(to: t.position, dt: 0.1) }
-    #expect(run.passed.count >= 3); let d = run.distance
+    for i in 0..<(5 * 60 * 10) { if i % 30 == 0 { t.fix(P2(i % 60 == 0 ? 12 : -9, 6), accuracy: 40, speed: nil, course: nil, network: nil) }; t.advance(0.1, cadence: 110); _ = run.move(to: t.position, dt: 0.1) }
+    #expect(run.passed.count >= 1); let d = run.distance
     for _ in 0..<300 { t.advance(0.1, cadence: 0); _ = run.move(to: t.position, dt: 0.1) }
     #expect(run.distance - d < 15, "встал, и метры не бегут")
 }
@@ -168,7 +125,7 @@ func block() throws -> PathNetwork {
 // MARK: ворота и развилки
 
 @Test func gatesStandAcrossTheRoadAndOnlyRunningThroughCounts() throws {
-    let n = try park(), run = Run(network: n, seed: 1, start: P2(45, -60), home: .funk), g = try #require(run.near(P2(284, 150), radius: 80).first), u = P2(cos(g.direction), sin(g.direction)), side = P2(-u.y, u.x)
+    let n = try park(), run = Run(network: n, seed: 1, start: P2(45, -60), home: .funk), g = try #require(run.gates.values.min { $0.id < $1.id }), u = P2(cos(g.direction), sin(g.direction)), side = P2(-u.y, u.x)
     #expect(abs(sin(angleDiff(g.direction, try #require(n.nearest(g.position, in: n.playable, within: 1)).direction))) < 0.1)
     func pass(from a: P2, to b: P2) -> Bool { var r = run; for k in 0...60 { if r.move(to: a + (b - a) * (Double(k) / 60), dt: 0.1).contains(where: { $0.id == g.id }) { return true } }; return false }
     #expect(pass(from: g.position - u * 8, to: g.position + u * 8)); #expect(pass(from: g.position + u * 8, to: g.position - u * 8), "в обратную сторону")

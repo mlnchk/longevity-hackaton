@@ -28,8 +28,8 @@ import UIKit
     private(set) var music: StemPlayer.Now?
     /// Как бегун движется: стоит, идёт, бежит, насколько резко.
     private(set) var movement = Movement()
-    /// Ближайшая арка впереди и сколько до неё.
-    private(set) var ahead: (gate: Gate, distance: Double)?
+    /// Арка, к которой бегун бежит, и метры до неё по дороге.
+    private(set) var ahead: Ahead?
     /// Развилка впереди, на которой пора выбирать дорогу.
     @ObservationIgnored private(set) var fork: Fork?
     /// Жанр, который звучит: выбранный или последней пройденной арки.
@@ -97,7 +97,12 @@ import UIKit
     @ObservationIgnored private var meter = MovementMeter()
     /// Кто солировал и что звучало в прошлый раз: об изменении говорит надпись.
     @ObservationIgnored private var heard: (lead: String?, genre: Genre?) = (nil, nil)
+    /// Нарастание и дроп из дев-меню: когда начались и какого жанра арка.
+    @ObservationIgnored private var rehearsal: (at: Double, genre: Genre)?
     @ObservationIgnored private var staged = 0
+    /// Скорость для секунд до арки: сглажена, чтобы нарастание не дёргалось вместе с GPS.
+    @ObservationIgnored private var pace = (speed: 0.0, told: -10.0)
+    @ObservationIgnored private var layout = 0
     @ObservationIgnored private var shook: Double?
     @ObservationIgnored private var recorder: Recorder?
     @ObservationIgnored private var lastMark = 0.0
@@ -116,7 +121,6 @@ import UIKit
     @ObservationIgnored private var lastUI = 0.0
     @ObservationIgnored private var lastAR = -10.0
     @ObservationIgnored private var steps = (cadence: 0.0, at: -100.0)
-    @ObservationIgnored private var knownRares: Set<Int> = []
     @ObservationIgnored private var warp = 1
     @ObservationIgnored private var routedAt = 0.0
     @ObservationIgnored private var timer: Timer?
@@ -329,7 +333,7 @@ import UIKit
     }
     private func begin() {
         aligner = Aligner(); meter = MovementMeter(); movement = Movement(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; shook = nil; simulate()
-        target = nil; seconds = 0; speed = 0; knownRares = []; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
+        target = nil; seconds = 0; speed = 0; rehearsal = nil; pace = (0, -10); playback = nil; warp = 1; lastMark = 0; lastKeep = 0
         // Дорога под ногами и музыка начинают с одного жанра, где бы бегун ни стоял.
         genre = genres.first; run?.pick(genres, under: genre); mapVersion += 1
         player = StemPlayer(genre: genre, seed: seed); music = player?.now; heard = (nil, genre); noted = (-10, ""); ahead = nil; fork = nil
@@ -351,7 +355,7 @@ import UIKit
                 if idle > (self.canSee && self.lens == .live ? 0.1 : UIApplication.shared.applicationState == .active ? 0.01 : 0.06) { self.step() }
             }
         }
-        say(player == nil ? "No tracks in this build, running without music" : !canSee ? "No camera, playing on the map" : network.playable.isEmpty ? "Go! Arches will pop up ahead" : "Run through an arch")
+        say(player == nil ? "No tracks in this build, running without music" : !canSee ? "No camera, playing on the map" : network.playable.isEmpty ? "Go! Arches will pop up ahead" : run?.ahead.map { "First arch in \(Int($0.distance)) m" } ?? "Run through an arch")
     }
     func finish() {
         timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
@@ -439,7 +443,8 @@ import UIKit
             music = player?.now; movement = meter.movement; noteMusic()
             listen(); watchCamera(); talk()
             fork = run?.fork(ahead: here, look: look)
-            ahead = nearest().map { ($0, simd_distance($0.position, here)) }
+            ahead = run?.ahead
+            if let l = run?.layout, l != layout { layout = l; mapVersion += 1 }
         }
     }
     private func tick(_ dt: Double) {
@@ -456,7 +461,7 @@ import UIKit
         let v = track.speed
         meter.update(speed: v, cadence: cadence, dt: dt); player?.move(meter.movement)
         for g in run?.move(to: here, dt: dt) ?? [] { passed(g) }
-        for r in run?.visibleRares ?? [] where !knownRares.contains(r.number) { knownRares.insert(r.number); say("Rare arch nearby") }
+        pace.speed += (v - pace.speed) * (1 - exp(-dt / 2)); approach()
     }
     /// Строка в журнал: состояние музыки, темп, откуда он взят и кто солирует. Когда что-то сменилось и каждые 5 секунд.
     private func noteMusic() {
@@ -464,6 +469,17 @@ import UIKit
         let s = "\(n.state) \(meter.source.rawValue) \(n.genre) \(n.lead ?? "-")"
         guard s != noted.line || clock - noted.at > 5 else { return }
         noted = (clock, s); recorder?.note("music \(s) cadence \(Int(movement.cadence)) energy \(String(format: "%.2f", movement.energy))")
+    }
+    /// Четыре раза в секунду говорит плееру, через сколько секунд арка. Стоит или свернул - арки впереди нет.
+    private func approach() {
+        guard clock - pace.told > 0.25 else { return }
+        pace.told = clock
+        if let r = rehearsal {
+            let left = 12 - (clock - r.at); player?.approach(max(0, left), genre: r.genre); guard left <= 0 else { return }
+            rehearsal = nil; staged += 1; run?.genre = r.genre; hit(id: -1_000_000 - staged, r.genre); return
+        }
+        let a = run?.ahead.flatMap { $0.closing && pace.speed > 0.6 ? $0 : nil }
+        player?.approach(a.map { $0.distance / pace.speed }, genre: a?.gate.genre)
     }
     /// Говорит, кто вышел солировать и какой жанр вступил.
     private func listen() {
@@ -477,7 +493,7 @@ import UIKit
         guard let run else { return }
         if clock - crossing.at > 0.5 { crossing = (clock, run.crossing()) }
         voice.step(.init(time: clock, distance: run.distance, speed: track.speed, gait: movement.gait, cadence: movement.cadence, even: movement.trend == .even, genre: run.genre,
-                         busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next))
+                         busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next, arch: run.ahead.flatMap { $0.closing ? .init(id: $0.gate.id, distance: $0.distance) : nil }))
     }
 
     // MARK: дев-меню
@@ -485,15 +501,12 @@ import UIKit
     /// Кнопка темпа. Нажали на выбранную - снова слушаем датчики.
     func pace(_ c: Double) { let off = simulated && cadence == c; cadence = c; simulated = !off; UISelectionFeedbackGenerator().selectionChanged() }
     private func simulate() { meter.simulate(cadence: simulated ? cadence : nil, broken: broken) }
-    /// То же, что пробежать арку своего жанра, только стоя на месте.
-    func stage(rare: Bool = false) {
-        guard phase == .running else { return }
-        staged += 1; hit(id: -1_000_000 - staged, genre, rare: rare)
-    }
+    /// Нарастание и дроп, как перед настоящей аркой, только стоя на месте.
+    func buildUp() { guard phase == .running, rehearsal == nil else { return }; rehearsal = (clock, ahead?.gate.genre ?? genre) }
 
     /// Нажали на ворота: строим к ним путь по дорожкам. `nil` снимает выбор.
     func select(_ g: Gate?) {
-        guard let g, let run, run.gates[g.id] != nil || run.visibleRares.contains(where: { $0.id == g.id }) else { target = nil; return }
+        guard let g, let run, run.gates[g.id] != nil else { target = nil; return }
         let way = network.reach(from: here), straight = simd_distance(here, g.position)
         // Ворота свободного режима стоят вне дорожек, к ним ведём напрямик.
         if let d = way.distance(to: g.position), d < straight * 4 + 60 { target = Target(gate: g, route: way.route(to: g.position), distance: d) }
@@ -501,15 +514,13 @@ import UIKit
         routedAt = clock
     }
     private func findHint() -> String? {
-        let near = nearest(), d = near.map { simd_distance($0.position, here) }
         if canSee, lens == .live, panel.level != .top {
             if clock - lastAR > 1 { return trackingIssue ?? "Starting the camera. Point it at the road ahead" }
-            guard let d else { return empty }
-            if d > WorldScene.sight { return "Nearest arch is \(Int(d)) m away, check the map" }
-            if let a = accuracy, a > 25 { return "GPS is off by \(Int(a)) m, arches may stand beside the road" }
+            guard let d = ahead?.distance else { return empty }
+            if d < 60, let a = accuracy, a > 25 { return "GPS is off by \(Int(a)) m, arches may stand beside the road" }
             return nil
         }
-        return near == nil ? empty : nil
+        return ahead == nil ? empty : nil
     }
     /// Ворот вокруг нет совсем: причина и что делать.
     private var empty: String {
@@ -523,22 +534,17 @@ import UIKit
         }
         return why + ". Just run, arches will pop up ahead"
     }
-    /// Редкие ворота, если выбраны они.
-    var targetRare: Rare? { run?.visibleRares.first { $0.id == target?.gate.id } }
     /// Фаза доли 0...1 для анимации.
     func beat() -> Double { phase == .running ? player?.now?.phase ?? 1 : 1 }
-    private func passed(_ g: Gate) { hit(id: g.id, g.genre, rare: g.isRare); onPass?(g) }
-    private func hit(id: Int, _ g: Genre, rare: Bool) {
-        player?.arch(id: id, genre: g, rare: rare); genre = g; if rare { say("Rare arch!") }
+    private func passed(_ g: Gate) { rehearsal = nil; hit(id: g.id, g.genre); onPass?(g) }
+    private func hit(id: Int, _ g: Genre) {
+        player?.arch(id: id, genre: g); genre = g
         flash = (flash.count + 1, g); UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
     }
     /// Бежим, а не идём. Панель принимает цвет жанра.
     var racing: Bool { movement.gait == .running }
     /// Угол до точки относительно взгляда, вправо положительный.
     func bearing(to p: P2) -> Double { let d = p - here; return angleDiff(look, atan2(d.y, d.x)) }
-    /// Ближайшие ворота, с предпочтением тех, что впереди.
-    func nearest() -> Gate? { run?.near(here, radius: 600).min { a, b in cost(a) < cost(b) } }
-    private func cost(_ p: Gate) -> Double { simd_distance(p.position, here) * (1.4 - 0.6 * cos(bearing(to: p.position))) }
     private func say(_ t: String) {
         toast = t; toastTask?.cancel()
         toastTask = Task { try? await Task.sleep(for: .seconds(2.5)); if !Task.isCancelled { toast = nil } }

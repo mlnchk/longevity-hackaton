@@ -79,7 +79,7 @@ struct NextGate: View {
     }
     private var gift: String {
         guard let g = m.ahead?.gate else { return "arches pop up ahead" }
-        return g.isRare ? "to a rare arch" : g.genre == m.genre ? "to your next solo" : "to \(g.genre.title)"
+        return g.genre == m.genre ? "to the next drop" : "to \(g.genre.title)"
     }
 }
 struct StopButton: View {

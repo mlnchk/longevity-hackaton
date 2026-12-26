@@ -8,7 +8,9 @@ public enum Side: String, Sendable, CaseIterable { case left, straight, right }
 public struct Crossing: Sendable, Equatable {
     public struct Exit: Sendable, Equatable {
         public let side: Side, genre: Genre, rare: Bool
-        public init(_ side: Side, _ genre: Genre, rare: Bool = false) { self.side = side; self.genre = genre; self.rare = rare }
+        /// Метры от развилки до арки, если свернуть сюда.
+        public let distance: Double
+        public init(_ side: Side, _ genre: Genre, rare: Bool = false, distance: Double = 0) { self.side = side; self.genre = genre; self.rare = rare; self.distance = distance }
     }
     public let id: Int
     /// Метры до неё по дороге.
@@ -52,16 +54,16 @@ extension Run {
 
     /// Выходы с арками, по одному на сторону.
     private func sides(_ ways: [(road: Road, turn: Double)]) -> [Crossing.Exit] {
-        var found: [(turn: Double, genre: Genre, rare: Bool, far: Double)] = []
-        for w in ways { if let g = first(on: w.road) { found.append((w.turn, g.genre, g.rare, g.far)) } }
+        var found: [(turn: Double, genre: Genre, far: Double)] = []
+        for w in ways { if w.road.points.count > 1, let g = arch(leaving: w.road.points[0], via: w.road.points[1]) { found.append((w.turn, g.gate.genre, g.distance)) } }
         // Тротуар и улица рядом - один выход: слышна та арка, что ближе.
-        var out: [(turn: Double, genre: Genre, rare: Bool, far: Double)] = []
+        var out: [(turn: Double, genre: Genre, far: Double)] = []
         for f in found.sorted(by: { $0.far < $1.far }) where !out.contains(where: { abs(angleDiff($0.turn, f.turn)) < 0.5 }) { out.append(f) }
         // Прямо может быть только одна дорога: у вилки буквой Y есть левая и правая.
         let near = out.filter { abs($0.turn) < 0.6 }, ahead = near.count == 1 ? near[0].turn : near.first { x in abs(x.turn) < 0.2 && near.allSatisfy { $0.turn == x.turn || abs($0.turn) > 0.4 } }?.turn
-        let named = out.map { Crossing.Exit($0.turn == ahead ? .straight : $0.turn > 0 ? .left : .right, $0.genre, rare: $0.rare) }
+        let named = out.map { Crossing.Exit($0.turn == ahead ? .straight : $0.turn > 0 ? .left : .right, $0.genre, distance: $0.far) }
         // Два разных поворота налево словом «left» не различить: про такую сторону молчим.
-        return Side.allCases.compactMap { s in let all = named.filter { $0.side == s }; return all.dropFirst().allSatisfy { $0 == all[0] } ? all.first : nil }
+        return Side.allCases.compactMap { s in let all = named.filter { $0.side == s }; return all.dropFirst().allSatisfy { $0.genre == all[0].genre } ? all.first : nil }
     }
     /// Арки на этом куске дороги по порядку. Арка соседнего тротуара тоже считается: пробежать мимо неё нельзя.
     private func arches(on road: Road) -> [(gate: Gate, far: Double)] {
@@ -69,22 +71,6 @@ extension Run {
             guard let (far, off, dir) = road.place(g.position), off < g.width / 2 + 3, abs(cos(angleDiff(dir, g.direction))) > 0.85 else { return nil }
             return (g, far)
         }.sorted { $0.far < $1.far }
-    }
-    /// Первая арка на выходе. Редкая важнее, если стоит до следующего перекрёстка.
-    private func first(on road: Road) -> (genre: Genre, rare: Bool, far: Double)? {
-        var path = road, before = 0.0, met: (genre: Genre, rare: Bool, far: Double)?
-        for hop in 0..<4 {
-            let on = arches(on: path).filter { $0.far > 2 || hop > 0 }
-            if let r = on.first(where: { $0.gate.isRare }) { return (r.gate.genre, true, before + r.far) }
-            if met == nil, let g = on.first { met = (g.gate.genre, false, before + g.far) }
-            before += path.length
-            // На коротком куске между перекрёстками арки может не быть: заглядываем за него.
-            guard met == nil, before < 60, let end = path.points.last else { break }
-            let into = path.into
-            guard let next = network.leaving(end, except: path.source).min(by: { abs(angleDiff($0.out, into)) < abs(angleDiff($1.out, into)) }), abs(angleDiff(next.out, into)) < 1 else { break }
-            path = next
-        }
-        return met
     }
 }
 
