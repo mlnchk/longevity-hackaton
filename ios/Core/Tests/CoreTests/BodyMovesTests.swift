@@ -12,7 +12,7 @@ func watch(_ moves: [Rehearsal.Move], bias: Double = 0.006, seed: UInt64 = 1) ->
 /// Чем чаще шаг, тем он резче: от ленивого шарканья до бега на месте.
 @Test(arguments: [(80.0, 0.12), (80, 0.25), (100, 0.12), (100, 0.35), (125, 0.12), (125, 0.45), (150, 0.2), (150, 0.7), (175, 0.25), (175, 1)]) func steppingInPlaceGivesItsCadenceAndNoSquats(cadence: Double, power: Double) {
     let r = watch([.still(1), .steps(12, cadence: cadence, power: power), .still(1)])
-    #expect(abs(r.steps.cadence - cadence) < cadence * 0.05); #expect(abs(Double(r.steps.count) - cadence / 5) <= 2)
+    #expect(abs(r.steps.cadence - cadence) < cadence * 0.03); #expect(abs(Double(r.steps.count) - cadence / 5) <= 2)
     #expect(r.steps.walked > 10); #expect(r.squats.count == 0); #expect(r.turn.progress < 0.1)
 }
 @Test(arguments: [1.3, 2, 3], [0.28, 0.4, 0.55]) func eachSquatCountsOnce(seconds: Double, depth: Double) {

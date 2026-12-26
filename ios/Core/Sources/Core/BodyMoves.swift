@@ -45,15 +45,20 @@ public struct StepCounter: Sendable {
         guard armed, v > max(0.05, strength * 0.4), s.t - last > max(0.28, cadence > 0 ? 36 / cadence : 0) else { return false }
         armed = false; count += 1
         let gap = s.t - last; last = s.t
-        if gap > 1.2 { gaps = []; cadence = 0 } else { gaps = (gaps + [gap]).suffix(10); if gaps.count >= 4 { cadence = 60 / gaps.sorted()[gaps.count / 2] } }
+        if gap > 1.2 { gaps = []; cadence = 0 } else { gaps = (gaps + [gap]).suffix(10); if gaps.count >= 4 { cadence = 60 / middle(gaps) } }
         return true
     }
     /// Шаг, отстуканный пальцем по экрану.
     public mutating func tap(at t: Double) {
         count += 1; let gap = t - last; last = t
-        if gap > 1.2 { gaps = []; cadence = 0 } else if gap > 0.2 { gaps = (gaps + [gap]).suffix(10); if gaps.count >= 4 { cadence = 60 / gaps.sorted()[gaps.count / 2] } }
+        // Датчиков нет: время шагов считаем сами.
+        if t - (before ?? -10) > 0.5, gap <= 1.2 { walked += gap }
+        if gap > 1.2 { gaps = []; cadence = 0 } else if gap > 0.2 { gaps = (gaps + [gap]).suffix(10); if gaps.count >= 4 { cadence = 60 / middle(gaps) } }
     }
 }
+
+/// Среднее без крайних: левая и правая нога бьют не поровну, а случайный пропуск не должен сбить темп.
+private func middle(_ v: [Double]) -> Double { let s = v.sorted().dropFirst(v.count / 4).dropLast(v.count / 4); return s.reduce(0, +) / Double(s.count) }
 
 /// Приседания: телефон опустился на десятки сантиметров и вернулся. Шаг качает его только на несколько.
 public struct SquatCounter: Sendable {
