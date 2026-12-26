@@ -1,10 +1,13 @@
 import Foundation
 
 /// Что Саманта говорит на бегу и когда. Без звука и экрана: на вход события пробежки, на выход реплика.
-/// Важность: ответ после вопроса, развилка, дистанция, разговорный темп, остальное.
+/// Важность: ответ после вопроса, развилка, арка впереди, дистанция, разговорный темп, остальное.
+/// Перед самой аркой и сразу после неё молчит совсем: там говорит музыка.
 /// Очереди нет: реплика, которой не нашлось места вовремя, выбрасывается.
 public struct RunTalk: Sendable {
-    public enum Kind: String, Sendable { case fork, distance, ask, answer, start, walk, back, joke, finish }
+    public enum Kind: String, Sendable { case fork, arch, drop, distance, ask, answer, start, walk, back, joke, finish }
+    /// Арка, к которой бегут: номер и метры до неё по дороге.
+    public struct Ahead: Sendable, Equatable { public let id: Int, distance: Double; public init(id: Int, distance: Double) { self.id = id; self.distance = distance } }
     /// Одна или две записи подряд: «Left, funk.» «Right, garage rock.»
     public struct Line: Sendable, Equatable { public let kind: Kind, remarks: [Remark]; public var ids: [String] { remarks.map(\.id) } }
     public enum Act: Sendable, Equatable {
@@ -30,12 +33,15 @@ public struct RunTalk: Sendable {
         /// Саманта сейчас говорит или слушает.
         public var speaking: Bool
         public var crossing: Crossing?
-        public init(time: Double, distance: Double, speed: Double, gait: Drive.Gait = .running, cadence: Double = 160, even: Bool = true, genre: Genre = .funk, busy: Bool = false, speaking: Bool = false, crossing: Crossing? = nil) {
-            self.time = time; self.distance = distance; self.speed = speed; self.gait = gait; self.cadence = cadence; self.even = even; self.genre = genre; self.busy = busy; self.speaking = speaking; self.crossing = crossing
+        /// `nil`: впереди арки нет или бегун от неё свернул.
+        public var arch: Ahead?
+        public init(time: Double, distance: Double, speed: Double, gait: Drive.Gait = .running, cadence: Double = 160, even: Bool = true, genre: Genre = .funk, busy: Bool = false, speaking: Bool = false, crossing: Crossing? = nil, arch: Ahead? = nil) {
+            self.time = time; self.distance = distance; self.speed = speed; self.gait = gait; self.cadence = cadence; self.even = even; self.genre = genre; self.busy = busy; self.speaking = speaking; self.crossing = crossing; self.arch = arch
         }
     }
 
     /// Секунды между репликами, между развилками, между шутками и между вопросами.
+    /// Дистанцию, развилки и арки пауза между репликами не считает: они привязаны к месту.
     static let gap = 120.0, forkGap = 75.0, jokeGap = 480.0, askGap = 480.0
     /// Сколько вопросов за пробежку и сколько ровного бега до первого.
     static let asks = 2, steady = 180.0
@@ -43,6 +49,15 @@ public struct RunTalk: Sendable {
     static let fresh = 35.0
     /// Одно соло короче. Если музыка занята дольше, соло идут подряд и ждать нечего.
     static let chain = 30.0
+
+    /// Секунды тишины перед аркой и после неё: восемь тактов дропа при 160 ударах в минуту.
+    static let hush = 12.0, drop = 12.0
+    /// Про арки не чаще, чем раз в столько секунд: даже если арки стоят часто.
+    static let archGap = 45.0
+    /// Между двумя любыми репликами, кроме развилки и ответа. Иначе «километр» и «двести метров» слипаются.
+    static let breather = 12.0
+    /// Вопрос с ответом длится около 18 секунд, и потом ещё тишина перед аркой.
+    static let askRoom = 30.0
 
     /// Выключенный голос выключает и вопросы. Пропущенное потом не догоняет.
     public var voice = true
@@ -53,6 +68,8 @@ public struct RunTalk: Sendable {
     private var last = Moment(time: 0, distance: 0, speed: 0, gait: .standing)
     /// Когда закончилась последняя реплика, последняя кроме развилок и дистанции и последняя развилка.
     private var spokeAt = -1000.0, otherAt = -1000.0, forkAt = -1000.0, jokeAt = 0.0, speaking: Kind?
+    private var archAt = -1000.0, archSaid: (id: Int, far: Bool, near: Bool)?, farNext = true, archLines: [String: Int] = [:]
+    private var arches = 0, dropAt = -1000.0, praise = false
     private var passedFork: Int?, busySince: Double?
     private var mark = 0, split: (at: Double, moving: Double) = (0, 0), moving = 0.0, due: (ids: [String], at: Double)?
     private var running = 0.0, off = 0.0, resting = 0.0, back: Double?, walkDone = false
@@ -67,19 +84,31 @@ public struct RunTalk: Sendable {
         let dt = min(2, max(0, m.time - last.time)); follow(m, dt); last = m
         guard voice else { due = nil; waiting = false; breath = nil; speaking = nil; return nil }
         if m.speaking { return nil }
-        if let k = speaking { speaking = nil; spokeAt = m.time; if k == .fork { forkAt = m.time } else if k != .distance { otherAt = m.time } }
+        if let k = speaking { speaking = nil; spokeAt = m.time; if k == .fork { forkAt = m.time } else if k == .arch { archAt = m.time } else if k != .distance, k != .drop { otherAt = m.time } }
+        // Место музыки: нарастание перед аркой и дроп после неё.
+        if hushed(m) { return nil }
 
-        if let b = breath { breath = nil; waiting = false; if m.time - b.at < 6, let r = pick("talk-\(b.answer.rawValue)") { return say(.answer, [r]) } }
+        if let b = breath { breath = nil; waiting = false; if m.time - b.at < 6, fits(m), let r = pick("talk-\(b.answer.rawValue)") { return say(.answer, [r]) } }
         // Ждём ответа на вопрос: перебивать его нечем.
         if waiting { if m.time - spokeAt > 25 { waiting = false }; return nil }
         if let f = fork(m) { return f }
         // Скоро говорить про развилку: длинного не начинаем.
         let soon = m.crossing.map { $0.id != passedFork && $0.distance < 75 && m.time - forkAt > Self.forkGap - 12 && !worth($0, m.genre).isEmpty } ?? false
-        guard !soon, !m.busy || (busySince.map { m.time - $0 > Self.chain } ?? false) else { return nil }
-        if let d = due, m.time - spokeAt > 3 { due = nil; let all = d.ids.compactMap(find); if m.time - d.at < Self.fresh, !all.isEmpty { return say(.distance, all) } }
+        guard !soon else { return nil }
+        if let a = arch(m) { return a }
+        guard !m.busy || (busySince.map { m.time - $0 > Self.chain } ?? false) else { return nil }
+        if praise, m.time - spokeAt > 3 { praise = false; if due == nil, m.time - dropAt < Self.drop + 6, fits(m), let r = pick("drop") { return say(.drop, [r]) } }
+        // Реплика про арку вот-вот подойдёт: остальное подождёт. Километр ждёт недолго, иначе устареет.
+        if !started { return small(m) }
+        if archSoon(m), due.map({ m.time - $0.at < 10 }) ?? true { return nil }
+        if let d = due, m.time - spokeAt > Self.breather, fits(m) {
+            // Перед аркой тесно: километр скажет, темп пропустит.
+            due = nil; let all = d.ids.prefix(fits(m, d.ids.count) ? 2 : 1).compactMap(find); if m.time - d.at < Self.fresh, !all.isEmpty { return say(.distance, all) } }
         if let a = ask(m) { return a }
         return small(m)
     }
+    /// Пробежал арку: музыка сменилась, несколько секунд слышно только её. Хвалит примерно каждую третью, начиная с первой.
+    public mutating func passed() { dropAt = last.time; praise = arches % 3 == 0; arches += 1 }
     /// Что услышал микрофон после вопроса.
     public mutating func heard(_ b: Breath) { if waiting { breath = (b, last.time) } }
     /// Вопрос не прозвучал или микрофон не включился: ответа не будет.
@@ -98,7 +127,7 @@ public struct RunTalk: Sendable {
         switch k {
         case .fork:
             var exits = last.crossing.map { worth($0, last.genre) } ?? []
-            if exits.isEmpty { exits = [.init(.left, Genre.allCases.first { $0 != last.genre }!), .init(.right, last.genre, rare: true)] }
+            if exits.isEmpty { exits = zip([.left, .right], Genre.allCases.filter { $0 != last.genre }).map { .init($0, $1) } }
             passedFork = last.crossing?.id; return say(.fork, exits.compactMap(announce))
         case .distance:
             let k = min(20, max(1, Int(last.distance / 500))), pace = k % 2 == 0 ? ["pace-6-00"] : []
@@ -141,25 +170,57 @@ public struct RunTalk: Sendable {
         }
     }
 
+    // MARK: арки
+
+    private func eta(_ m: Moment) -> Double { m.arch.map { $0.distance / max(0.5, m.speed) } ?? .infinity }
+    private func hushed(_ m: Moment) -> Bool { m.time - dropAt < Self.drop || eta(m) < Self.hush }
+    /// Столько фраз успеет закончиться до тишины перед аркой. Самая длинная идёт около четырёх секунд.
+    private func fits(_ m: Moment, _ phrases: Int = 1) -> Bool { eta(m) > Self.hush + 4 * Double(phrases) }
+    private func done(_ a: Ahead) -> (far: Bool, near: Bool) { archSaid?.id == a.id ? (archSaid!.far, archSaid!.near) : (false, false) }
+    /// На бегу за 200 и за 100 метров подряд - уже навигатор, поэтому у одной арки говорит за 200, у следующей за 100.
+    private mutating func arch(_ m: Moment) -> Act? {
+        guard let a = m.arch, m.speed > 0.7, m.time - spokeAt > Self.breather, fits(m) else { return nil }
+        let was = done(a), far = (115...205).contains(a.distance) && !was.far && arches > 0, near = (85...105).contains(a.distance) && !was.near
+        guard far || near, m.time - archAt > Self.archGap, far ? farNext || m.gait != .running : !was.far || m.gait != .running else { return nil }
+        let tag = far ? "arch-200" : "arch-100"
+        // Их всего по две, поэтому не тратятся, а чередуются.
+        guard var r = left.filter({ $0.id.hasPrefix(tag) }).min(by: { archLines[$0.id, default: 0] < archLines[$1.id, default: 0] }) else { return nil }
+        archLines[r.id, default: 0] += 1
+        // Отметку 200 м заняла другая реплика или арка сразу стояла ближе: говорит, сколько осталось на самом деле.
+        if far, a.distance < 185 { let n = Int((a.distance / 10).rounded()) * 10; r = Remark(id: "arch-\(n)", tag: "arch", text: r.id.hasSuffix("1") ? "Next arch, \(n) meters." : "\(n) meters to the next one.") }
+        archSaid = (a.id, was.far || far, was.near || near); farNext = !far; return say(.arch, [r])
+    }
+    /// До реплики про арку меньше пятнадцати секунд.
+    private func archSoon(_ m: Moment) -> Bool {
+        guard let a = m.arch, m.speed > 0.7 else { return false }
+        let was = done(a), run = m.speed * 15
+        return m.time - archAt > Self.archGap - 15 && ((205...205 + run).contains(a.distance) && !was.far && arches > 0 && (farNext || m.gait != .running) || (105...105 + run).contains(a.distance) && !was.near && (!was.far || m.gait != .running))
+    }
+
     // MARK: развилки
 
-    /// О чём стоит сказать: только то, что меняет музыку. Редкая арка первой.
-    private func worth(_ c: Crossing, _ playing: Genre) -> [Crossing.Exit] { let g = c.arriving ?? playing; return Array(c.exits.filter { $0.rare || $0.genre != g }.sorted { $0.rare && !$1.rare }.prefix(2)) }
-    private func announce(_ e: Crossing.Exit) -> Remark? { find("fork-\(e.side.rawValue)-\(e.rare ? "rare" : e.genre.word)") }
+    /// О чём стоит сказать: только то, что меняет музыку. Во все стороны один жанр - выбирать не из чего.
+    private func worth(_ c: Crossing, _ playing: Genre) -> [Crossing.Exit] {
+        if c.exits.count > 1, Set(c.exits.map(\.genre)).count == 1 { return [] }
+        let g = c.arriving ?? playing; return Array(c.exits.filter { $0.genre != g }.prefix(2))
+    }
+    private func announce(_ e: Crossing.Exit) -> Remark? { find("fork-\(e.side.rawValue)-\(e.genre.word)") }
     private mutating func fork(_ m: Moment) -> Act? {
         guard let c = m.crossing, c.id != passedFork else { return nil }
+        // До развилки ещё арка: после неё всё переставится, и обещание стало бы ложным.
+        if let a = m.arch, a.distance < c.distance { return nil }
         // Восемь секунд до поворота. Ближе пяти уже поздно: реплика догнала бы его за поворотом.
         guard c.distance <= min(45, max(30, m.speed * 8)) else { return nil }
         guard c.distance >= max(12, m.speed * 5) else { passedFork = c.id; return nil }
         let all = worth(c, m.genre).compactMap(announce)
-        guard m.time - forkAt > Self.forkGap, m.speed > 0.7, !all.isEmpty else { return nil }
+        guard m.time - forkAt > Self.forkGap, m.speed > 0.7, fits(m, all.count), !all.isEmpty else { return nil }
         passedFork = c.id; return say(.fork, all)
     }
 
     // MARK: разговорный темп
 
     private mutating func ask(_ m: Moment) -> Act? {
-        guard microphone != .denied, asked.count < Self.asks, m.gait == .running, m.even, m.time - otherAt > Self.gap, m.time - spokeAt > 20 else { return nil }
+        guard microphone != .denied, asked.count < Self.asks, eta(m) > Self.askRoom, m.gait == .running, m.even, m.time - otherAt > Self.gap, m.time - spokeAt > 20 else { return nil }
         if let c = m.crossing, c.distance < 25 { return nil }
         if let a = asked.last { guard m.time - a.at > Self.askGap && running > Self.steady || faster > 90 else { return nil } } else { guard running > Self.steady else { return nil } }
         guard microphone == .allowed else { return .requestMicrophone }
@@ -175,12 +236,12 @@ public struct RunTalk: Sendable {
         if resting > 60, m.gait == .walking, !walkDone {
             if resting > 90 { walkDone = true } else if quiet(m), let r = pick("walk") { walkDone = true; return say(.walk, [r]) }
         }
-        guard quiet(m), m.gait == .running else { return nil }
+        guard quiet(m), fits(m), m.gait == .running else { return nil }
         if let b = back, m.time - b > 6 { back = nil; if let r = pick("back") { return say(.back, [r]) } }
         if m.time - jokeAt > Self.jokeGap, let r = pick("joke") { jokeAt = m.time; return say(.joke, [r]) }
         return nil
     }
-    private func quiet(_ m: Moment) -> Bool { m.time - spokeAt > Self.gap }
+    private func quiet(_ m: Moment) -> Bool { m.time - otherAt > Self.gap && m.time - spokeAt > 20 }
 
     // MARK: реплики
 

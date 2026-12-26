@@ -33,7 +33,7 @@ enum Say {
         case .orchestral: "Even buying milk is epic now."
         case .garageRock: "The guitar's a bit out of tune. Perfect."
         }
-        return Line(title: t.title, body: body + " You can switch it any time.")
+        return Line(title: t.title, body: body + " You can change it before any run.")
     }
 
     // 3. Поворот
@@ -46,16 +46,16 @@ enum Say {
     static let turnStuck = "Tight space? Drag the ring with your finger."
     static let turned = Line(title: "That's your neighborhood", body: "There are roads right outside. Any of them will do.")
     static let turnedBlind = Line(title: "Compass is set", body: "Roads will show up once GPS finds you.")
-    static let turnedDenied = Line(title: "Compass is set", body: "Arches will show up ahead of you, even without a map.")
+    static let turnedDenied = Line(title: "Compass is set", body: "An arch will show up ahead of you, even without a map.")
 
     // 4. На улицу
     static func out(_ distance: Int, _ side: String, knowsPace: Bool) -> Line {
         // Неразрывные пробелы: метры не отрываются от числа.
-        Line(title: "First arch: \(distance)\u{A0}m, \(side.replacing(" ", with: "\u{A0}"))", body: knowsPace ? "Shoes on. The music knows your step now." : "Shoes on. The music will pick up your step on the way.")
+        Line(title: "First arch: \(distance)\u{A0}m, \(side.replacing(" ", with: "\u{A0}"))", body: knowsPace ? "Shoes on. Your steps build the song, the arch is where it drops." : "Shoes on. The music will find your step on the way, and the arch is where it drops.")
     }
-    static let outBlind = Line(title: "The arches are outside", body: "Head out and go any way you like. The first one shows up right in front of you.")
-    static let outLoading = Line(title: "The arches are outside", body: "Roads are still loading. They'll be here before your shoes are on.")
-    static let outDenied = Line(title: "The arches are outside", body: "Without location the game goes by your steps. Head forward and they'll show up.")
+    static let outBlind = Line(title: "Your first arch is outside", body: "Go any way you like. Your steps build the song, and the arch up ahead is where it drops.")
+    static let outLoading = Line(title: "Your first arch is outside", body: "Roads are still loading. They'll be here before your shoes are on.")
+    static let outDenied = Line(title: "Your first arch is outside", body: "Without location the game goes by your steps. Head forward and it'll show up.")
     static let outGo = "I'm outside"
     static let outNow = "Let's run"
     static let outMap = "Show me the map first"

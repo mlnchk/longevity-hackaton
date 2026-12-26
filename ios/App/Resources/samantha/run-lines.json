@@ -472,5 +472,47 @@
   "tag": "finish",
   "text": "Done! Okay, now go drink some water.",
   "direction": "Happy burst on 'Done!', then caring friend."
+ },
+ {
+  "id": "arch-200-1",
+  "tag": "arch",
+  "text": "Next arch, two hundred meters.",
+  "direction": "Light and inviting, clear number. A small treat ahead."
+ },
+ {
+  "id": "arch-200-2",
+  "tag": "arch",
+  "text": "Two hundred meters to the next one.",
+  "direction": "Casual, in passing, warm."
+ },
+ {
+  "id": "arch-100-1",
+  "tag": "arch",
+  "text": "Hundred meters. Here it comes.",
+  "direction": "A little closer to the mic, excitement building."
+ },
+ {
+  "id": "arch-100-2",
+  "tag": "arch",
+  "text": "I can almost see it. One hundred meters.",
+  "direction": "Leaning forward, curious, then the clear number."
+ },
+ {
+  "id": "drop-1",
+  "tag": "drop",
+  "text": "Oh, that's good.",
+  "direction": "Real, quiet delight, as if she just heard the song change."
+ },
+ {
+  "id": "drop-2",
+  "tag": "drop",
+  "text": "Okay, new favorite.",
+  "direction": "Smiling, nodding along."
+ },
+ {
+  "id": "drop-3",
+  "tag": "drop",
+  "text": "Yes. That one. Keep it going.",
+  "direction": "Happy and energetic, never shouting."
  }
 ]

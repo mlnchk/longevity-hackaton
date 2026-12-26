@@ -28,7 +28,7 @@ import Observation
     var title: String { best.map { "\($0.name) · \(["basic", "enhanced", "premium"][$0.quality.rawValue - 1])" } ?? (ready ? "no English voice" : "loading") }
 }
 
-/// Рот Саманты: играет запись `<id>.m4a`, а пока её нет, читает реплику голосом телефона.
+/// Рот Саманты: читает реплику голосом телефона. Лежит рядом запись `<id>.m4a` - играет её.
 /// Музыку не трогает, её приглушает тот, кто говорит.
 @MainActor final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     /// Строка в журнал: каким голосом телефона говорит. Пишется раз, пока голос не сменится.

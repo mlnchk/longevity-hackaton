@@ -11,6 +11,12 @@ import Testing
         #expect(PhoneVoice.best([plain, better]) == better)
         #expect(PhoneVoice.best([top, plain, better]) == top)
     }
+    @Test func Zoe_первая_среди_равных_а_без_неё_говорит_следующий_лучший_голос() {
+        let zoe = voice("Zoe (Premium)", .premium), ava = voice("Ava (Premium)", .premium), plain = voice("Samantha")
+        #expect(PhoneVoice.best([ava, zoe, plain]) == zoe); #expect(zoe.isHers)
+        #expect(PhoneVoice.best([plain, ava]) == ava); #expect(PhoneVoice.best([plain, voice("Zoe")])?.isHers == false)
+        #expect(PhoneVoice.best([voice("Karen", .basic, "en-AU"), voice("Milena", .premium, "ru-RU")])?.name == "Karen")
+    }
     @Test func Мужской_и_британский_не_вытесняют_американский_женский_даже_качеством() {
         let hers = voice("Samantha")
         #expect(PhoneVoice.best([voice("Evan", .premium, female: false), voice("Serena", .premium, "en-GB"), hers]) == hers)

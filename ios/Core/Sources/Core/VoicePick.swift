@@ -6,11 +6,13 @@ public struct PhoneVoice: Sendable, Equatable {
     public let id: String, name: String, language: String, quality: Quality, female: Bool, novelty: Bool
     public init(id: String, name: String, language: String, quality: Quality, female: Bool, novelty: Bool) { self.id = id; self.name = name; self.language = language; self.quality = quality; self.female = female; self.novelty = novelty }
 
-    /// Лучший голос для Саманты: американский женский, самый качественный. Игровые и Eloquence звучат роботом, их не берём никогда.
+    /// Её голос - Zoe (Premium), так решил Дан. Другие нужны телефонам, где её не скачали.
+    public var isHers: Bool { name.hasPrefix("Zoe") && quality == .premium }
+    /// Лучший голос для Саманты: американский женский, самый качественный, при равном качестве Zoe. Игровые и Eloquence звучат роботом, их не берём никогда.
     /// Нет такого - другой женский английский, потом любой английский.
     public static func best(_ all: [PhoneVoice]) -> PhoneVoice? {
         func rank(_ v: PhoneVoice) -> [Int] {
-            [v.female ? 1 : 0, v.language == "en-US" ? 1 : 0, v.quality.rawValue, v.id.contains("super-compact") ? 0 : 1, ["Samantha", "Zoe", "Ava"].firstIndex { v.name.hasPrefix($0) }.map { $0 + 1 } ?? 0]
+            [v.female ? 1 : 0, v.language == "en-US" ? 1 : 0, v.quality.rawValue, v.id.contains("super-compact") ? 0 : 1, ["Samantha", "Ava", "Zoe"].firstIndex { v.name.hasPrefix($0) }.map { $0 + 1 } ?? 0]
         }
         return all.filter { $0.language.hasPrefix("en") && !$0.novelty && !$0.id.contains("eloquence") && !$0.id.contains("speech.synthesis.voice") }
             .max { a, b in let x = rank(a), y = rank(b); return x == y ? a.id > b.id : x.lexicographicallyPrecedes(y) }

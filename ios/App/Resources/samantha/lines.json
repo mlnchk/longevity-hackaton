@@ -69,7 +69,7 @@
  {
   "id": "sofa-2",
   "tag": "sofa",
-  "text": "Ohh, nice couch. No! No. Shoes.",
+  "text": "Oh, nice couch. No! No. Shoes.",
   "direction": "Melts on 'nice couch', snaps out of it on the first 'No!', then talks herself down. 'Shoes' is flat and determined."
  },
  {
@@ -129,7 +129,7 @@
  {
   "id": "food-2",
   "tag": "food",
-  "text": "Mmm, snacks. Leave me some. We'll be right back.",
+  "text": "Ooh, snacks. Leave me some. We'll be right back.",
   "direction": "Dreamy 'Mmm'. Speaks to the snacks on the last sentence, very quick and friendly."
  },
  {
@@ -312,7 +312,7 @@
  {
   "id": "any-1",
   "tag": "any",
-  "text": "Soo... we going?",
+  "text": "So... we going?",
   "direction": "Stretched 'Soo', innocent, rising. Two seconds, nothing more.",
   "audition": true
  },

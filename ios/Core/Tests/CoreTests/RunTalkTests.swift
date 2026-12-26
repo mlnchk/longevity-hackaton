@@ -10,7 +10,7 @@ func runLines() throws -> [Remark] {
 /// Пробежка по событиям: каждая реплика длится 4 секунды, на вопрос отвечают через 8.
 struct Jog {
     var talk: RunTalk, m = RunTalk.Moment(time: 0, distance: 0, speed: 2.8), said: [(at: Double, metres: Double, line: RunTalk.Line)] = [], asksForMicrophone: [Double] = []
-    var until = -1.0, answer: RunTalk.Breath? = .easy, answerAt: Double?
+    var until = -1.0, answer: RunTalk.Breath? = .easy, answerAt: Double?, drops: [Double] = []
     init(_ mic: RunTalk.Microphone = .allowed) throws { talk = RunTalk(try runLines(), seed: 7); talk.microphone = mic }
     mutating func go(_ seconds: Double, _ change: (inout RunTalk.Moment) -> Void = { _ in }) {
         for _ in 0..<Int(seconds / 0.25) {
@@ -54,7 +54,8 @@ func approach(_ j: inout Jog, id: Int, _ exits: [Crossing.Exit], busy: Bool = fa
 }
 @Test func forkWhereNothingChangesIsNotWorthAWord() throws {
     var j = try Jog(); j.go(30); approach(&j, id: 1, [.init(.left, .funk), .init(.right, .funk)]); #expect(j.ids(.fork).isEmpty)
-    approach(&j, id: 2, [.init(.left, .funk, rare: true), .init(.right, .orchestral)]); #expect(j.ids(.fork) == ["fork-left-rare", "fork-right-orchestral"])
+    // В обе стороны одно и то же: выбирать не из чего.
+    approach(&j, id: 2, [.init(.left, .hyperpop), .init(.right, .hyperpop)]); #expect(j.ids(.fork).isEmpty)
 }
 @Test func archBeforeTheForkCountsAsWhatIsPlaying() throws {
     // Играет funk, но до развилки ещё арка hyperpop: прямо музыка не сменится, а налево - вернётся funk.
@@ -113,6 +114,50 @@ func approach(_ j: inout Jog, id: Int, _ exits: [Crossing.Exit], busy: Bool = fa
     var short = try Jog(); short.go(20); #expect(short.talk.finish() == nil)
 }
 
+// MARK: арки
+
+extension Jog {
+    /// Бежит `metres` метров, арки через каждые `every`, первая через 150.
+    mutating func through(_ metres: Double, every: Double = 300, _ change: (inout RunTalk.Moment) -> Void = { _ in }) {
+        let end = m.distance + metres; var next = m.distance + 150, id = 1
+        while m.distance < end {
+            go(0.25) { change(&$0); $0.arch = .init(id: id, distance: next - $0.distance) }
+            if m.distance >= next { talk.passed(); drops.append(m.time); next += every; id += 1 }
+        }
+    }
+    /// Реплика длится 4 секунды на запись, вопрос вместе с ответом дольше.
+    func sounds(at t: Double) -> Bool { said.contains { $0.at < t && t < $0.at + 4 * Double($0.line.ids.count) + ($0.line.kind == .ask ? 8 : 0) } }
+}
+@Test(arguments: [2.2, 2.8, 3.6]) func musicHasTheArchToItself(speed: Double) throws {
+    var j = try Jog(); j.through(4000) { $0.speed = speed }; #expect(j.drops.count > 10)
+    // За двенадцать секунд до арки и первые двенадцать после неё ни слова.
+    let late = j.drops.flatMap { d in stride(from: -11.5, to: 11.5, by: 0.5).filter { j.sounds(at: d + $0) }.map { "\(Int(d)) \($0)" } }; #expect(late.isEmpty)
+    let asked = j.said.filter { $0.line.kind == .ask }.allSatisfy { a in j.drops.allSatisfy { !(a.at..<a.at + 29).contains($0) } }, km = j.ids(.distance).filter { $0.hasPrefix("km") }.count; print("\(speed) м/с, 4 км: отметок \(km), вопросов \(j.ids(.ask).count):", j.said.map { "\(Int($0.metres))м \($0.line.ids.joined(separator: "+"))" }.joined(separator: "  ")); #expect(asked)
+    #expect(j.ids(.ask).count == 2); #expect(km >= 7)
+}
+@Test func runnerHearsOneCountdownPerArchAndWalkerBoth() throws {
+    func perArch(_ v: Double, _ gait: Drive.Gait) throws -> [Int] { var j = try Jog(.denied); j.through(150 + 300 * 6 - 1) { $0.speed = v; $0.gait = gait }; let a = j.said.filter { $0.line.kind == .arch }.map(\.at); return zip(j.drops, j.drops.dropFirst()).map { x, y in a.filter { x < $0 && $0 < y }.count } }
+    let run = try perArch(2.8, .running), walk = try perArch(1.2, .walking); print("реплик на арку: бегом \(run), шагом \(walk)")
+    #expect(run.allSatisfy { $0 <= 1 }); #expect(run.reduce(0, +) >= 4); #expect(walk.filter { $0 == 2 }.count >= 3)
+}
+@Test func turningAwayFromTheArchStopsTheCountdown() throws {
+    var j = try Jog(.denied); j.go(30); var d = 230.0; j.go(6) { d -= 0.7; $0.arch = .init(id: 1, distance: d) }; j.go(60) { $0.arch = nil }; #expect(j.ids(.arch).isEmpty)
+}
+@Test func missedMarkIsReplacedWithTheRealDistance() throws {
+    // Арка встала сразу в 146 метрах: «двести» уже неправда.
+    var j = try Jog(.denied); j.go(200); j.talk.passed(); j.go(20); var d = 146.0
+    j.go(10) { d -= 0.7; $0.arch = .init(id: 5, distance: d) }
+    let l = try #require(j.said.last { $0.line.kind == .arch }), left = d + j.m.distance - l.metres, n = try #require(l.line.remarks[0].text.split { !$0.isNumber }.first.flatMap { Double($0) })
+    #expect(abs(n - left) <= 6, "сказано \(n), осталось \(left)"); #expect((110...150).contains(n))
+}
+@Test func forkBehindTheArchIsNotPromisedYet() throws {
+    var j = try Jog(.denied), d = 90.0; j.go(30); j.go(30) { d -= 0.7; $0.crossing = d > 0 ? Crossing(id: 1, distance: d, exits: [.init(.left, .hyperpop), .init(.right, .garageRock)]) : nil; $0.arch = .init(id: 1, distance: max(1, d - 5)) }
+    #expect(j.ids(.fork).isEmpty)
+}
+@Test func dropGetsAWordOnlyNowAndThen() throws {
+    var j = try Jog(.denied); j.through(150 + 300 * 8); let n = j.said.filter { $0.line.kind == .drop }.count; print("дропов \(j.drops.count), похвал \(n)"); #expect((2...3).contains(n))
+}
+
 // MARK: настоящие улицы
 
 /// Бежит по маршруту и собирает развилки, как их видит игра.
@@ -124,7 +169,7 @@ func crossings(_ n: PathNetwork, _ route: [P2], home: Genre) -> [(run: Run, head
 @Test(arguments: ["старый город", "кампус"]) func announcedSideReallyLeadsToThatGenre(name: String) throws {
     let city = name != "кампус", n = city ? try block() : try park(), route = city ? [P2(-150, -150), P2(150, -100), P2(160, 150), P2(-120, 170), P2(-150, -150)] : routes["Ang Kaew"]!
     let all = crossings(n, route, home: .funk); var right = 0, wrong = 0, sides: [Side: Int] = [:]
-    for (run, _, c) in all { for e in c.exits where !e.rare {
+    for (run, _, c) in all { for e in c.exits {
         // Независимо от поиска: сворачиваем на эту сторону по развилкам карты и смотрим первую арку.
         guard let f = run.forks.first(where: { id($0.position) == c.id }), let came = arrival(run, f) else { continue }
         let zone: ClosedRange<Double> = e.side == .left ? 0.6...2.5 : e.side == .right ? -2.5...(-0.6) : -0.6...0.6
@@ -164,7 +209,7 @@ private func arrival(_ r: Run, _ f: Fork) -> Double? {
 @Test func buttonsForTryingItOutSpeakAtOnceAndAsOftenAsAsked() throws {
     var j = try Jog(); j.go(10)
     func ids(_ a: RunTalk.Act?) -> [String] { if case .say(let l) = a { l.ids } else { [] } }
-    #expect(ids(j.talk.now(.fork)) == ["fork-left-\(Genre.allCases.first { $0 != .funk }!.word)", "fork-right-rare"]); #expect(ids(j.talk.now(.distance)) == ["km-0-5"])
+    #expect(ids(j.talk.now(.fork)) == ["fork-left-\(Genre.allCases.filter { $0 != .funk }[0].word)", "fork-right-\(Genre.allCases.filter { $0 != .funk }[1].word)"]); #expect(ids(j.talk.now(.distance)) == ["km-0-5"])
     for _ in 0..<9 {
         #expect(ids(j.talk.now(.ask)).first?.hasPrefix("talk-ask") == true); j.go(1); j.talk.heard(.hard); j.said = []; j.go(1)
         #expect(j.ids(.answer).first?.hasPrefix("talk-hard") == true); j.go(5)

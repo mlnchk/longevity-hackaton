@@ -34,7 +34,7 @@ struct DevMenu: View {
         init(_ t: String, _ v: String?) { title = t; value = v }
         var body: some View { HStack { Text(title).font(.text(19, .bold)); Spacer(); if let value { Text(value).font(.text(19, .bold)).monospacedDigit().foregroundStyle(quiet) } }.frame(minHeight: 40) }
     }
-    /// Голос телефона, которым Саманта говорит, пока нет записей.
+    /// Голос телефона, которым говорит Саманта.
     private struct Voice: View {
         @Environment(RunModel.self) private var m
         var body: some View {
@@ -42,8 +42,8 @@ struct DevMenu: View {
             VStack(alignment: .leading, spacing: Gap.small) {
                 Row("Voice", v.title)
                 Button("Say something") { m.voice.trial(alone: m.phase == .home) }.buttonStyle(Big(fill: key, ink: .white))
-                if v.ready, v.best.map({ $0.quality == .basic }) ?? true {
-                    Text("For a better voice, download an Enhanced or Premium one: Settings → Accessibility → Read & Speak → Voices → English.").font(.text(15, .medium)).foregroundStyle(quiet).fixedSize(horizontal: false, vertical: true)
+                if v.ready, v.best?.isHers != true {
+                    Text("Samantha is meant to sound like Zoe (Premium). Download it in Settings → Accessibility → Read & Speak → Voices → English, then come back. \(v.best == nil ? "There's no English voice yet, so her lines are text only." : "Until then she uses the voice above.")").font(.text(15, .medium)).foregroundStyle(quiet).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
