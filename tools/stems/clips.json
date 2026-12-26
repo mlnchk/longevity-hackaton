@@ -1,57 +1,59 @@
 {
-  "funk-1": {"genre": "funk", "bpm": 160, "file": "genres/funk.wav"},
-  "garage-1": {"genre": "garageRock", "bpm": 150, "file": "free/02-switchback.wav", "pad": "modes/pads/garage_rock-pad.wav", "sections": [
-    {"name": "Рифф", "kind": "intro", "first_bar": 1, "bars": 4, "density": 2, "drums_from": 15, "bass_from": 15},
-    {"name": "Рифф и том", "first_bar": 5, "bars": 4, "density": 3, "drums_from": 15, "bass_from": 15},
-    {"name": "Саксофон отвечает", "first_bar": 9, "bars": 4, "density": 3.5, "drums_from": 15, "bass_from": 15},
-    {"name": "Погоня", "kind": "chorus", "first_bar": 15, "bars": 4, "density": 5},
-    {"name": "Погоня выше", "kind": "chorus", "first_bar": 19, "bars": 2, "density": 5}
+"pads": {"garageRock": "modes/pads/garage_rock-pad.wav", "hyperpop": "modes/pads/hyperpop-pad.wav", "orchestral": "modes/pads/orchestral-pad.wav"},
+"clips": {
+  "funk-1": {"genre": "funk", "bpm": 160, "file": "genres/funk.wav", "title": "Corner Store", "lead": "Horns"},
+  "garage-1": {"genre": "garageRock", "bpm": 150, "file": "free/02-switchback.wav", "title": "Switchback", "lead": "Guitar", "sections": [
+    {"name": "Switchback A", "first_bar": 1, "bars": 4, "density": 2, "drums_from": 15, "bass_from": 15},
+    {"name": "Switchback B", "first_bar": 5, "bars": 4, "density": 3, "drums_from": 15, "bass_from": 15},
+    {"name": "Switchback C", "first_bar": 9, "bars": 4, "density": 3.5, "drums_from": 15, "bass_from": 15, "lead": "Sax"},
+    {"name": "Switchback D", "first_bar": 15, "bars": 4, "density": 5},
+    {"name": "Switchback E", "first_bar": 19, "bars": 2, "density": 5}
   ]},
-  "garage-2": {"genre": "garageRock", "bpm": 150, "file": "family/garage_rock-2.wav", "pad": "modes/pads/garage_rock-pad.wav", "sections": [
-    {"name": "Рифф", "first_bar": 1, "bars": 4, "density": 2.5, "kind": "intro", "drums_from": 5, "bass_from": 19},
-    {"name": "Рифф и том", "first_bar": 5, "bars": 4, "density": 3, "bass_from": 19},
-    {"name": "Перекличка", "first_bar": 9, "bars": 4, "density": 3.5, "bass_from": 19},
-    {"name": "Погоня", "first_bar": 15, "bars": 4, "density": 5, "kind": "chorus"},
-    {"name": "Погоня дальше", "first_bar": 19, "bars": 4, "density": 5, "kind": "chorus"}
+  "garage-2": {"genre": "garageRock", "bpm": 150, "file": "family/garage_rock-2.wav", "title": "Getaway", "lead": "Sax", "sections": [
+    {"name": "Getaway A", "first_bar": 1, "bars": 4, "density": 2.5, "drums_from": 5, "bass_from": 19, "lead": "Guitar"},
+    {"name": "Getaway B", "first_bar": 5, "bars": 4, "density": 3, "bass_from": 19, "lead": "Guitar"},
+    {"name": "Getaway C", "first_bar": 9, "bars": 4, "density": 3.5, "bass_from": 19, "lead": "Sax"},
+    {"name": "Getaway D", "first_bar": 15, "bars": 4, "density": 5},
+    {"name": "Getaway E", "first_bar": 19, "bars": 4, "density": 5}
   ]},
-  "hyperpop-1": {"genre": "hyperpop", "bpm": 150, "file": "genres/hyperpop.wav", "pad": "modes/pads/hyperpop-pad.wav", "sections": [
-    {"name": "Хук", "first_bar": 1, "bars": 4, "density": 3, "bass_from": 13},
-    {"name": "Хук дальше", "first_bar": 5, "bars": 4, "density": 3, "bass_from": 13},
-    {"name": "Припев", "kind": "chorus", "first_bar": 13, "bars": 4, "density": 5},
-    {"name": "Припев выше", "kind": "chorus", "first_bar": 17, "bars": 4, "density": 5}
+  "hyperpop-1": {"genre": "hyperpop", "bpm": 150, "file": "genres/hyperpop.wav", "title": "Sugar Glass", "lead": "Synth", "sections": [
+    {"name": "Sugar Glass A", "first_bar": 1, "bars": 4, "density": 3, "bass_from": 13},
+    {"name": "Sugar Glass B", "first_bar": 5, "bars": 4, "density": 3, "bass_from": 13},
+    {"name": "Sugar Glass C", "first_bar": 13, "bars": 4, "density": 5},
+    {"name": "Sugar Glass D", "first_bar": 17, "bars": 4, "density": 5}
   ]},
-  "hyperpop-2": {"genre": "hyperpop", "bpm": 150, "file": "family/hyperpop-2.wav", "pad": "modes/pads/hyperpop-pad.wav", "sections": [
-    {"name": "Хук", "first_bar": 1, "bars": 4, "density": 3.5},
-    {"name": "Хук дальше", "first_bar": 5, "bars": 4, "density": 3.5},
-    {"name": "Припев", "kind": "chorus", "first_bar": 13, "bars": 4, "density": 4.5},
-    {"name": "Припев дальше", "kind": "chorus", "first_bar": 17, "bars": 4, "density": 4.5},
-    {"name": "Припев выше", "kind": "chorus", "first_bar": 21, "bars": 4, "density": 4.5}
+  "hyperpop-2": {"genre": "hyperpop", "bpm": 150, "file": "family/hyperpop-2.wav", "title": "Bell Jar", "lead": "Bells", "sections": [
+    {"name": "Bell Jar A", "first_bar": 1, "bars": 4, "density": 3.5},
+    {"name": "Bell Jar B", "first_bar": 5, "bars": 4, "density": 3.5},
+    {"name": "Bell Jar C", "first_bar": 13, "bars": 4, "density": 4.5},
+    {"name": "Bell Jar D", "first_bar": 17, "bars": 4, "density": 4.5},
+    {"name": "Bell Jar E", "first_bar": 21, "bars": 4, "density": 4.5}
   ]},
-  "industrial-1": {"genre": "industrialRock", "bpm": 160, "file": "genres/industrial_rock.wav", "sections": [
-    {"name": "Рифф", "kind": "intro", "first_bar": 1, "bars": 4, "density": 3},
-    {"name": "Рифф дальше", "first_bar": 5, "bars": 4, "density": 3.5},
-    {"name": "Нажим", "first_bar": 9, "bars": 4, "density": 4},
-    {"name": "Нажим дальше", "first_bar": 13, "bars": 4, "density": 4},
-    {"name": "Финал", "kind": "chorus", "first_bar": 21, "bars": 4, "density": 5}
+  "industrial-1": {"genre": "industrialRock", "bpm": 160, "file": "genres/industrial_rock.wav", "title": "Machine Shop", "lead": "Guitar", "pad": null, "sections": [
+    {"name": "Machine Shop A", "first_bar": 1, "bars": 4, "density": 3},
+    {"name": "Machine Shop B", "first_bar": 5, "bars": 4, "density": 3.5},
+    {"name": "Machine Shop C", "first_bar": 9, "bars": 4, "density": 4},
+    {"name": "Machine Shop D", "first_bar": 13, "bars": 4, "density": 4},
+    {"name": "Machine Shop E", "first_bar": 21, "bars": 4, "density": 5}
   ]},
-  "industrial-2": {"genre": "industrialRock", "bpm": 160, "file": "family/industrial_rock-2.wav", "sections": [
-    {"name": "Рифф", "kind": "intro", "first_bar": 1, "bars": 4, "density": 3},
-    {"name": "Рифф дальше", "first_bar": 5, "bars": 4, "density": 3.5},
-    {"name": "Нажим", "first_bar": 9, "bars": 4, "density": 4},
-    {"name": "Припев", "kind": "chorus", "first_bar": 17, "bars": 4, "density": 5},
-    {"name": "Припев дальше", "kind": "chorus", "first_bar": 21, "bars": 4, "density": 5}
+  "industrial-2": {"genre": "industrialRock", "bpm": 160, "file": "family/industrial_rock-2.wav", "title": "Night Shift", "lead": "Synth", "pad": null, "sections": [
+    {"name": "Night Shift A", "first_bar": 1, "bars": 4, "density": 3},
+    {"name": "Night Shift B", "first_bar": 5, "bars": 4, "density": 3.5},
+    {"name": "Night Shift C", "first_bar": 9, "bars": 4, "density": 4},
+    {"name": "Night Shift D", "first_bar": 17, "bars": 4, "density": 5},
+    {"name": "Night Shift E", "first_bar": 21, "bars": 4, "density": 5}
   ]},
-  "orchestral-1": {"genre": "orchestral", "bpm": 156, "file": "genres/orchestral.wav", "pad": "modes/pads/orchestral-pad.wav", "split": "attacks", "ride": true, "sections": [
-    {"name": "Вступление", "kind": "intro", "first_bar": 1, "bars": 4, "density": 2.5},
-    {"name": "Разгон", "first_bar": 5, "bars": 4, "density": 4},
-    {"name": "Вершина", "kind": "chorus", "first_bar": 9, "bars": 3, "density": 5}
+  "orchestral-1": {"genre": "orchestral", "bpm": 156, "file": "genres/orchestral.wav", "split": "attacks", "ride": true, "title": "First Light", "lead": "Horns", "sections": [
+    {"name": "First Light A", "first_bar": 1, "bars": 4, "density": 2.5},
+    {"name": "First Light B", "first_bar": 5, "bars": 4, "density": 4},
+    {"name": "First Light C", "first_bar": 9, "bars": 3, "density": 5}
   ]},
-  "orchestral-2": {"genre": "orchestral", "bpm": 156, "file": "family/orchestral-2.wav", "pad": "modes/pads/orchestral-pad.wav", "split": "attacks", "ride": true, "sections": [
-    {"name": "Вступление", "kind": "intro", "first_bar": 1, "bars": 4, "density": 2.5},
-    {"name": "Тема", "first_bar": 5, "bars": 4, "density": 4},
-    {"name": "Тема дальше", "first_bar": 9, "bars": 4, "density": 3.5},
-    {"name": "Вершина", "kind": "chorus", "first_bar": 13, "bars": 4, "density": 5},
-    {"name": "Отход", "first_bar": 17, "bars": 4, "density": 3.5},
-    {"name": "Вершина дальше", "kind": "chorus", "first_bar": 21, "bars": 3, "density": 5}
+  "orchestral-2": {"genre": "orchestral", "bpm": 156, "file": "family/orchestral-2.wav", "split": "attacks", "ride": true, "title": "Open Sky", "lead": "Clarinet", "sections": [
+    {"name": "Open Sky A", "first_bar": 1, "bars": 4, "density": 2.5},
+    {"name": "Open Sky B", "first_bar": 5, "bars": 4, "density": 4},
+    {"name": "Open Sky C", "first_bar": 9, "bars": 4, "density": 3.5},
+    {"name": "Open Sky D", "first_bar": 13, "bars": 4, "density": 5},
+    {"name": "Open Sky E", "first_bar": 17, "bars": 4, "density": 3.5},
+    {"name": "Open Sky F", "first_bar": 21, "bars": 3, "density": 5}
   ]}
-}
+}}

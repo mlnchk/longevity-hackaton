@@ -21,6 +21,7 @@ final class StemFiles: StemSource {
     private func stem(_ track: Int, _ layer: Layer) -> Stem? {
         let key = track * 8 + layer.rawValue
         if let s = open[key] { return s }
+        guard tracks[track].holds(layer) else { return nil }
         guard let f = try? AVAudioFile(forReading: folder.appending(path: "\(tracks[track].id)-\(layer).m4a"), commonFormat: .pcmFormatFloat32, interleaved: false) else { failures += 1; return nil }
         let s = Stem(f); open[key] = s; return s
     }
@@ -57,13 +58,13 @@ final class StemFiles: StemSource {
     func warm() { for t in tracks.indices { for l in Layer.allCases { _ = stem(t, l) } } }
 }
 
-/// Музыка пробежки. Отдельная очередь сводит слои на треть секунды вперёд, звуковой поток только забирает готовое.
+/// Музыка пробежки. Отдельная очередь сводит слои на четверть секунды вперёд, звуковой поток только забирает готовое.
 final class StemPlayer: @unchecked Sendable {
     /// С какой частотой записаны треки и играет плеер.
     let rate: Double
-    private static let ahead = 0.32, size = 1 << 16
+    private static let ahead = 0.24, size = 1 << 16
     private let tracks: [StemTrack], files: StemFiles, mixer: StemMixer, lock = NSLock(), queue = DispatchQueue(label: "trek.stems", qos: .userInteractive)
-    private var inbox: [(inout Arranger) -> Void] = [], recent: [(frame: Int, length: Double, beat: Arranger.Beat)] = [], opened = 1
+    private var inbox: [(inout Arranger) -> Void] = [], recent: [(frame: Int, length: Double, beat: Arranger.Beat)] = []
     private let left = UnsafeMutablePointer<Float>.allocate(capacity: size), right = UnsafeMutablePointer<Float>.allocate(capacity: size)
     private let written = Atomic<Int>(0), taken = Atomic<Int>(0), starved = Atomic<Int>(0)
     private var timer: DispatchSourceTimer?
@@ -71,38 +72,28 @@ final class StemPlayer: @unchecked Sendable {
     /// Без очереди: `render` сводит сам, на месте. Так трек пишется в файл быстрее реального времени.
     private let offline: Bool
 
-    init?(folder: URL = Bundle.main.resourceURL!, genre: Genre, mode: MusicMode = .gates, seed: UInt64, offline: Bool = false) {
+    init?(folder: URL = Bundle.main.resourceURL!, genre: Genre, seed: UInt64, offline: Bool = false) {
         self.offline = offline
         guard let d = try? Data(contentsOf: folder.appending(path: "tracks.json")), let lib = try? StemLibrary(json: d), !lib.tracks.isEmpty else { return nil }
         rate = lib.rate; tracks = lib.tracks; files = StemFiles(folder: folder, tracks: lib.tracks)
-        mixer = StemMixer(Arranger(tracks: lib.tracks, genre: genre, mode: mode, seed: seed), source: files, rate: lib.rate)
+        mixer = StemMixer(Arranger(tracks: lib.tracks, genre: genre, seed: seed), source: files, rate: lib.rate)
     }
     deinit { timer?.cancel(); left.deallocate(); right.deallocate() }
 
     // MARK: управление, с любого потока
 
-    /// Новый режим вступает с начала такта, музыка не прерывается.
-    func setMode(_ m: MusicMode) { tell { $0.setMode(m) } }
-    /// Звать на каждом шаге игры. `program` - бежать или идти велит программа, а не сам бегун.
-    func move(_ m: Movement, program: Drive.Gait? = nil) { tell { $0.move(m); $0.program = program } }
-    /// Пройдены ворота. В режиме движения музыка на них не отвечает.
-    func gate(id: Int, genre: Genre, rare: Bool = false) { tell { $0.gate(id: id, genre: genre, rare: rare) } }
-    /// Бегун свернул на дорогу другого жанра: он вступит с начала такта. В режиме движения ничего не меняет.
-    func fork(genre: Genre) { tell { $0.fork(genre: genre) } }
+    /// Как человек движется. Звать на каждом шаге игры.
+    func move(_ m: Movement) { tell { $0.move(m) } }
     /// Пройдена арка: своего жанра - соло, другого - смена жанра с начала такта. Редкая - длинное соло и самая яркая тема.
-    func arch(id: Int, genre: Genre, rare: Bool) { gate(id: id, genre: genre, rare: rare) }
-    /// Жанр выбрал человек, например в знакомстве. Действует в любом режиме.
+    func arch(id: Int, genre: Genre, rare: Bool) { tell { $0.arch(id: id, genre: genre, rare: rare) } }
+    /// Жанр выбрал человек.
     func choose(genre: Genre) { tell { $0.choose(genre) } }
-    /// Что слышно сейчас.
-    struct Now { let genre: Genre, mode: MusicMode, clip: String, part: String, open: Int, levels: [Double], beat: Int, phase: Double
-        /// Тема, кто сейчас солирует и насколько горячая музыка, 0...1.
-        var theme: String { part }
-        let lead: String?, heat: Double
-    }
+    /// Что слышно сейчас: тема, кто солирует и насколько горячая музыка, 0...1. `phase` - место внутри доли.
+    struct Now { let genre: Genre, theme: String, lead: String?, heat: Double, phase: Double }
     var now: Now? {
         guard let (b, phase) = beat else { return nil }
         let t = tracks[b.track]
-        return Now(genre: t.genre, mode: b.mode, clip: t.id, part: t.parts[b.part].name, open: open, levels: b.levels, beat: b.beat, phase: phase, lead: nil, heat: b.levels.prefix(3).reduce(0, +) / 3)
+        return Now(genre: t.genre, theme: t.parts[b.part].name, lead: b.leadName, heat: b.heat, phase: phase)
     }
     private func tell(_ change: @escaping (inout Arranger) -> Void) { lock.withLock { inbox.append(change) } }
     /// Доля, которая слышна сейчас: её номер от начала и фаза 0...1.
@@ -110,8 +101,6 @@ final class StemPlayer: @unchecked Sendable {
         let now = taken.load(ordering: .relaxed)
         return lock.withLock { recent.last { $0.frame <= now } }.map { ($0.beat, min(1, Double(now - $0.frame) / $0.length)) }
     }
-    /// Сколько слоёв открыто.
-    var open: Int { lock.withLock { opened } }
     /// Сколько кадров звуковой поток не дождался и сколько кусков не прочиталось.
     var trouble: (starved: Int, failures: Int) { (starved.load(ordering: .relaxed), queue.sync { files.failures }) }
 
@@ -136,7 +125,7 @@ final class StemPlayer: @unchecked Sendable {
         mixer.render(left + i, right + i, frames: whole)
         if whole < n { mixer.render(left, right, frames: n - whole) }
         written.store(at + n, ordering: .releasing)
-        lock.withLock { recent = mixer.beats.suffix(8); opened = mixer.arranger.open }
+        lock.withLock { recent = mixer.beats.suffix(8) }
     }
 
     /// Зовётся из звукового потока: без блокировок, диска и выделения памяти.

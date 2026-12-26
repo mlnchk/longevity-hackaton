@@ -4,146 +4,183 @@ import Testing
 
 // MARK: чем проверяем
 
-private let everything = Set(Layer.gated)
 private func clip(_ id: String, _ g: Genre, bpm: Double = 150, _ parts: [StemTrack.Part]? = nil) -> StemTrack {
-    StemTrack(id: id, genre: g, bpm: bpm, bars: (0...24).map { Double($0) * 240 / bpm }, parts: parts ?? (0..<5).map { .init(name: "\(id) \($0)", kind: $0 > 2 ? .chorus : .verse, first: $0 * 4, bars: 4, energy: 2 + Double($0) * 0.7, layers: everything) })
+    StemTrack(id: id, genre: g, bpm: bpm, bars: (0...24).map { Double($0) * 240 / bpm }, parts: parts ?? (0..<5).map { .init(name: "\(id) \($0)", first: $0 * 4, bars: 4, energy: 2 + Double($0) * 0.7, groove: "\(id)-\($0 / 3)", shine: ["band": Double($0) / 4, "bass": 0.5, "drums": 0.4]) })
 }
 private let library = [clip("garage-1", .garageRock), clip("garage-2", .garageRock), clip("hyper-1", .hyperpop, bpm: 160), clip("hyper-2", .hyperpop, bpm: 160)]
-private let running = Movement(gait: .running, cadence: 150, energy: 0.6), walking = Movement(gait: .walking, cadence: 110, energy: 0.25), standing = Movement()
+/// Соло в темпе garage rock: 8 тактов, группы в клипе нет.
+private let sax = StemTrack(id: "sax", genre: .garageRock, bpm: 150, bars: (0...8).map { Double($0) * 1.6 }, parts: [.init(name: "Red Light", first: 0, bars: 8, layers: [.solo])], lead: "Sax")
 
-/// Пробежка по долям: `events` случаются перед своей долей.
+private func pace(_ cadence: Double) -> Movement { Movement(gait: cadence == 0 ? .standing : cadence < 132 ? .walking : .running, cadence: cadence, energy: MovementMeter.energy(cadence: cadence)) }
+
+/// Пробежка по долям: события случаются перед своей долей.
 private struct Session {
-    var arranger: Arranger, beats: [Arranger.Beat] = []
-    init(_ tracks: [StemTrack] = library, _ mode: MusicMode = .gates, seed: UInt64 = 1, move: Movement = running) { arranger = Arranger(tracks: tracks, genre: .garageRock, mode: mode, seed: seed); arranger.move(move) }
+    var arranger: Arranger, beats: [Arranger.Beat] = [], tracks: [StemTrack]
+    init(_ tracks: [StemTrack] = library, _ cadence: Double = 155, seed: UInt64 = 1) { self.tracks = tracks; arranger = Arranger(tracks: tracks, genre: .garageRock, seed: seed); arranger.move(pace(cadence)) }
     mutating func play(_ n: Int) { for _ in 0..<n { beats.append(arranger.next()) } }
-    mutating func gate(_ id: Int, _ g: Genre = .garageRock, rare: Bool = false) { arranger.gate(id: id, genre: g, rare: rare) }
-    /// Все слои открыты, музыка разыгралась.
-    mutating func warm() { play(8); gate(1); play(12); gate(2); play(12) }
+    mutating func arch(_ id: Int, _ g: Genre = .garageRock, rare: Bool = false) { arranger.arch(id: id, genre: g, rare: rare) }
+    var last: Arranger.Beat { beats.last! }
+    func genre(_ b: Arranger.Beat) -> Genre { tracks[b.track].genre }
 }
 private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawValue] }
-/// Номера долей, перед которыми музыка перескочила.
-private func jumps(_ beats: [Arranger.Beat]) -> [Int] { beats.indices.filter { beats[$0].join != .flow } }
 
-// MARK: ворота
+// MARK: тело решает, сколько музыки
 
-@Test(arguments: [0, 1, 2, 3], [MusicMode.gates, .route]) func gateBringsTheNextLayerInWholeOnADownbeat(late: Int, mode: MusicMode) {
-    var s = Session(library, mode); s.play(8 + late); #expect(level(s.beats.last!, .bass) == 0)
-    s.gate(1); s.play(12)
-    let after = s.beats[(8 + late)...], whole = after.firstIndex { level($0, .bass) > 0.999 }!
-    // Уровень стоит в конце доли: полная громкость приходит ровно к первой доле следующего такта.
-    #expect(s.beats[whole].beat % 4 == 3); #expect(whole - (8 + late) < 6, "ждать дольше полутора тактов нельзя")
-    #expect(zip(after, after.dropFirst()).allSatisfy { level($1, .bass) >= level($0, .bass) }, "слой только прибавляется")
-}
-
-@Test(arguments: 1...6 as ClosedRange<UInt64>) func beatAndBassNeverStopAtGatesForksAndModeSwitches(seed: UInt64) {
-    var s = Session(seed: seed); s.warm(); let start = s.beats.count
-    var r = SeededRandom(seed)
-    for i in 0..<60 {
-        s.play(3 + Int(r.unit() * 30))
-        switch i % 6 { case 3: s.gate(i, i % 12 == 3 ? .hyperpop : .garageRock); case 5: s.gate(i, rare: true); case 4: s.arranger.setMode(i % 12 == 4 ? .route : .gates); default: s.gate(i) }
+@Test func everyFifteenStepsPerMinuteAddSomethingYouCanHear() {
+    var sums: [Double] = [], open: [Double] = []
+    for c in [0.0, 95, 110, 125, 140, 155, 170, 185] {
+        var s = Session(library, c); s.play(16); let b = s.last
+        sums.append(level(b, .drums) + level(b, .plain) + level(b, .bass) + level(b, .band)); open.append(b.tone.bright * b.tone.tops + b.tone.drive)
     }
-    #expect(s.beats[start...].allSatisfy { level($0, .drums) == 1 && level($0, .bass) == 1 })
+    #expect(zip(sums, sums.dropFirst()).allSatisfy { $1 > $0 + 0.1 || $0 >= 3 }, "слоёв всё больше: \(sums)")
+    #expect(zip(open.dropFirst(), open.dropFirst(2)).allSatisfy { $1 >= $0 - 0.3 } && open.last! > open[2] + 0.5, "звук всё ярче: \(open)")
 }
 
-@Test func withAllLayersOpenAGateMovesToAnotherPartOnTheBar() {
-    var s = Session(); s.warm(); let before = jumps(s.beats).count
-    s.play(9); s.gate(3); s.play(8)
-    let j = jumps(s.beats); #expect(j.count > before)
-    #expect(j.allSatisfy { s.beats[$0].beat % 4 == 0 && s.beats[$0 - 1].beat % 4 == 3 }, "такты не рвутся")
+@Test func standingLeavesOnlyThePadWithinABeat() {
+    var s = Session(); s.play(17); s.arranger.move(pace(0)); s.play(1)
+    #expect(level(s.last, .pad) > 0.4 || s.last.stage == 0); s.play(1)
+    #expect([Layer.drums, .bass, .band, .plain].allSatisfy { level(s.last, $0) == 0 }); #expect(level(s.last, .pad) == 1)
 }
 
-@Test func rareGateOpensEverythingAndPlaysTheBrightestPart() {
-    var s = Session(); s.play(5); s.gate(1, rare: true); s.play(8)
-    let b = s.beats.last!, top = library.filter { $0.genre == .garageRock }.flatMap(\.parts).map(\.energy).max()!
-    #expect(library[b.track].parts[b.part].energy > top - 1); #expect(Layer.gated.allSatisfy { level(b, $0) == 1 })
+@Test func archesDoNotChangeHowDenseTheMusicIs() {
+    var a = Session(library, 111), b = a; a.play(200)
+    for i in 0..<5 { b.play(40); b.arch(i, i == 2 ? .hyperpop : .garageRock) }
+    #expect(a.beats.map(\.stage) == b.beats.map(\.stage))
 }
 
-@Test(arguments: [MusicMode.gates, .route]) func forkChangesGenreOnTheBarAndKeepsTheLayers(mode: MusicMode) {
-    var s = Session(library, mode); s.play(6); s.gate(1); s.play(9); s.arranger.fork(genre: .hyperpop); s.play(8)
-    let i = s.beats.firstIndex { library[$0.track].genre == .hyperpop }!
-    #expect(s.beats[i].join == .track); #expect(s.beats[i - 1].beat % 4 == 3); #expect(i - 15 < 4, "ждём только конца такта")
-    #expect(s.arranger.open == 2); #expect(level(s.beats.last!, .bass) == 1); #expect(level(s.beats.last!, .band) == 0)
-    #expect(s.beats.allSatisfy { abs($0.bpm / library[$0.track].bpm - 1) <= Arranger.stretch + 1e-9 })
+@Test func speedingUpBuildsAndLandsOnTheDownbeatOnce() {
+    var s = Session(library, 111); s.play(25)
+    var m = pace(170); m.trend = .rising; s.arranger.move(m); s.play(40)
+    let rises = s.beats.indices.filter { s.beats[$0].tone.rise > 0.95 }
+    #expect(rises.count == 1, "разгон один, сколько бы ни длилось ускорение")
+    #expect((rises[0] + 1) % 4 == 0); #expect(s.beats[rises[0] + 1].tone.rise == 0)
+    #expect(s.beats[rises[0]].stage == 2 && s.beats[rises[0] + 1].stage == 6, "группа приходит на первую долю")
 }
 
-@Test(arguments: 1...5 as ClosedRange<UInt64>) func twentyMinutesNeverRepeatAPartInARow(seed: UInt64) {
-    var s = Session(seed: seed); s.warm()
-    for i in 0..<70 { s.play(44); s.gate(i * 31 + Int(seed)) }
-    // Кусок - это место, а не доля: считаем, что звучало по порядку.
-    var order: [SIMD2<Int>] = []; for b in s.beats where b.beat % 4 == 0 { if b.join != .flow || order.last != [b.track, b.part] { order.append([b.track, b.part]) } }
-    #expect(zip(order, order.dropFirst()).allSatisfy { $0 != $1 }); #expect(Set(order).count == 10, "звучат все куски обоих клипов")
+@Test func slowingDownBreaksDownAndThenSettles() {
+    var s = Session(library, 165); s.play(24); var m = pace(111); m.trend = .falling; s.arranger.move(m); s.play(4)
+    #expect(s.last.tone.bright < 0.65); s.arranger.move(pace(111)); s.play(16); #expect(s.last.stage == 2); #expect(level(s.last, .plain) == 0.75)
 }
 
-@Test func anotherRouteGivesAnotherOrder() {
-    func order(_ ids: [Int]) -> [Int] { var s = Session(); s.warm(); for i in ids { s.play(20); s.gate(i) }; return s.beats.map { $0.track * 100 + $0.part } }
-    #expect(order(Array(10..<20)) == order(Array(10..<20))); #expect(order(Array(10..<20)) != order(Array(50..<60)))
+@Test func brokenStepSimplifiesTheDrumsUntilItEvensOut() {
+    var s = Session(); s.play(24); var m = pace(155); m.steadiness = 0.3; s.arranger.move(m); s.play(12)
+    #expect(level(s.last, .plain) == 1); #expect(level(s.last, .drums) == 0)
+    m.steadiness = 0.65; s.arranger.move(m); s.play(12); #expect(level(s.last, .drums) == 0, "чуть ровнее - ещё не повод дёргаться")
+    s.arranger.move(pace(155)); s.play(12); #expect(level(s.last, .drums) == 1)
+    #expect(s.beats.allSatisfy { level($0, .drums) + level($0, .plain) > 0.8 }, "на переходе бит не проваливается")
 }
 
-@Test func partsWithoutBeatOrBassAreSkipped() {
-    let holes = [clip("garage-1", .garageRock, [.init(name: "целый", first: 0, bars: 4, layers: everything), .init(name: "без баса", first: 4, bars: 4, energy: 5, layers: [.drums, .band], low: false), .init(name: "без бита", first: 8, bars: 4, energy: 5, layers: [.band]), .init(name: "бас в бочке", first: 12, bars: 4, layers: [.drums, .band])])]
-    var s = Session(holes); s.warm(); let start = s.beats.count
-    for i in 0..<20 { s.play(24); s.gate(i) }
-    #expect(Set(s.beats[start...].map(\.part)) == [0, 3])
+// MARK: арка решает, что играет
+
+@Test(arguments: [111.0, 155]) func archBringsAnInstrumentForwardForEightBarsAndThenAnotherTheme(cadence: Double) {
+    var s = Session(library, cadence); s.play(18); let before = s.last; s.arch(1); s.play(60)
+    let solo = s.beats.indices.filter { s.beats[$0].lead != nil }
+    #expect(solo.first == 20 && solo.count == 32, "с ближайшего такта и на 8 тактов"); #expect(s.beats[solo[0]].leadName != nil)
+    let mid = s.beats[solo[6]], lead = mid.lead!
+    #expect(level(mid, lead) > max(0.95, level(before, lead) + 0.15)); #expect(Layer.allCases.filter { $0 != lead && level(before, $0) > 0 }.allSatisfy { level(mid, $0) < level(before, $0) }, "остальные отступили")
+    #expect(level(mid, .drums) + level(mid, .plain) > 0.5 && level(mid, .bass) > 0.4, "бит и бас идут")
+    let after = s.beats[solo.last! + 1]; #expect(after.lead == nil && after.join); #expect(after.part != before.part || after.track != before.track)
 }
 
-// MARK: темп
+@Test func nextArchDuringASoloHandsItToAnotherInstrument() {
+    var s = Session(); s.play(8); s.arch(1); s.play(12); let first = s.last.lead; s.arch(2); s.play(8)
+    #expect(first != nil && s.last.lead != nil && s.last.lead != first)
+}
+
+@Test func themesWaitWhileTheRunnerStands() {
+    var s = Session(library, 0); s.play(200); #expect(Set(s.beats.map { $0.track * 100 + $0.part }).count == 1)
+}
+
+@Test func rareArchPlaysTwiceAsLong() {
+    var s = Session(); s.play(8); s.arch(1, rare: true); s.play(100); #expect(s.beats.filter { $0.lead != nil }.count == 64)
+}
+
+@Test func recordedSoloPlaysOverTheThemeWhenTheGenreHasOne() {
+    var s = Session(library + [sax]); s.play(8); s.arch(1); s.play(16)
+    #expect(s.last.lead == .solo && s.last.leadName == "Sax"); #expect(level(s.last, .solo) > 1.1); #expect(level(s.last, .band) < 0.6)
+    s.play(30); #expect(level(s.last, .solo) == 0); #expect(s.beats.allSatisfy { !s.tracks[$0.track].parts[$0.part].layers.contains(.solo) }, "соло никогда не становится темой")
+}
+
+@Test func archOfAnotherGenreChangesItOnTheBarWithoutLosingTheBeat() {
+    var s = Session(); s.play(17); s.arch(1, .hyperpop); s.play(20)
+    let i = s.beats.firstIndex { s.genre($0) == .hyperpop }!
+    #expect(i == 20); #expect(s.beats[i].lead == nil); #expect(s.beats[8...].allSatisfy { level($0, .drums) == 1 && level($0, .bass) == 1 })
+    #expect(s.beats.allSatisfy { abs($0.bpm / s.tracks[$0.track].bpm - 1) <= Arranger.stretch + 1e-9 })
+    #expect(s.beats[i...].allSatisfy { b in b.spots[0..<4].allSatisfy { s.tracks[$0.track].genre == .hyperpop } }, "ни один слой не остался в старом жанре")
+}
+
+// MARK: повторы
+
+/// Темы по порядку: новая запись на каждой смене куска.
+private func themes(_ s: Session) -> [Int] { var out: [Int] = []; for b in s.beats { let k = b.track * 100 + b.part; if out.last != k { out.append(k) } }; return out }
+
+@Test(arguments: 1...6 as ClosedRange<UInt64>) func aThemeReturnsOnlyAfterAllTheOthers(seed: UInt64) {
+    var s = Session(seed: seed); s.play(4 * 4 * 40); let t = themes(s)
+    for i in stride(from: 0, to: 40, by: 10) { #expect(Set(t[i..<i + 10]).count == 10, "круг \(i / 10): \(t[i..<i + 10])") }
+    #expect(zip(t, t.dropFirst()).allSatisfy { $0 != $1 })
+}
+
+@Test(arguments: [0, 45, 90]) func theSameDrumPatternNeverRunsLongerThanSixteenBars(every: Int) {
+    for tracks in [library, [clip("one", .garageRock, (0..<4).map { .init(name: "\($0)", first: $0 * 4, bars: 4, groove: "same") })]] {
+        var s = Session(tracks); for i in 0..<900 { if every > 0, i % every == every - 1 { s.arch(i) }; s.play(1) }
+        var run = 0, longest = 0, was = ""; for b in s.beats { run = b.groove == was ? run + 1 : 1; was = b.groove; longest = max(longest, run) }
+        #expect(longest <= 16 * 4, "\(longest / 4) тактов подряд")
+    }
+}
 
 @Test func stepSetsTheTempoOnlyWithinTheComfortableStretch() {
     #expect(Arranger.tempo(150, cadence: 158) == 158); #expect(Arranger.tempo(150, cadence: 78) == 156, "двойной счёт")
     #expect(Arranger.tempo(150, cadence: 110) == 150, "далеко - свой темп"); #expect(Arranger.tempo(150, cadence: 0) == 150)
-    var s = Session(move: Movement(gait: .running, cadence: 160, energy: 0.6)); s.play(60)
-    #expect(abs(s.beats.last!.bpm - 160) < 0.2); #expect(zip(s.beats, s.beats.dropFirst()).allSatisfy { abs($0.bpm - $1.bpm) < 2 }, "темп не скачет")
-    var r = Session(library, .route, move: Movement(gait: .running, cadence: 160, energy: 0.6)); r.play(60); #expect(r.beats.allSatisfy { abs($0.bpm - 150) < 1e-6 }, "в режиме маршрута шаг не влияет")
+    var s = Session(library, 160); s.play(80)
+    #expect(abs(s.last.bpm - 160) < 0.2); #expect(zip(s.beats, s.beats.dropFirst()).allSatisfy { abs($0.bpm - $1.bpm) < 2 }, "темп не скачет")
 }
 
-// MARK: движение
+// MARK: датчики
 
-@Test func standingLeavesOnlyThePadAndRunningBringsEverything() {
-    var s = Session(library, .motion, move: standing); s.play(16)
-    #expect(level(s.beats.last!, .pad) == 1); #expect([Layer.drums, .bass, .band, .plain].allSatisfy { level(s.beats.last!, $0) == 0 })
-    s.arranger.move(walking); s.play(24); let walk = s.beats.last!
-    #expect(level(walk, .drums) > 0.4); #expect(level(walk, .band) < 0.5)
-    s.arranger.move(running); s.play(32); let run = s.beats.last!
-    #expect(level(run, .drums) > 0.9 && level(run, .bass) > 0.9 && level(run, .pad) == 0); #expect(run.tone.bright > walk.tone.bright)
-    s.arranger.move(standing); s.play(10); #expect(level(s.beats.last!, .drums) == 0); #expect(level(s.beats.last!, .pad) == 1)
-    #expect(zip(s.beats, s.beats.dropFirst()).allSatisfy { a, b in a.levels.indices.allSatisfy { abs(a.levels[$0] - b.levels[$0]) <= 0.51 } }, "громкость не прыгает")
-}
-
-@Test func gatesAndForksDoNotTouchTheMusicOfMotion() {
-    func beats(_ gates: Bool) -> [[Double]] { var s = Session(library, .motion); for i in 0..<8 { s.play(20); if gates { s.gate(i, .hyperpop); s.arranger.fork(genre: .hyperpop) } }; return s.beats.map { $0.levels + [Double($0.track), Double($0.beat)] } }
-    #expect(beats(true) == beats(false))
-}
-
-@Test func speedingUpBuildsAndLandsOnTheDownbeat() {
-    var s = Session(library, .motion, move: walking); s.play(24)
-    s.arranger.move(Movement(gait: .running, cadence: 150, energy: 0.6, trend: .rising)); s.play(6); s.arranger.move(running); s.play(20)
-    let top = s.beats.lastIndex { $0.tone.rise > 0.95 }!
-    #expect(s.beats[top + 1].beat % 4 == 0); #expect(s.beats[top + 1].tone.rise == 0); #expect(s.beats[top + 1].join != .flow, "приход открывает новый кусок")
-}
-
-@Test func brokenStepSimplifiesTheDrumsUntilItEvensOut() {
-    var s = Session(library, .motion); s.play(24)
-    s.arranger.move(Movement(gait: .running, cadence: 150, energy: 0.6, steadiness: 0.3)); s.play(12)
-    #expect(level(s.beats.last!, .plain) > 0.8); #expect(level(s.beats.last!, .drums) == 0)
-    s.arranger.move(Movement(gait: .running, cadence: 150, energy: 0.6, steadiness: 0.65)); s.play(12); #expect(level(s.beats.last!, .drums) == 0, "чуть ровнее - ещё не повод дёргаться")
-    s.arranger.move(running); s.play(12); #expect(level(s.beats.last!, .drums) > 0.8)
-    #expect(s.beats.allSatisfy { level($0, .drums) + level($0, .plain) > 0.4 }, "на переходе бит не проваливается")
-}
-
-@Test func meterTellsStandingWalkingRunningAndABrokenStep() {
-    func feel(_ m: inout MovementMeter, seconds: Double, speed: Double, cadence: Double, g: Double, uneven: Double = 0) {
-        var r = SeededRandom(3), phase = 0.0, gap = 0.5
-        for _ in 0..<Int(seconds * 50) {
-            if cadence > 0 { phase += 0.02 / gap; if phase >= 1 { phase -= 1; gap = 60 / cadence * (1 + uneven * (r.unit() * 2 - 1)) } }
-            m.shake(0, g * (cadence > 0 ? 0.4 + 2.2 * exp(-phase * 9) : 1), 0, dt: 0.02); m.update(speed: speed, cadence: cadence, dt: 0.02)
+/// Бегун с телефоном: удар стопы - всплеск ускорения. Шагомер и GPS отстают на три секунды, как на телефоне.
+private struct Body {
+    var meter = MovementMeter(), time = 0.0, phase = 0.0, gap = 0.5, random = SeededRandom(3), past: [(Double, Double)] = []
+    mutating func go(_ seconds: Double, cadence: Double, g: Double, speed: Double, uneven: Double = 0, stopAt: ((MovementMeter) -> Bool)? = nil) -> Double {
+        let start = time
+        while time < start + seconds {
+            time += 0.02; if cadence > 0 { phase += 0.02 / gap; if phase >= 1 { phase -= 1; gap = 60 / cadence * (1 + uneven * (random.unit() * 2 - 1)) } }
+            meter.shake(0.01, g * (cadence > 0 ? 0.4 + 2.2 * exp(-phase * 9) : 0.02), 0, dt: 0.02)
+            past.append((cadence, speed)); let late = past.count > 150 ? past[past.count - 150] : (0, 0)
+            meter.update(speed: late.1, cadence: late.0, dt: 0.02)
+            if let stopAt, stopAt(meter) { break }
         }
+        return time - start
     }
-    var m = MovementMeter(); feel(&m, seconds: 12, speed: 0, cadence: 0, g: 0.01); #expect(m.movement.gait == .standing); #expect(m.movement.energy < 0.05)
-    feel(&m, seconds: 10, speed: 1.3, cadence: 110, g: 0.25); let walk = m.movement; #expect(walk.gait == .walking); #expect(walk.steadiness > 0.75)
-    feel(&m, seconds: 4, speed: 2.6, cadence: 158, g: 0.9); #expect(m.movement.trend == .rising)
-    feel(&m, seconds: 20, speed: 2.6, cadence: 158, g: 0.9); #expect(m.movement.gait == .running); #expect(m.movement.trend == .even); #expect(m.movement.energy > walk.energy + 0.3); #expect(m.movement.steadiness > 0.75)
-    feel(&m, seconds: 10, speed: 2.3, cadence: 150, g: 0.9, uneven: 0.6); #expect(m.movement.steadiness < 0.5)
-    feel(&m, seconds: 3, speed: 0.8, cadence: 100, g: 0.2); #expect(m.movement.trend == .falling)
+}
+
+@Test(arguments: [(110.0, 0.25, 1.3), (150, 0.8, 2.4), (170, 1.0, 3.0)]) func stoppingIsFeltWithinASecondAndAHalf(cadence: Double, g: Double, speed: Double) {
+    var b = Body(); _ = b.go(12, cadence: cadence, g: g, speed: speed); #expect(b.meter.movement.gait == (cadence > 130 ? .running : .walking)); #expect(abs(b.meter.movement.cadence - cadence) < 5)
+    let wait = b.go(5, cadence: 0, g: g, speed: 0) { $0.movement.gait == .standing }; #expect(wait > 0.5 && wait < 1.4, "\(wait) с")
+}
+
+@Test func aShortHesitationDoesNotDropTheMusic() {
+    var b = Body(); _ = b.go(12, cadence: 150, g: 0.8, speed: 2.4)
+    for _ in 0..<4 { let t = b.go(0.45, cadence: 0, g: 0.8, speed: 2.4) { $0.movement.gait == .standing }; #expect(t > 0.44); _ = b.go(4, cadence: 150, g: 0.8, speed: 2.4) { $0.movement.gait == .standing }; #expect(b.meter.movement.gait == .running) }
+}
+
+@Test func startingAgainIsFeltAfterAFewSteps() {
+    var b = Body(); _ = b.go(8, cadence: 0, g: 0.5, speed: 0); #expect(b.meter.movement.gait == .standing)
+    #expect(b.go(6, cadence: 110, g: 0.25, speed: 1.3) { $0.movement.gait != .standing } < 2.5)
+}
+
+@Test func fasterStepsMeanMoreEnergyAndABrokenStepIsNoticed() {
+    var b = Body(), last = 0.0
+    for (c, g) in [(100.0, 0.22), (115, 0.28), (140, 0.7), (155, 0.85), (170, 1.0)] { _ = b.go(10, cadence: c, g: g, speed: c / 60); #expect(b.meter.movement.energy > last + 0.07, "\(c)"); last = b.meter.movement.energy; #expect(b.meter.movement.steadiness > 0.75) }
+    _ = b.go(10, cadence: 160, g: 0.9, speed: 2.6, uneven: 0.6); #expect(b.meter.movement.steadiness < 0.5)
+}
+
+@Test func developerSliderReplacesTheSensors() {
+    var m = MovementMeter(); func run(_ s: Double) { for _ in 0..<Int(s * 60) { m.shake(0.9, 0.9, 0, dt: 1 / 60); m.update(speed: 3, cadence: 170, dt: 1 / 60) } }
+    m.simulate(cadence: 0); run(3); #expect(m.movement.gait == .standing); #expect(m.movement.energy < 0.02)
+    m.simulate(cadence: 110); run(6); #expect(m.movement.gait == .walking); #expect(m.movement.cadence == 110)
+    m.simulate(cadence: 170); run(1); #expect(m.movement.trend == .rising); run(10); #expect(m.movement.gait == .running); #expect(m.movement.trend == .even)
+    m.simulate(cadence: 170, broken: true); run(3); #expect(m.movement.steadiness < 0.5)
+    m.simulate(cadence: 105); run(1); #expect(m.movement.trend == .falling)
 }
 
 // MARK: звук
@@ -153,71 +190,51 @@ private final class Tones: StemSource {
     let rate = 48000.0
     func read(track: Int, layer: Layer, from: Int, count: Int, _ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>) {
         for i in 0..<count {
-            let f = from + i, t = Double(f) / rate, beat = 60 / library[track].bpm
-            let u = (t + 1e-9).truncatingRemainder(dividingBy: beat)
+            let f = from + i, t = Double(f) / rate, beat = 60 / library[track].bpm, u = (t + 1e-9).truncatingRemainder(dividingBy: beat)
             let tone: Double = switch layer {
             case .drums, .plain: u < 0.03 ? 0.4 * exp(-u * 120) * sin(2 * .pi * 1800 * u) : 0
             case .bass: 0.2 * sin(2 * .pi * 80 * t)
             case .band: 0.2 * sin(2 * .pi * 440 * t)
-            case .pad: 0.1 * sin(2 * .pi * 220 * t)
+            case .pad, .solo: 0.1 * sin(2 * .pi * 220 * t)
             }
-            let x = f < 0 ? 0 : tone
-            l[i] = Float(x); r[i] = Float(x)
+            l[i] = Float(f < 0 ? 0 : tone); r[i] = l[i]
         }
     }
 }
-private func render(_ seconds: Double, _ mode: MusicMode = .gates, move: Movement = running, at events: [(Double, (inout Arranger) -> Void)]) -> (sound: [Float], mixer: StemMixer) {
-    var a = Arranger(tracks: library, genre: .garageRock, mode: mode, seed: 3); a.move(move)
+private func render(_ seconds: Double, _ cadence: Double = 170, at events: [(Double, (inout Arranger) -> Void)] = []) -> (sound: [Float], mixer: StemMixer) {
+    var a = Arranger(tracks: library, genre: .garageRock, seed: 3); a.move(pace(cadence))
     let m = StemMixer(a, source: Tones(), rate: 48000); var l = [Float](repeating: 0, count: 480), r = l, out: [Float] = [], todo = events[...]
     for k in 0..<Int(seconds * 100) { while let e = todo.first, e.0 * 100 <= Double(k) { e.1(&m.arranger); todo.removeFirst() }; m.render(&l, &r, frames: 480); out += l }
     return (out, m)
 }
 
-@Test(arguments: [150.0, 158, 142]) func everyBeatIsHeardOnTimeThroughGatesAndForks(cadence: Double) {
-    let (x, m) = render(40, move: Movement(gait: .running, cadence: cadence, energy: 0.6), at: [(3, { $0.gate(id: 1, genre: .garageRock) }), (7, { $0.gate(id: 2, genre: .garageRock) }), (13, { $0.gate(id: 3, genre: .garageRock) }), (20, { $0.gate(id: 4, genre: .hyperpop) }), (30, { $0.gate(id: 5, genre: .hyperpop, rare: true) })])
+@Test(arguments: [150.0, 158, 142]) func everyBeatIsHeardOnTimeThroughSolosAndGenres(cadence: Double) {
+    let (x, m) = render(40, cadence, at: [(3, { $0.arch(id: 1, genre: .garageRock) }), (20, { $0.arch(id: 4, genre: .hyperpop) }), (30, { $0.arch(id: 5, genre: .hyperpop, rare: true) })])
     var worst = 0.0
     for b in m.beats where b.frame > 2000 && b.frame + 3000 < x.count {
         // Щелчок в 1800 Гц: ищем его по резкому изменению соседних отсчётов.
-        let near = (b.frame - 1200..<b.frame + 1200).map { abs(x[$0 + 1] - 2 * x[$0] + x[$0 - 1]) }
-        let hit = near.firstIndex { $0 > 0.006 }
+        let near = (b.frame - 1200..<b.frame + 1200).map { abs(x[$0 + 1] - 2 * x[$0] + x[$0 - 1]) }, hit = near.firstIndex { $0 > 0.006 }
         #expect(hit != nil, "доля \(b.frame) пропала"); worst = max(worst, abs(Double((hit ?? 0) - 1200)) / 48)
     }
     #expect(worst < 14, "удар ушёл от доли на \(worst) мс")
 }
 
-@Test func bassStaysLevelAndNothingClicksAtTheSeams() {
-    let (x, m) = render(30, at: [(2, { $0.gate(id: 1, genre: .garageRock) }), (6, { $0.gate(id: 2, genre: .garageRock) }), (12, { $0.gate(id: 3, genre: .garageRock) }), (18, { $0.gate(id: 4, genre: .hyperpop) }), (24, { $0.gate(id: 5, genre: .hyperpop) })])
-    let seams = m.beats.filter { $0.beat.join != .flow && $0.frame > 48000 * 10 }; #expect(seams.count >= 3)
+@Test func bassStaysLevelAtTheSeams() {
+    let (x, m) = render(40, at: [(18, { $0.arch(id: 4, genre: .hyperpop) }), (28, { $0.arch(id: 5, genre: .garageRock) })])
+    let seams = m.beats.filter { $0.beat.join && $0.frame > 48000 * 3 && $0.frame < x.count - 48000 }; #expect(seams.count >= 3)
     for s in seams {
         // 80 Гц в окнах по 25 мс вокруг стыка: провала быть не должно.
         for k in -8..<8 {
             let a = s.frame + k * 1200; var c = 0.0, q = 0.0; for i in 0..<1200 { let w = 2 * Double.pi * 80 * Double(i) / 48000; c += Double(x[a + i]) * cos(w); q += Double(x[a + i]) * sin(w) }
-            #expect((c * c + q * q).squareRoot() / 600 > 0.09, "бас провалился у \(Double(a) / 48000) с")
+            #expect((c * c + q * q).squareRoot() / 600 > 0.09, "бас провалился у \(Double(a) / 48000) с, окно \(k): \((c * c + q * q).squareRoot() / 600)")
         }
     }
     #expect(x.allSatisfy { abs($0) < 1 })
 }
 
-@Test func openLayersSoundExactlyLikeTheFileAtItsOwnTempo() {
-    let (x, m) = render(14, .route, at: [(0.5, { $0.gate(id: 1, genre: .garageRock) }), (3, { $0.gate(id: 2, genre: .garageRock) })])
-    let b = m.beats.first { $0.frame > 48000 * 9 && $0.beat.join == .flow }!, s = Tones(); var sum = [Float](repeating: 0, count: 9600), l = sum, r = sum
-    for layer in Layer.gated { s.read(track: b.beat.track, layer: layer, from: b.beat.beat * 19200, count: 9600, &l, &r); for i in l.indices { sum[i] += l[i] } }
-    #expect((0..<9600).allSatisfy { abs(x[b.frame + $0] - sum[$0]) < 1e-3 })
-}
-
-@Test func atATrafficLightMotionModeFallsBackToThePadEvenWhenTheProgramSaysRun() {
-    let (x, _) = render(18, .motion, move: Movement(gait: .running, cadence: 150, energy: 0.7), at: [(0, { $0.program = .running }), (8, { $0.move(Movement(gait: .standing)) })])
-    // Щелчок в 1800 Гц слышен по резкому изменению соседних отсчётов, подложка в 220 Гц остаётся.
-    func click(_ r: Range<Double>) -> Float { (Int(r.lowerBound * 48000)..<Int(r.upperBound * 48000)).map { abs(x[$0 + 1] - 2 * x[$0] + x[$0 - 1]) }.max()! }
-    let still = x[(14 * 48000)..<(17 * 48000)]
-    #expect(click(14..<17) < click(4..<7) * 0.05); #expect(still.map(abs).max()! > 0.02)
-}
-
-@Test func oneSpeedUpGivesOneBuildHoweverLongItLasts() {
-    var s = Session(library, .motion, move: walking); s.play(24)
-    s.arranger.move(Movement(gait: .running, cadence: 150, energy: 0.6, trend: .rising)); s.play(64)
-    func builds() -> Int { zip(s.beats, s.beats.dropFirst()).filter { $0.tone.rise > 0.5 && $1.tone.rise == 0 }.count }
-    #expect(builds() == 1)
-    s.arranger.move(running); s.play(8); s.arranger.move(Movement(gait: .running, cadence: 150, energy: 0.6, trend: .rising)); s.play(24)
-    #expect(builds() == 2, "новое ускорение - новый разгон")
+@Test func theMelodyInASoloIsLouderThanInTheTheme() {
+    let (x, m) = render(60, 111, at: [(10, { $0.arch(id: 1, genre: .garageRock) }), (24, { $0.arch(id: 2, genre: .garageRock) }), (38, { $0.arch(id: 3, genre: .garageRock) })])
+    func tone(_ from: Int) -> Double { var c = 0.0, s = 0.0; for i in 0..<9600 { let w = 2 * Double.pi * 440 * Double(i) / 48000; c += Double(x[from + i]) * cos(w); s += Double(x[from + i]) * sin(w) }; return (c * c + s * s).squareRoot() / 4800 }
+    let solo = m.beats.first { $0.beat.lead == .band && $0.beat.levels[2] > 0.95 }!, theme = m.beats.first { $0.frame > 48000 * 5 && $0.beat.lead == nil }!
+    #expect(tone(solo.frame) > tone(theme.frame) * 3)
 }

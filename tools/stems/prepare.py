@@ -5,17 +5,23 @@
 # ///
 """Готовит клипы для игры: делит WAV на слои, закрывает дыры, проверяет и пишет AAC и tracks.json.
 
-    prepare.py clips.json --source <папка с WAV> --model-dir <папка модели> --work <кэш слоёв> --out ios/App/Resources/tracks
+    prepare.py --source <папка с WAV> --model-dir <папка модели>
 
-Клип в clips.json: {"genre", "bpm", "file", "sections"}, счёт 4/4. Где стоит каждый такт, скрипт находит сам: живая игра уходит от ровного счёта.
-`sections` - куски, между которыми прыгает игра: {"name", "kind", "first_bar", "bars", "density"}. Без них клип режется
-на четвёрки тактов там, где есть бит. `--check` печатает уровни слоёв по тактам: по ним видно, где куски и дыры.
+Новый клип - одна строка в clips.json и один запуск: пересчитываются только новые и изменённые клипы.
+
+    "garage-3": {"genre": "garageRock", "bpm": 150, "file": "family/garage_rock-3.wav", "title": "Night Bus", "lead": "Sax"}
+    "garage-solo-1": {"genre": "garageRock", "bpm": 150, "file": "solos/garage_rock-1.wav", "title": "Red Light", "lead": "Sax", "solo": true}
+
+Счёт 4/4. Где стоит каждый такт, скрипт находит сам: живая игра уходит от ровного счёта. `title` и `lead` видит игрок.
+Клип сам режется на четвёрки тактов, без пустых и тихих мест. `sections` задаёт куски руками:
+{"name", "first_bar", "bars", "density", "lead"}. `--check` печатает уровни слоёв по тактам: по ним видно, где куски и дыры.
 `drums_from` и `bass_from` у куска - с какого такта взять ударные или бас, если своих нет: бит и бас в игре не прерываются.
 `"split": "attacks"` - для музыки без ударной установки: вместо модели делит на атаки, низ и остальное.
+`"solo": true` - соло без группы, в тональности и темпе жанра: не делится, играет поверх темы на арках.
 Без замен сумма слоёв равна исходному клипу: всё, что не ударные и не бас, уходит в третий слой.
 
 Ещё два слоя скрипт делает сам: `plain` - ровный бит из бочки и малого этого же клипа, `pad` - подложка из мелодии.
-Готовая зацикленная подложка из поля `pad` заменяет самодельную. `"ride": true` выравнивает громкость по тактам.
+Готовый луп из списка `pads` заменяет самодельную подложку, `"pad": null` у клипа это отменяет. `"ride": true` выравнивает громкость по тактам.
 """
 import argparse
 import hashlib
@@ -33,9 +39,9 @@ from scipy.signal import butter, istft, resample_poly, sosfilt, sosfiltfilt, stf
 sys.path.insert(0, str(Path(__file__).parent))
 
 RATE, LAYERS, EXTRA = 48000, ("drums", "bass", "band"), ("plain", "pad")
-BITRATE = {"drums": 192000, "bass": 96000, "band": 192000, "plain": 96000, "pad": 80000}
+BITRATE = {"drums": 192000, "bass": 96000, "band": 192000, "plain": 96000, "pad": 80000, "solo": 128000}
 PAD = -21.0  # громкость подложки, дБ
-PLAIN = -23  # ровный бит, дБ RMS
+PLAIN = -20  # ровный бит, дБ RMS: вровень с живыми барабанами
 LOUDNESS, CEILING = -14.0, 2.0  # пики выше нуля мягко прижимает плеер
 PHRASE = 4  # тактов в куске, если куски не размечены
 LEAD = round(0.025 * RATE)  # за столько до удара плеер делает стык: удары бывают раньше сетки
@@ -231,17 +237,51 @@ def pad(bars, ready):
 
 
 def sections(clip, bars, usual):
+    """Куски из разметки, а без неё - фразы по четыре такта от начала клипа, где есть бит и нет провала громкости."""
     if clip.get("sections"):
         return clip["sections"]
-    out, run = [], []
-    for bar in range(1, bars.count + 2):
-        if bar <= bars.count and bars.beat_ok(bar, usual):
-            run.append(bar)
-            continue
-        for k in range(0, len(run) - 1, PHRASE):
-            out.append({"name": f"Такты {run[k]}-{run[min(k + PHRASE, len(run)) - 1]}", "first_bar": run[k], "bars": min(PHRASE, len(run) - k)})
-        run = []
-    return [s for s in out if s["bars"] >= 2]
+    mix, out = sum(bars.stems[k] for k in LAYERS), []
+    level = {b: float(db(np.sqrt((mix[:, bars.at(b):bars.at(b + 1)] ** 2).mean()))) for b in range(1, bars.count + 1)}
+    usual_level = float(np.median(list(level.values())))
+    good = [b for b in level if bars.beat_ok(b, usual) and level[b] > usual_level - 6]
+    for first in range(1, bars.count + 1, PHRASE):
+        n = 0
+        while n < PHRASE and first + n in good:
+            n += 1
+        if n >= 2:
+            out.append({"name": f"{clip.get('title', 'Theme')} {'ABCDEFGHIJKLMNOP'[len(out)]}", "first_bar": first, "bars": n})
+    return out
+
+
+def pattern(bars, first, count):
+    """Рисунок барабанов: сила низа и верха на каждой шестнадцатой."""
+    x, rows = bars.stems["drums"].mean(0), []
+    for f, k in ((150, "low"), (1500, "high")):
+        y = sosfilt(butter(4, f, k, fs=RATE, output="sos"), x)
+        row = []
+        for b in range(first, first + count):
+            a, z = bars.at(b), bars.at(b + 1)
+            row.append(rms(y[None, a:z], (z - a) // 16)[:16])
+        rows.append(np.array(row) / (np.max(row) + 1e-9))
+    return np.concatenate(rows, 1)
+
+
+def alike(a, b):
+    """Один ли это бит: сравниваются такты двух кусков, каждый с самым похожим."""
+    c = [[np.corrcoef(x, y)[0, 1] for y in b] for x in a]
+    return min(np.max(c, 1).mean(), np.max(c, 0).mean()) > 0.9
+
+
+def shine(bars, first, count):
+    """Громкость и яркость слоя: насколько он тянет на солиста. В баллы 0...1 это переводится по всему жанру."""
+    out = {}
+    for k in LAYERS:
+        x = bars.stems[k][:, bars.at(first):bars.at(first + count)].mean(0)
+        mid = sosfilt(butter(2, [300, 6000], "band", fs=RATE, output="sos"), x)
+        e = rms(mid[None], RATE // 50)
+        busy = float((np.maximum(0, np.diff(db(e + e.max() * 0.03))) > 3).sum()) / count
+        out[k] = round(float(db(x.std())) + 0.5 * float(db(mid.std())) + 0.25 * min(busy, 16), 2)
+    return out
 
 
 def cut(name, clip, bars):
@@ -255,9 +295,8 @@ def cut(name, clip, bars):
             if s.get(f"{layer}_from"):
                 bars.copy(layer, s[f"{layer}_from"], s["first_bar"], s["bars"])
     loud = {k: max(float(bars.beats(k, b).max()) for b in range(1, bars.count + 1)) for k in LAYERS}
-    lows = [bars.low(s["first_bar"], s["bars"]) for s in found]
-    out = []
-    for s, low in zip(found, lows):
+    out, grooves = [], []
+    for s in found:
         span = range(s["first_bar"], s["first_bar"] + s["bars"])
         silent = [b for b in span if not bars.beat_ok(b, usual)]
         if silent:
@@ -265,8 +304,13 @@ def cut(name, clip, bars):
         a, b = bars.at(span[0]), bars.at(span[-1] + 1)
         level = float(db(np.sqrt((sum(bars.stems[k][:, a:b] for k in LAYERS) ** 2).mean())))
         layers = [k for k in LAYERS if np.median([bars.beats(k, b).max() for b in span]) > loud[k] - 16]
-        out.append({"name": s["name"], "kind": s.get("kind", "verse"), "first": span[0] - 1, "bars": len(span), "energy": round(s.get("density", 3.5) + (level + 14) / 6, 2),
-                    "layers": layers, "low": low > max(lows) - 6})
+        beat = pattern(bars, span[0], len(span))
+        same = next((i for i, g in enumerate(grooves) if alike(g, beat)), len(grooves))
+        if same == len(grooves):
+            grooves.append(beat)
+        part = {"name": s["name"], "first": span[0] - 1, "bars": len(span), "energy": round(s.get("density", 3.5) + (level + 14) / 6, 2),
+                "layers": layers, "groove": f"{name}-{'abcdefgh'[same]}", "shine": shine(bars, span[0], len(span))}
+        out.append(part | ({"lead": s["lead"]} if s.get("lead") else {}))
     return out
 
 
@@ -290,8 +334,10 @@ def encode(x, path, bitrate):
 def prepare(name, clip, args):
     x, rate = sf.read(args.source / clip["file"], dtype="float32", always_2d=True)
     if rate != RATE:
-        raise SystemExit(f"{name}: нужен WAV 48 кГц, а тут {rate}")
+        x, rate = resample_poly(x, RATE // np.gcd(RATE, rate), rate // np.gcd(RATE, rate), axis=0).astype("f4"), RATE
     mix = np.repeat(x, 2, 1).T if x.shape[1] == 1 else x.T
+    if clip.get("solo"):
+        return solo(name, clip, mix, args)
     stems = split(name, clip, mix, args)
     edges, off = bar_map(stems["drums"], clip["bpm"])
     lufs, peak = loudness(mix)
@@ -305,38 +351,99 @@ def prepare(name, clip, args):
         ride(bars)
     out = cut(name, clip, bars)
     for p in out:
-        print(f"  {p['name']}: такты {p['first'] + 1}-{p['first'] + p['bars']}, энергия {p['energy']}, слои {' '.join(p['layers'])}{'' if p['low'] else ', мало низа'}")
+        print(f"  {p['name']}: такты {p['first'] + 1}-{p['first'] + p['bars']}, энергия {p['energy']}, слои {' '.join(p['layers'])}, бит {p['groove']}")
     if not out:
         raise SystemExit(f"{name}: не осталось ни одного целого куска")
+    ready = clip.get("pad", args.pads.get(clip["genre"]))
+    ready = sf.read(args.source / ready, dtype="float32", always_2d=True)[0].T if ready else None
     if not args.check:
         bars.stems["plain"] = plain(bars)
-        bars.stems["pad"] = pad(bars, sf.read(args.source / clip["pad"], dtype="float32", always_2d=True)[0].T if clip.get("pad") else None)
+        bars.stems["pad"] = pad(bars, ready)
         for k in LAYERS + EXTRA:
             encode(bars.stems[k], args.out / f"{name}-{k}.m4a", BITRATE[k])
-    return {"id": name, "genre": clip["genre"], "bpm": clip["bpm"], "bars": [round(int(e) / RATE, 5) for e in edges], "parts": out}
+    return {"id": name, "genre": clip["genre"], "bpm": clip["bpm"], "lead": clip.get("lead", "Guitar"),
+            "loop": min(bars.count, round(ready.shape[1] / RATE * clip["bpm"] / 240)) if ready is not None else bars.count,
+            "bars": [round(int(e) / RATE, 5) for e in edges], "parts": out}
+
+
+def solo(name, clip, mix, args):
+    """Соло кладётся как есть: такты по ровной сетке, `start` - секунда первой доли."""
+    lufs, peak = loudness(mix)
+    mix = mix * 10 ** (min(LOUDNESS - 2 - lufs, -0.5 - peak) / 20)
+    bar, start = 240 / clip["bpm"], clip.get("start", 0.0)
+    level = [float(db(np.sqrt((mix[:, int((start + b * bar) * RATE):int((start + (b + 1) * bar) * RATE)] ** 2).mean()))) for b in range(int((mix.shape[1] / RATE - start) / bar + 0.05))]
+    count = max((b + 1 for b, v in enumerate(level) if v > max(level) - 20), default=0)
+    print(f"{name}: соло, {lufs:.1f} LUFS, тактов {count}, громкость {np.round(level).astype(int)}")
+    if count < 2:
+        raise SystemExit(f"{name}: соло короче двух тактов")
+    if not args.check:
+        encode(mix, args.out / f"{name}-solo.m4a", BITRATE["solo"])
+    return {"id": name, "genre": clip["genre"], "bpm": clip["bpm"], "lead": clip.get("lead", "Solo"), "loop": count, "bars": [round(start + b * bar, 5) for b in range(count + 1)],
+            "parts": [{"name": clip.get("title", "Solo"), "first": 0, "bars": count, "energy": 4, "layers": ["solo"], "groove": "", "shine": {}}]}
+
+
+def stamp(clip, args):
+    """Отпечаток всего, от чего зависит результат: строка клипа, файл, подложка и сам скрипт."""
+    h = hashlib.sha1(json.dumps(clip, sort_keys=True).encode() + args.model.encode() + Path(__file__).read_bytes())
+    for f in (clip["file"], None if clip.get("solo") else clip.get("pad", args.pads.get(clip["genre"]))):
+        if f:
+            h.update((args.source / f).read_bytes())
+    return h.hexdigest()[:16]
+
+
+def level(tracks):
+    """Яркость слоёв становится баллом 0...1 внутри жанра."""
+    for g in {t["genre"] for t in tracks}:
+        parts = [p for t in tracks if t["genre"] == g for p in t["parts"] if p["shine"]]
+        for k in LAYERS:
+            v = [p["shine"][k] for p in parts]
+            for p in parts:
+                p["shine"] = p["shine"] | {k: round((p["shine"][k] - min(v)) / (max(v) - min(v) + 1e-9), 2)}
 
 
 def main():
+    here = Path(__file__).parent
     p = argparse.ArgumentParser()
-    p.add_argument("clips", type=Path)
+    p.add_argument("clips", type=Path, nargs="?", default=here / "clips.json")
     p.add_argument("--source", type=Path, required=True)
-    p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--out", type=Path, default=here / "../../ios/App/Resources/tracks")
+    p.add_argument("--work", type=Path, default=Path.home() / ".cache/trek-stems")
     p.add_argument("--model", default="scnet")
     p.add_argument("--model-dir", type=Path, required=True)
-    p.add_argument("--only", action="append", help="готовить один клип, остальные в tracks.json останутся")
+    p.add_argument("--only", action="append", help="готовить только этот клип")
     p.add_argument("--check", action="store_true", help="только проверить, файлы не писать")
     args = p.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
-    clips, library = json.loads(args.clips.read_text()), args.out / "tracks.json"
-    done = {t["id"]: t for t in json.loads(library.read_text())["tracks"]} if library.exists() else {}
+    book = json.loads(args.clips.read_text())
+    clips, args.pads, bad = book["clips"], book["pads"], []
     for name, clip in clips.items():
-        if not args.only or name in args.only:
-            done[name] = prepare(name, clip, args)
+        if args.only and name not in args.only:
+            continue
+        note = args.work / f"{name}.json"
+        mark, was = stamp(clip, args), json.loads(note.read_text()) if note.exists() else {}
+        files = [args.out / f"{name}-{k}.m4a" for k in (("solo",) if clip.get("solo") else LAYERS + EXTRA)]
+        if not args.check and was.get("mark") == mark and all(f.exists() for f in files):
+            continue
+        try:
+            track = prepare(name, clip, args)
+        except SystemExit as e:
+            # Один плохой клип не мешает остальным.
+            bad.append(str(e))
+            continue
+        if not args.check:
+            note.write_text(json.dumps({"mark": mark, "track": track}, ensure_ascii=False))
     if not args.check:
-        library.write_text(json.dumps({"rate": RATE, "tracks": [done[k] for k in sorted(done)]}, ensure_ascii=False, indent=1) + "\n")
-        print(f"всего {sum(f.stat().st_size for f in args.out.glob('*.m4a')) / 1e6:.1f} МБ, клипов {len(done)}")
+        tracks = [json.loads(f.read_text())["track"] for k in sorted(clips) if (f := args.work / f"{k}.json").exists() and k not in [b.split(":")[0].split(",")[0] for b in bad]]
+        level(tracks)
+        keep = {f"{t['id']}-{k}.m4a" for t in tracks for k in (("solo",) if t["parts"][0]["layers"] == ["solo"] else LAYERS + EXTRA)}
+        for f in args.out.glob("*.m4a"):
+            if f.name not in keep:
+                f.unlink()
+        (args.out / "tracks.json").write_text(json.dumps({"rate": RATE, "tracks": tracks}, ensure_ascii=False, indent=1) + "\n")
+        print(f"всего {sum(f.stat().st_size for f in args.out.glob('*.m4a')) / 1e6:.1f} МБ, клипов {len(tracks)}")
+    if bad:
+        raise SystemExit("Не вошли:\n  " + "\n  ".join(bad))
 
 
 if __name__ == "__main__":
