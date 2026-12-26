@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 GENRES = {"funk": ("funk", 160, {}), "hyperpop": ("hyperpop", 150, {}), "industrial": ("industrialRock", 160, {}),
           "orchestral": ("orchestral", 156, {"split": "attacks", "ride": True}), "garage": ("garageRock", 150, {})}
 NAME = re.compile(rf"({'|'.join(GENRES)})-(pad|solo-\d+|\d+)")
-BIGGEST, APP = 100_000_000, 80_000_000
+BIGGEST, APP = 100_000_000, 100_000_000
 
 
 def unpack(path, folder, drafts):
