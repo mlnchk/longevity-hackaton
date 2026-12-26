@@ -2,36 +2,36 @@ import Core
 import simd
 import SwiftUI
 
-/// Характер кольца: складки, толщина, наклон прядей и краски. Funk повторяет янтарное кольцо из камеры.
+/// Кольцо знакомства говорит на языке арок: тот же край жанра, плоский цвет и чёрные прорези вместо светотени.
 struct RingLook {
-    /// Сколько складок и какой глубины. `peak` больше 1 - острые шипы, меньше 1 - пухлые дольки с узкими бороздами.
-    var folds: Double, depth: Double, peak: Double
-    /// Толщина в долях радиуса, наклон прядей в радианах, скорость, с которой ползут складки.
-    var thick: Double, slant: Double, drift: Double
-    /// Плотность: от 0,9 кольцо сплошное, у 0,4 остаются отдельные струны.
-    var strand: Double
-    var groove: SIMD3<Double>, main: SIMD3<Double>, edge: SIMD3<Double>
+    /// Сколько складок и на сколько впадина ниже гребня, в долях радиуса.
+    var folds: Double, depth: Double
+    /// Дырка в долях радиуса. Наклон прорези в радианах, `nil` - прорезей нет. Скорость, с которой ползут складки.
+    var hole: Double, slant: Double?, drift: Double
+    var main: SIMD3<Double>, bed: SIMD3<Double>
+    /// Профиль складки: `x` 0 - гребень, 0.5 - впадина.
+    var rise: (Double) -> Double
 
-    static let plain = RingLook(folds: 7, depth: 0.3, peak: 0.6, thick: 0.13, slant: 0.32, drift: 0.25, strand: 1.3, groove: [0.5, 0.3, 0.04], main: [1, 0.78, 0.15], edge: [1, 0.97, 0.8])
-    /// Насколько прядь поднята над бороздой, 0...1.
-    func crest(_ a: Double, _ t: Double) -> Double {
-        let h = 0.5 + 0.5 * cos(folds * a - drift * t)
-        return peak >= 1 ? pow(h, peak) : 1 - pow(1 - h, 1 / peak)
-    }
+    static let plain = RingLook(folds: 7, depth: 0.07, hole: 0.8, slant: 0.2, drift: 0.25, main: rgb(sunPaint), bed: [0.3, 0.2, 0.02], rise: petal)
+    static func petal(_ x: Double) -> Double { abs(cos(x * .pi)) }
+    static func rgb(_ c: UIColor) -> SIMD3<Double> { var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0; c.getRed(&r, green: &g, blue: &b, alpha: &a); return [r, g, b] }
+    /// Положение на складке, 0..<1.
+    func fold(_ a: Double, _ t: Double) -> Double { let x = (folds * a - drift * t) / (2 * .pi); return x - x.rounded(.down) }
 }
+private let sunPaint = UIColor(red: 1, green: 0.78, blue: 0.15, alpha: 1)
 extension Genre {
-    var ringLook: RingLook {
-        switch self {
-        // Скрученный жгут из широких складок.
-        case .funk: RingLook(folds: 7, depth: 0.62, peak: 0.6, thick: 0.25, slant: 0.42, drift: 0.35, strand: 1.3, groove: [0.62, 0.16, 0], main: [1, 0.58, 0.02], edge: [1, 0.96, 0.72])
-        // Пузыри: круглые глянцевые дольки.
-        case .hyperpop: RingLook(folds: 9, depth: 0.62, peak: 0.36, thick: 0.29, slant: 0, drift: 0.9, strand: 1.35, groove: [0.66, 0.04, 0.36], main: [1, 0.31, 0.66], edge: [1, 0.89, 0.945])
-        // Шипы.
-        case .industrialRock: RingLook(folds: 11, depth: 0.84, peak: 2.2, thick: 0.36, slant: -0.24, drift: 0.12, strand: 1.2, groove: [0.48, 0.03, 0], main: [0.96, 0.19, 0.11], edge: [1, 0.85, 0.79])
-        // Канат из длинных косых прядей.
-        case .orchestral: RingLook(folds: 3, depth: 0.55, peak: 1.2, thick: 0.27, slant: 1.5, drift: 0.22, strand: 0.34, groove: [0.04, 0.17, 0.61], main: [0.18, 0.525, 1], edge: [0.87, 0.945, 1])
-        // Протектор: частые крупные зубцы, катится быстрее всех.
-        case .garageRock: RingLook(folds: 20, depth: 0.4, peak: 0.5, thick: 0.27, slant: 0.2, drift: 2.4, strand: 1.3, groove: [0.25, 0.35, 0], main: [0.705, 0.9, 0.12], edge: [0.97, 1, 0.82])
+    /// Складок и глубины столько же, сколько у кольца этого жанра на карте (`Look.shape`), цвета оттуда же.
+    static let ringLooks: [Genre: RingLook] = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.ringLook) })
+    private var ringLook: RingLook {
+        let main = RingLook.rgb(look.tint), bed = RingLook.rgb(look.bed), funk = self == .funk
+        switch look.shape {
+        case .petals(let n): return RingLook(folds: Double(n), depth: 0.2, hole: 0.6, slant: funk ? 0.32 : 0, drift: funk ? 0.35 : 0.9, main: main, bed: bed, rise: RingLook.petal)
+        case .spikes(let n): return RingLook(folds: Double(n), depth: 0.32, hole: 0.55, slant: nil, drift: 0.12, main: main, bed: bed) { x in
+            // Стороны шипа прямые, поэтому радиус вдоль них меняется не равномерно.
+            let low = 0.68, all = Double.pi / Double(n), a = min(x, 1 - x) * 2 * all; return (low * sin(all) / (sin(a) + low * sin(all - a)) - low) / (1 - low)
+        }
+        case .teeth(let n): return RingLook(folds: Double(n), depth: 0.13, hole: 0.6, slant: nil, drift: 2.4, main: main, bed: bed) { min(1, max(0, 0.5 + 0.85 * cos($0 * 2 * .pi))) }
+        case .rope: return RingLook(folds: 12, depth: 0.05, hole: 0.6, slant: 0.5, drift: 0.22, main: main, bed: bed, rise: RingLook.petal)
         }
     }
 }
@@ -67,7 +67,7 @@ struct Spring {
         pulse.advance(dt); squash.advance(dt); lit.advance(dt); body.advance(dt); radar.advance(dt); for i in mix.indices { mix[i].advance(dt) }
     }
     var looks: [(RingLook, Double)] {
-        let all = [RingLook.plain] + Genre.allCases.map(\.ringLook), w = mix.map { max(0, $0.value) }, sum = max(0.001, w.reduce(0, +))
+        let all = [RingLook.plain] + Genre.allCases.map { Genre.ringLooks[$0]! }, w = mix.map { max(0, $0.value) }, sum = max(0.001, w.reduce(0, +))
         return zip(all, w).compactMap { $1 / sum > 0.01 ? ($0, $1 / sum) : nil }
     }
 }
@@ -86,7 +86,7 @@ struct RingView: View {
     /// Уровень звука и карта берутся в момент кадра.
     let level: () -> (low: Double, high: Double), around: () -> Around?
     @Environment(\.accessibilityReduceMotion) private var calm
-    /// Свет выходит за рамку, иначе его обрезает ровной линией.
+    /// На шаге и разрыве кольцо выходит за рамку, иначе его обрезает ровной линией.
     private static let halo: CGFloat = 70
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / (calm ? 30 : 60))) { line in
@@ -100,77 +100,59 @@ struct RingView: View {
     private func draw(_ g: inout GraphicsContext, _ size: CGSize) {
         let sound = level(), looks = motion.looks, map = around(), show = motion.radar.value, t = calm ? 0 : motion.time
         let pulse = motion.pulse.value, torn = calm ? 0 : motion.burst, squash = min(1, max(-0.15, motion.squash.value)) * (calm ? 0.35 : 1)
-        // Запас по краям: на шаге и разрыве кольцо растёт.
-        let room = max(20, min(size.width, size.height) / 2 - Self.halo), radius = room * (0.68 + 0.04 * show) * (1 + (calm ? 0 : 0.055 * pulse + 0.02 * sound.low) + 0.2 * torn)
         func blend(_ k: (RingLook) -> Double) -> Double { looks.reduce(0) { $0 + k($1.0) * $1.1 } }
         func tint(_ k: (RingLook) -> SIMD3<Double>) -> SIMD3<Double> { looks.reduce(.zero) { $0 + k($1.0) * $1.1 } }
-        let body = 0.75 + 0.25 * motion.body.value, thick = blend(\.thick) * radius * body * (1 + (calm ? 0 : 0.22 * pulse + 0.16 * sound.low)) * (1 - 0.3 * show), slant = blend(\.slant), strand = blend(\.strand), depth = blend(\.depth)
-        let groove = tint(\.groove), main = tint(\.main), edge = tint(\.edge), glow = 0.94 + 0.12 * sound.low + 0.25 * pulse
-        func color(_ c: SIMD3<Double>, _ a: Double = 1) -> Color { Color(red: min(1, max(0, c.x)), green: min(1, max(0, c.y)), blue: min(1, max(0, c.z))).opacity(max(0, a)) }
+        func color(_ c: SIMD3<Double>) -> Color { Color(red: min(1, max(0, c.x)), green: min(1, max(0, c.y)), blue: min(1, max(0, c.z))) }
+        // Запас по краям: на шаге и разрыве кольцо растёт.
+        let room = max(20, min(size.width, size.height) / 2 - Self.halo), radius = room * 0.86 * (1 + (calm ? 0 : 0.055 * pulse + 0.03 * sound.low) + 0.16 * torn)
+        // Чем дольше человек двигается, тем толще кольцо. Вокруг карты оно тоньше.
+        let hole = radius * (1 - (1 - blend(\.hole)) * (0.75 + 0.25 * motion.body.value) * (1 - 0.3 * show) * (1 - 0.35 * torn)), deep = calm ? 1 : 1 + 0.25 * pulse + 0.5 * sound.low
 
         // Кольцо приседает вместе с человеком: ниже, шире и площе.
         g.translateBy(x: size.width / 2, y: size.height / 2 + room * 0.2 * squash)
         g.scaleBy(x: 1 + 0.09 * squash, y: 1 - 0.34 * squash)
 
-        if let map, show > 0.02 { draw(map, &g, radius - thick * 0.75, show, main) }
+        if let map, show > 0.02 { draw(map, &g, hole - 6, show) }
 
-        // Свет вокруг.
-        g.drawLayer { l in
-            l.addFilter(.blur(radius: thick * 0.75)); l.opacity = (0.34 + 0.2 * pulse + 0.14 * sound.low) * (1 - 0.6 * torn) * (0.35 + 0.65 * max(motion.dim, motion.lit.value))
-            l.stroke(Path(ellipseIn: CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2)), with: .color(color(main)), lineWidth: thick * 1.7)
-        }
-
-        let count = 168, gap = 2 * Double.pi / Double(count), solid = min(1, max(0, (strand - 0.4) / 0.5))
         // Кольцо привязано к сторонам света, пока человек крутится: он смотрит вверх экрана, а мир едет вокруг.
+        // Углы здесь от верха экрана по часовой стрелке.
         let spin = map.map { ($0.facing - .pi / 2) * show } ?? 0
-        let dim = motion.dim
-        struct Rib { var a = 0.0, crest = 0.0, size = 0.0 }
-        let ribs = (0...count + 1).map { i -> Rib in
-            let a = Double(i) * gap + .pi, own = a - spin; var crest = 0.0
-            for (k, w) in looks { crest += k.crest(own, t) * w }
-            if !calm { crest += 0.07 * sound.high * sin(own * 24 + t * 9) }
-            crest = min(1, max(0, crest))
-            // Разрыв съедает кольцо от борозд к гребням: остаются лепестки.
-            return Rib(a: a, crest: crest, size: thick * max(0, 1 - depth + depth * crest - torn * 0.75))
-        }
-        func at(_ r: Rib, _ k: Double) -> CGPoint { let d = radius + r.size * cos(k * .pi), b = r.a + slant * (k - 0.5); return CGPoint(x: d * sin(b), y: -d * cos(b)) }
-        for i in 0...count {
-            let r = ribs[i], n = ribs[i + 1]
-            guard r.size > 0.4 || n.size > 0.4 else { continue }
-            let lit = light(r.a, map, show), h = r.crest, base = h < 0.5 ? groove + (main - groove) * (h / 0.5) : main + (edge - main) * ((h - 0.5) * 0.7)
-            // Поперёк свет падает сверху снаружи: кольцо кажется круглым.
-            func tone(_ k: Double) -> Color { color((k < 1 ? groove * (0.5 * (1 - k)) + base * k : base + (edge - base) * (k - 1)) * glow * (dim + 0.06 + (0.94 - dim) * lit), 1) }
-            let across = Gradient(stops: [.init(color: tone(0.42), location: 0), .init(color: tone(0.95), location: 0.2), .init(color: tone(1.28), location: 0.36), .init(color: tone(0.85), location: 0.66), .init(color: tone(0.3), location: 1)])
-            let shade = GraphicsContext.Shading.linearGradient(across, startPoint: at(r, 0), endPoint: at(r, 1))
-            if solid > 0.01 {
-                // Чуть заходит на соседнюю прядь, чтобы не было щелей.
-                let over = Rib(a: n.a + gap * 0.25, crest: n.crest, size: n.size)
-                var p = Path(); p.move(to: at(r, 0)); for k in 1...6 { p.addLine(to: at(r, Double(k) / 6)) }; for k in 0...6 { p.addLine(to: at(over, 1 - Double(k) / 6)) }; p.closeSubpath()
-                var layer = g; layer.opacity = solid; layer.fill(p, with: shade)
+        func at(_ a: Double, _ d: Double) -> CGPoint { CGPoint(x: d * sin(a), y: -d * cos(a)) }
+        var ring = Path(); let n = 720
+        ring.addLines((0..<n).map { i in
+            let a = Double(i) / Double(n) * 2 * .pi, down = looks.reduce(0.0) { $0 + $1.0.depth * (1 - $1.0.rise($1.0.fold(a - spin, t))) * $1.1 }
+            return at(a, radius * (1 - down * deep))
+        }); ring.closeSubpath(); ring.addEllipse(in: CGRect(x: -hole, y: -hole, width: hole * 2, height: hole * 2))
+        // Две плоские краски: тёмная подложка жанра и его цвет там, где кольцо уже горит. На шаге цвет светлее.
+        let main = tint(\.main), bed = tint(\.bed), fill = FillStyle(eoFill: true)
+        g.fill(ring, with: .color(color(bed + (main - bed) * max(0, motion.dim - 0.1))), style: fill)
+        var lit = g; if let pie = burning(map, show, radius * 1.3) { lit.clip(to: pie) }
+        lit.fill(ring, with: .color(color(main + (SIMD3(repeating: 1) - main) * min(0.35, max(0, calm ? 0 : 0.3 * pulse)))), style: fill)
+        // Прорези по бороздам, как чёрная обводка у колец на карте. Разрыв раздвигает их: остаются лепестки.
+        for (k, w) in looks {
+            // Прорезь кончается ровно во впадине. При разрыве она выпрямляется, и лепесток остаётся целым.
+            var cuts = Path(); let slant = (k.slant ?? 0) * (1 - torn), line = radius * ((k.slant == nil ? 0 : 0.035) + torn * 2.6 / k.folds) * w, end = radius * (torn > 0.02 ? 1.1 : 1 - k.depth * deep) + line * 0.6
+            guard line > 0.3 else { continue }
+            for i in 0..<Int(k.folds) {
+                let a = (2 * .pi * (Double(i) + 0.5) + k.drift * t) / k.folds + spin
+                cuts.move(to: at(a - slant, hole * (0.98 - 0.1 * torn))); cuts.addQuadCurve(to: at(a, end), control: at(a - slant * 0.75, (hole + end) / 2))
             }
-            if i % 2 == 0 || solid < 0.99 {
-                // Светлые нити вдоль прядей.
-                var p = Path(); p.move(to: at(r, 0.05)); for k in 1...8 { p.addLine(to: at(r, 0.05 + 0.88 * Double(k) / 8)) }
-                let bright = color(edge, (0.16 + 0.44 * h) * (dim + (1 - dim) * lit))
-                if solid > 0.01, i % 2 == 0 { var l = g; l.opacity = solid; l.stroke(p, with: .color(bright), lineWidth: 1.1) }
-                if solid < 0.99 { var l = g; l.opacity = 1 - solid; l.stroke(p, with: shade, lineWidth: 1.5) }
-            }
+            g.stroke(cuts, with: .color(night), lineWidth: line)
         }
     }
 
-    /// Насколько горит прядь: на шагах кольцо замыкается сверху по часовой стрелке, на повороте - где уже смотрели.
-    private func light(_ a: Double, _ map: Around?, _ show: Double) -> Double {
-        let turn = (a / (2 * .pi)).truncatingRemainder(dividingBy: 1), lit = min(1, max(0, (motion.lit.value * 1.03 - turn) / 0.03 + (motion.lit.value >= 0.995 ? 1 : 0)))
-        guard let map, show > 0.5, let seen = map.seen else { return lit }
-        return sees(map.facing - a, seen, map.facing) ? 1 : 0.12
-    }
-    private func sees(_ world: Double, _ seen: ClosedRange<Double>, _ facing: Double) -> Bool {
-        let mid = (seen.lowerBound + seen.upperBound) / 2, half = (seen.upperBound - seen.lowerBound) / 2 + 0.42
-        return half >= .pi || abs(angleDiff(world, mid)) < half
+    /// Какая часть кольца горит: на шагах оно замыкается сверху по часовой стрелке, на повороте - где уже смотрели. `nil` - всё.
+    private func burning(_ map: Around?, _ show: Double, _ r: Double) -> Path? {
+        var from = 0.0, to = 2 * .pi * min(1, max(0, motion.lit.value))
+        if let map, show > 0.5, let seen = map.seen {
+            let half = (seen.upperBound - seen.lowerBound) / 2 + 0.42, mid = map.facing - (seen.lowerBound + seen.upperBound) / 2; from = mid - half; to = mid + half
+        }
+        guard to - from < 2 * .pi * 0.995 else { return nil }
+        var pie = Path(); pie.move(to: .zero); for i in 0...60 { let a = from + (to - from) * Double(i) / 60; pie.addLine(to: CGPoint(x: r * sin(a), y: -r * cos(a))) }; pie.closeSubpath(); return pie
     }
 
     /// Настоящие дороги вокруг, сверху экрана то, что впереди.
-    private func draw(_ m: Around, _ g: inout GraphicsContext, _ radius: Double, _ show: Double, _ main: SIMD3<Double>) {
+    private func draw(_ m: Around, _ g: inout GraphicsContext, _ radius: Double, _ show: Double) {
         let k = radius / Around.reach, c = cos(.pi / 2 - m.facing), s = sin(.pi / 2 - m.facing)
         func put(_ p: P2) -> CGPoint { CGPoint(x: (p.x * c - p.y * s) * k, y: -(p.x * s + p.y * c) * k) }
         g.drawLayer { l in
@@ -196,6 +178,6 @@ struct RingView: View {
         // Первые ворота: кружок на своём месте, а если они дальше края, стрелка у края.
         let q = put(goal.at), d = hypot(q.x, q.y), far = d > radius - 20, f = far ? (radius - 24) / max(1, d) : 1, e = CGPoint(x: q.x * f, y: q.y * f)
         if d > 34 { var way = Path(); way.move(to: CGPoint(x: e.x * 16 / hypot(e.x, e.y), y: e.y * 16 / hypot(e.x, e.y))); way.addLine(to: e); g.stroke(way, with: .color(.white.opacity(0.85 * show)), style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [2, 8])) }
-        g.fill(Path(ellipseIn: CGRect(x: e.x - 15, y: e.y - 15, width: 30, height: 30)), with: .color(.white.opacity(show))); g.stroke(Path(ellipseIn: CGRect(x: e.x - 9, y: e.y - 9, width: 18, height: 18)), with: .color(goal.color.opacity(show)), lineWidth: 5)
+        g.fill(Path(ellipseIn: CGRect(x: e.x - 15, y: e.y - 15, width: 30, height: 30)), with: .color(.white.opacity(show))); g.stroke(Path(ellipseIn: CGRect(x: e.x - 9, y: e.y - 9, width: 18, height: 18)), with: .color((goal.color == .white ? night : goal.color).opacity(show)), lineWidth: 5)
     }
 }

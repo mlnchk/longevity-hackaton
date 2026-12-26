@@ -73,9 +73,9 @@ struct TargetCard: View {
     var body: some View {
         if let t = m.target {
             HStack(spacing: 14) {
-                Image(systemName: "music.note").font(.text(24, .bold)).foregroundStyle(night).frame(width: 52, height: 52).background(t.gate.genre.color, in: .circle)
+                Image(systemName: t.gate.surprise ? "questionmark" : "music.note").font(.text(24, .bold)).foregroundStyle(night).frame(width: 52, height: 52).background(t.gate.surprise ? .white : t.gate.genre.color, in: .circle)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t.gate.genre.title).font(.text(19, .heavy))
+                    Text(t.gate.surprise ? "Surprise" : t.gate.genre.title).font(.text(19, .heavy))
                     Text(gives(t)).font(.text(15, .medium)).fixedSize(horizontal: false, vertical: true)
                     Text("\(km(t.distance)), \(minutes(t.distance)) of running").font(.text(17, .bold)).foregroundStyle(quiet)
                 }
@@ -84,7 +84,7 @@ struct TargetCard: View {
             }.foregroundStyle(.white).padding(.leading, 14).padding(.vertical, 12).background(night, in: .rect(cornerRadius: 24))
         }
     }
-    private func gives(_ t: RunModel.Target) -> String { t.gate.genre == m.genre ? "Run through it for the drop and a new theme" : "Run through it to switch genre" }
+    private func gives(_ t: RunModel.Target) -> String { t.gate.surprise ? "Run through it to find out what plays" : t.gate.genre == m.genre ? "Run through it for the drop and a new theme" : "Run through it to switch genre" }
     private func minutes(_ d: Double) -> String { let s = d / beginnerPace; return s < 60 ? "under a minute" : "\(Int((s / 60).rounded())) min" }
 }
 struct Big: ButtonStyle {

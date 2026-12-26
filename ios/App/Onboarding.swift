@@ -282,9 +282,10 @@ struct Tuning: Codable, Equatable {
     var around: Around? {
         guard step == .around && stage != .ready || step == .out else { return nil }
         let here = game.here, r = Around.reach, base = north ?? .pi / 2
-        let lanes = (game.run?.lanes ?? []).filter { l in l.points.contains { simd_distance($0, here) < r * 1.4 } }.compactMap { l in l.genre.map { g in (points: l.points.map { $0 - here }, color: g.color) } }
-        let gates = (game.run?.near(here, radius: r) ?? []).map { (at: $0.position - here, color: $0.genre.color) }
-        return Around(lanes: lanes, gates: gates, goal: step == .out ? target.map { ($0.position - here, $0.genre.color) } : nil, facing: facing, seen: step == .around && stage == .live ? turn.least + base...turn.most + base : nil)
+        // Дорога в тумане серая, у сюрприза белая.
+        let lanes = (game.run?.lanes ?? []).filter { l in l.points.contains { simd_distance($0, here) < r * 1.4 } }.map { l in (points: l.points.map { $0 - here }, color: l.genre?.color ?? (l.open ? .white : Land.street)) }
+        let gates = (game.run?.near(here, radius: r) ?? []).map { (at: $0.position - here, color: $0.surprise ? .white : $0.genre.color) }
+        return Around(lanes: lanes, gates: gates, goal: step == .out ? target.map { ($0.position - here, $0.surprise ? .white : $0.genre.color) } : nil, facing: facing, seen: step == .around && stage == .live ? turn.least + base...turn.most + base : nil)
     }
     private func findGoal() {
         let here = game.here, near = game.run?.near(here, radius: 600).min { simd_distance($0.position, here) < simd_distance($1.position, here) }
