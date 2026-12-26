@@ -26,7 +26,12 @@ public struct MovementMeter: Sendable {
     private var slow = 0.0, above = false, lastStep = -10.0, gaps: [Double] = [], top = 0.0
     private var quick = 0.0, calm = 0.0, started = false
 
+    private var fake: (cadence: Double, broken: Bool)?
+
     public init() {}
+
+    /// Дев-меню: вместо датчиков темп с ползунка, шагов в минуту. `nil` - снова слушать датчики.
+    public mutating func simulate(cadence: Double?, broken: Bool = false) { fake = cadence.map { ($0, broken) } }
 
     /// Ускорение тела без силы тяжести, в g.
     public mutating func shake(_ x: Double, _ y: Double, _ z: Double, dt: Double) {
@@ -46,6 +51,13 @@ public struct MovementMeter: Sendable {
     /// `standing`, `walking` или `running` решает `Drive`: короткие провалы GPS его не сбивают.
     public mutating func update(speed: Double, cadence: Double, dt: Double) {
         guard dt > 0, speed.isFinite else { return }
+        if let f = fake {
+            let c = f.cadence < 40 ? 0 : f.cadence, goal = c == 0 ? 0 : min(1, max(0.1, (c - 75) / 110))
+            movement.gait = c == 0 ? .standing : c < 132 ? .walking : .running
+            movement.trend = goal - movement.energy > 0.1 ? .rising : goal - movement.energy < -0.1 ? .falling : .even
+            movement.cadence = c; movement.energy += (goal - movement.energy) * (1 - exp(-dt / 0.8))
+            movement.steadiness += ((f.broken ? 0.2 : 1) - movement.steadiness) * (1 - exp(-dt / 0.6)); return
+        }
         drive.update(speed: speed, cadence: cadence, dt: dt); movement.gait = drive.gait; movement.cadence = cadence
         let felt = clock - shaken < 1 && shaken >= 0
         if !felt { clock += dt }

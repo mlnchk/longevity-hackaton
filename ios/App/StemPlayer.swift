@@ -89,14 +89,20 @@ final class StemPlayer: @unchecked Sendable {
     func gate(id: Int, genre: Genre, rare: Bool = false) { tell { $0.gate(id: id, genre: genre, rare: rare) } }
     /// Бегун свернул на дорогу другого жанра: он вступит с начала такта. В режиме движения ничего не меняет.
     func fork(genre: Genre) { tell { $0.fork(genre: genre) } }
+    /// Пройдена арка: своего жанра - соло, другого - смена жанра с начала такта. Редкая - длинное соло и самая яркая тема.
+    func arch(id: Int, genre: Genre, rare: Bool) { gate(id: id, genre: genre, rare: rare) }
     /// Жанр выбрал человек, например в знакомстве. Действует в любом режиме.
     func choose(genre: Genre) { tell { $0.choose(genre) } }
     /// Что слышно сейчас.
-    struct Now { let genre: Genre, mode: MusicMode, clip: String, part: String, open: Int, levels: [Double], beat: Int, phase: Double }
+    struct Now { let genre: Genre, mode: MusicMode, clip: String, part: String, open: Int, levels: [Double], beat: Int, phase: Double
+        /// Тема, кто сейчас солирует и насколько горячая музыка, 0...1.
+        var theme: String { part }
+        let lead: String?, heat: Double
+    }
     var now: Now? {
         guard let (b, phase) = beat else { return nil }
         let t = tracks[b.track]
-        return Now(genre: t.genre, mode: b.mode, clip: t.id, part: t.parts[b.part].name, open: open, levels: b.levels, beat: b.beat, phase: phase)
+        return Now(genre: t.genre, mode: b.mode, clip: t.id, part: t.parts[b.part].name, open: open, levels: b.levels, beat: b.beat, phase: phase, lead: nil, heat: b.levels.prefix(3).reduce(0, +) / 3)
     }
     private func tell(_ change: @escaping (inout Arranger) -> Void) { lock.withLock { inbox.append(change) } }
     /// Доля, которая слышна сейчас: её номер от начала и фаза 0...1.
