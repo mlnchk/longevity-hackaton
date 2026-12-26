@@ -36,3 +36,9 @@ private func walk(_ line: [P2], to g: Gate, on n: PathNetwork) -> [(at: Double, 
     for i in 0..<400 { let p = P2(195 + .random(in: -4...4, using: &r), .random(in: -6...6, using: &r)), was = s.clear; s.look(at: g, from: p, road: 300 - p.x, on: n, time: Double(i) / 4); if i > 0, was != s.clear { changes += 1 } }
     #expect(changes <= 1)
 }
+@Test func hologramAroundTheCornerIsSeenOnlyAfterTheTurn() throws {
+    // До угла 100 м, голограмма в 30 м за ним, в 7 м от дороги.
+    let n = try town([[.zero, P2(100, 0), P2(100, 200)]]), h = Hologram(id: 1, position: P2(93, 30), meme: 0, side: .pi); var s = Sight(), seen: [Double] = []
+    for m in stride(from: 60.0, through: 110, by: 0.5) { s.look(at: h, from: Run.point([.zero, P2(100, 0), P2(100, 200)], at: m), on: n, time: m / 2.5); if s.clear { seen.append(m) } }
+    let first = try #require(seen.first); #expect(first > 88 && first < 104, "появилась на \(first) м, угол на 100")
+}

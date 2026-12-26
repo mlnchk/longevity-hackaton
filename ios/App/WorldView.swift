@@ -77,13 +77,16 @@ private struct WorldCanvas: UIViewRepresentable {
     private var geo = false, lastGeo = 0.0, compass = CLLocationManager(), lens = RunModel.Lens.live, lastPose = 0.0, lastNorth = Date.distantPast
     private var ground: Float = -1.35, time = 0.0, passedAt = -100.0, lastRay = 0.0
     private var scenery: Scenery?
+    private let holograms = Holograms()
+    /// Видно ли голограмму с дороги, решаем четыре раза в секунду, как и у арок.
+    private var glimpses: [Int: (sight: Sight, looked: Double)] = [:]
     #if DEBUG
     private var journal: ArJournal?
     #endif
     init(_ m: RunModel, _ f: Fitting) { model = m; fitting = f }
 
     func attach(_ v: ARView) {
-        view = v; v.scene.addAnchor(root); Ring.warm()
+        view = v; v.scene.addAnchor(root); root.addChild(holograms); Ring.warm(); Holograms.warm()
         if model.isDemo {
             ground = 0; v.scene.addAnchor({ let a = AnchorEntity(world: .zero); camera.camera.fieldOfViewInDegrees = 62; a.addChild(camera); camera.addChild(edge); return a }())
             if let d = model.demo { let s = Scenery(model.network, truth: d.truth); scenery = s; root.addChild(s.root); s.light(v) }
@@ -246,7 +249,7 @@ private struct WorldCanvas: UIViewRepresentable {
         if wait, abs(fitting.progress - al.progress) > 0.02 { fitting.progress = al.progress }
         // Место потеряно: гаснет всё. Нашлась ошибка: указатели гаснут, а арки доедут до места или соберутся там заново.
         if !al.ready { epoch = al.epoch; scatter() } else if al.epoch != epoch { epoch = al.epoch; fadeSigns() }
-        guard al.ready, let run = model.run else { return }
+        guard al.ready, let run = model.run else { holograms.update([], camera: cam, look: [0, 0, -1], time: time, dt: dt) { _ in }; return }
         let me = P2(Double(cam.x), Double(-cam.z)), next = model.ahead
         // Первыми та, к которой бежим, и ближайшая смена жанра, за ними ближние. Соло-арка издали не видна, поэтому места не занимает.
         func far(_ g: Gate) -> Double { g.id == next?.gate.id || g.id == run.drop?.gate.id ? 0 : simd_distance(g.position, model.here) }
@@ -280,7 +283,7 @@ private struct WorldCanvas: UIViewRepresentable {
             x.sign.update(at: hang, camera: cam, distance: simd_distance(SIMD2(hang.x, hang.z), SIMD2(cam.x, cam.z)), top: x.sight.clear ? (x.arch as? Ring)?.top(d, at: slide) ?? 5.4 * Ring.scale(d) : nil, limit: model.pacing ? Beacon.crowded : Beacon.roomy, metres: label, strength: strength, dt: Float(dt))
             shown[g.id] = x
         }
-        let kept = placeSigns(cam, me, al); pins.forget(except: ids.union(kept)); glide.forget(except: ids)
+        let memes = placeHolograms(run, cam, me, al, dt), kept = placeSigns(cam, me, al); pins.forget(except: ids.union(kept).union(memes)); glide.forget(except: ids.union(memes))
     }
     /// Кадр арки в `d` метрах. `part` - сколько ей ещё собираться из лепестков.
     private func stand(_ e: Entity, _ pos: SIMD3<Float>, _ angle: Double, _ d: Float, part: Float, live: Float, fold: Float, _ cam: SIMD3<Float>) {
@@ -291,6 +294,22 @@ private struct WorldCanvas: UIViewRepresentable {
         e.position = cam + (pos - cam) * pull; e.orientation = facing(angle); e.scale = .one * (e is Ring ? size : size * (1 - part * part * 0.6)) * pull
         (e as? Ring)?.update(time: time, sound: .shared, camera: cam, burst: m > 0 ? 0 : part, flying: false, live: live, fold: m)
         e.components.set(OpacityComponent(opacity: (1 - part * part) * (calm ? abs(1 - 2 * fold) : 1)))
+    }
+    /// Мемы у дороги. Навёл камеру и подержал - открылся.
+    private func placeHolograms(_ run: Run, _ cam: SIMD3<Float>, _ me: P2, _ al: Aligner, _ dt: Double) -> Set<Int> {
+        guard let v = view else { return [] }
+        var keep: Set<Int> = [], items: [Holograms.Item] = []
+        for h in run.holograms where simd_distance(h.position, model.here) < Double(Holograms.load) {
+            let key = "голограмма \(h.id)".hashValue; keep.insert(key)
+            guard let at = glide.move(key, to: pins.place(key, at: h.position, direction: h.side, me: me, by: al), me: me, dt: dt) else { continue }
+            var g = glimpses[h.id] ?? (Sight(), -1)
+            if time - g.looked > 0.25 { g.looked = time; g.sight.look(at: h, from: model.here, on: model.network, time: time); glimpses[h.id] = g }
+            guard g.sight.clear else { continue }
+            items.append(.init(id: h.id, meme: h.meme, at: onGround(at.at), open: run.isOpen(h.id)))
+        }
+        glimpses = glimpses.filter { k, _ in run.holograms.contains { $0.id == k } }
+        holograms.update(items, camera: cam, look: v.cameraTransform.rotation.act([0, 0, -1]), time: time, dt: dt) { [model] in model.reveal($0) }
+        return keep
     }
     /// Указатели на развилке впереди: за 45 м, у каждого ответвления, кроме того, откуда бежим.
     private func placeSigns(_ cam: SIMD3<Float>, _ me: P2, _ al: Aligner) -> Set<Int> {

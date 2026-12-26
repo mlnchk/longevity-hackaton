@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// Видно ли арку с места бегуна. Видно - в камере стоит она сама, не видно - обелиск на её месте.
+/// Видно ли арку или голограмму с места бегуна. Видно - в камере стоит она сама, не видно - обелиск на её месте.
 ///
 /// Камера о домах не знает, поэтому судим по карте: над дорогой домов нет, и арку видно, если вся прямая до неё лежит на дороге.
 /// Вход и выход разнесены, и новое мнение должно продержаться, иначе у границы всё мигало бы от дрожания GPS.
@@ -19,7 +19,14 @@ public struct Sight: Sendable {
 
     /// `road` - метры до арки по дороге, `nil`, если дороги к ней нет.
     public mutating func look(at g: Gate, from p: P2, road: Double?, on net: PathNetwork, time: Double) {
-        let close = road.map { $0 < Self.always } ?? false, now = close || Self.open(g, from: p, road: road, net, loose: clear)
+        let close = road.map { $0 < Self.always } ?? false; settle(close || Self.open(g, from: p, road: road, net, loose: clear), at: time, close: close)
+    }
+    /// Голограмма стоит в стороне от дороги: видно её, если видна дорога напротив неё.
+    public mutating func look(at h: Hologram, from p: P2, on net: PathNetwork, time: Double) {
+        let close = simd_distance(p, h.position) < 15, foot = net.nearest(h.position, in: net.playable, within: 25)?.point ?? h.position
+        settle(close || Self.straight(foot, from: p, net, within: 6 + (clear ? 2.5 : 0)), at: time, close: close)
+    }
+    private mutating func settle(_ now: Bool, at time: Double, close: Bool) {
         if !looked || close { looked = true; clear = now; doubt = nil; return }
         guard now != clear else { doubt = nil; return }
         if let d = doubt { if time - d >= (now ? Self.show : Self.hide) { clear = now; doubt = nil } } else { doubt = time }
@@ -30,9 +37,11 @@ public struct Sight: Sendable {
         guard g.onRoad else { return true }
         // Дорога заметно длиннее прямой, значит, она где-то свернула.
         guard let road, road < d * (loose ? 1.1 : 1.05) + (loose ? 12 : 8) else { return false }
-        // Бегун сам на дороге, а сбоку от неё только ошибка GPS.
-        let eye = net.nearest(p, in: net.playable, within: 15)?.point ?? p
-        return net.covers(eye, g.position, within: min(6, g.width / 2) + (loose ? 2.5 : 0))
+        return straight(g.position, from: p, net, within: min(6, g.width / 2) + (loose ? 2.5 : 0))
+    }
+    /// Вся ли прямая до места на дороге лежит на дороге. Бегун сам на ней, а сбоку от неё только ошибка GPS.
+    private static func straight(_ to: P2, from p: P2, _ net: PathNetwork, within r: Double) -> Bool {
+        net.covers(net.nearest(p, in: net.playable, within: 15)?.point ?? p, to, within: r)
     }
 }
 
