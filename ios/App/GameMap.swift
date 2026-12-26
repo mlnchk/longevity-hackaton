@@ -143,7 +143,7 @@ struct GameMap: View {
         .overlay { if mode != .trail { MapTouch(camera: camera) { m.select(hit($0)) } } }
         // Часы и заряд читаются на светлой карте.
         .overlay(alignment: .top) { if mode == .home { LinearGradient(colors: [night.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom).frame(height: 66).allowsHitTesting(false) } }
-        .accessibilityElement().accessibilityLabel("Map with arches around you").accessibilityValue(m.run.map { r in r.rim.map { g in "\(g.surprise ? "Surprise" : g.genre.title), \(Int(r.far[g.id] ?? simd_distance(g.position, m.here))) metres" }.joined(separator: "; ") } ?? "")
+        .accessibilityElement().accessibilityLabel("Map with arches around you").accessibilityValue(m.run.map { r in r.rim.map { g in "\(g.surprise ? "Surprise" : g.solo ? "\(g.genre.title) solo" : g.genre.title), \(Int(r.far[g.id] ?? simd_distance(g.position, m.here))) metres" }.joined(separator: "; ") } ?? "")
     }
 
     private var size: CGSize { camera.size }
@@ -271,9 +271,9 @@ struct GameMap: View {
         func rank(_ g: Gate) -> Int { g.id == next ? 2 : g.surprise ? 1 : 0 }
         let small = 23 * min(1, max(0.7, camera.scale / 1.4))
         for gate in run.rim.sorted(by: { (rank($0), $0.id) < (rank($1), $1.id) }) {
-            let q = spot(gate.position, t), big = gate.id == next, r = (big ? 32 * (1 + 0.08 * pow(1 - m.beat(), 2)) : small) * shown(gate.position)
+            let q = spot(gate.position, t), big = gate.id == next, r = (big ? 32 * (1 + 0.08 * pow(1 - m.beat(), 2)) : small) * (gate.solo ? 0.7 : 1) * shown(gate.position)
             guard r > 2, screen.contains(q) else { continue }
-            if gate.surprise { surprise(&g, at: q, radius: r) } else { ring(&g, at: q, radius: r, look: gate.genre.look) }
+            if gate.surprise { surprise(&g, at: q, radius: r) } else { ring(&g, at: q, radius: r, look: gate.genre.look, edge: gate.solo ? 2.5 : 3.5) }
             if m.target?.gate.id == gate.id { g.stroke(Path(ellipseIn: CGRect(x: q.x - r - 6, y: q.y - r - 6, width: r * 2 + 12, height: r * 2 + 12)), with: .color(.white), lineWidth: 4) }
         }
     }

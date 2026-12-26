@@ -77,9 +77,12 @@ extension Gate {
 
 /// Ворота-арка: столбы за краями дороги, на дороге ничего нет. Стоит началом координат на дороге, проход вдоль Z.
 @MainActor final class Ring: Entity {
-    private let form: RingForm, arc: [Float], half: Float, model = ModelEntity(), alone: Bool
+    private let form: RingForm, arc: [Float], model = ModelEntity(), alone: Bool
     private var detailed: Skin?, coarse: Skin?, near = false, skip = true, dressed = false, seed: Float, post: Float = 0, folded: Float = 0, shades: [Entity] = []
-    let height: Float
+    /// Половина прохода и высота свода, м. У соло-арки они меньше вместе со всей аркой: `size` 0,7.
+    let half: Float, height: Float, size: Float
+    /// Во сколько раз арка на большой улице толще обычной. Обелиск у всех одинаковый.
+    private let girth: Float
     private var paint: RingPaint
     /// Как бегун движется вдоль оси арки, метров за кадр, и откуда полетят лепестки.
     private var pace: Float = 0, last: Float?, from: Float?
@@ -90,8 +93,11 @@ extension Gate {
     static func gate(_ g: Gate) -> Ring? {
         guard RingShader.shared != nil else { return nil }
         // Столбы стоят за краем дороги с запасом на ошибку GPS. На широкой улице арка перекрывает только полосу бегуна.
-        let w = Float(g.width), half = min(5.6, max(2.6, w / 2 + 0.8))
-        return Ring(g.ring.form, g.ring.paint, half: half, height: min(7.4, max(6, w * 0.82)), seed: Float(abs(g.id % 97)), alone: true)
+        let w = Float(g.width), street = w > 12, half = street ? min(16, w / 2 + 0.8) : min(5.6, max(2.6, w / 2 + 0.8)), height = street ? 7.4 + min(2.2, (w - 12) * 0.17) : min(7.4, max(6, w * 0.82))
+        var form = g.ring.form
+        // Длинной арке нужно больше складок, иначе они растянутся.
+        let long = street ? (half + height) / 13 : 1; form.folds = (form.folds * long).rounded(); form.ripples *= long
+        return Ring(form, g.ring.paint, half: half, height: height, seed: Float(abs(g.id % 97)), alone: true, size: g.solo ? 0.7 : 1, girth: 1 + (long - 1) * 0.5)
     }
     /// Продолжение арки `g` по краям экрана: та же форма без теней.
     static func edge(_ g: Gate, half: Float, height: Float) -> Ring? {
@@ -103,8 +109,12 @@ extension Gate {
     /// Высота обелиска при масштабе 1. Вдали он на экране одного размера: около 120 точек в высоту и 15 в толщину.
     nonisolated static let tall: Float = 17
     static func far(_ d: Float) -> Float { max(scale(d), d * 0.0172) }
-    /// Верх арки в `d` метрах вместе с толщиной и складками, м над дорогой. Издали она толще, как в шейдере.
-    func top(_ d: Float) -> Float { (height + form.thickness * (1 + 0.45 * min(1, max(0, (d - 12) / 40))) * 1.5) * Self.scale(d) }
+    /// Арку на всю улицу видно и так, её увеличиваем меньше.
+    func scale(_ d: Float) -> Float { (1 + (Self.scale(d) - 1) * min(1, 5.6 / half)) * size }
+    /// Верх арки в `d` метрах вместе с толщиной и складками, м над дорогой, в `x` метрах от середины. Издали она толще, как в шейдере.
+    func top(_ d: Float, at x: Float = 0) -> Float {
+        let s = scale(d), k = min(0.98, abs(x) / s / half); return (height * pow(1 - pow(k, 2.7), 1 / 2.7) + form.thickness * girth * (1 + 0.45 * min(1, max(0, (d - 12) / 40))) * 1.5) * s
+    }
     /// Готовит шейдер заранее, чтобы первая арка не задержало кадр.
     static func warm() {
         Task.detached(priority: .utility) { _ = RingShader.shared }
@@ -120,12 +130,12 @@ extension Gate {
     /// Арка больше не нужна: сетки достанутся следующей.
     func retire() { model.model = nil; Self.spare += [detailed, coarse].compactMap { $0 }; detailed = nil; coarse = nil }
 
-    private init(_ f: RingForm, _ p: RingPaint, half w: Float, height h: Float, seed n: Float, alone a: Bool) {
-        form = f; paint = p; half = w; height = h; seed = n; alone = a; arc = Self.byLength(w + 0.6, h + 0.3)
+    private init(_ f: RingForm, _ p: RingPaint, half w: Float, height h: Float, seed n: Float, alone a: Bool, size k: Float = 1, girth g: Float = 1) {
+        form = f; paint = p; half = w; height = h; size = k; girth = g; seed = n; alone = a; arc = Self.byLength(w + 0.6, h + 0.3)
         super.init()
-        addChild(model); post = half + f.thickness * 0.75; near = !a
+        addChild(model); post = half + f.thickness * g * 0.75; near = !a
         if a {
-            for x in [-post, post] { let e = Props.shade(2.6, 0.5); e.position = [x, 0.012, 0]; addChild(e); shades.append(e) }
+            for x in [-post, post] { let e = Props.shade(2.6 * g, 0.5 * g); e.position = [x, 0.012, 0]; addChild(e); shades.append(e) }
         }
     }
     /// Проход: сюрприз открывает свой жанр, лепестки летят уже его цвета.
@@ -162,7 +172,7 @@ extension Gate {
         // Вдали хватает половины кадров: движение там меньше точки экрана.
         skip.toggle(); if !near, burst == 0, dressed, skip, fold == folded { return }
         folded = fold
-        var u = RingFrame(half: half, height: height, time: Float(time.truncatingRemainder(dividingBy: 3600)), seed: seed, burst: calm ? 0 : burst, calm: calm ? 1 : 0, bold: min(1, max(0, (d - 12) / 40)), delay: sound.delay, live: live, roll: roll.truncatingRemainder(dividingBy: 2 * .pi), climb: climb.truncatingRemainder(dividingBy: 1), fold: fold, eye: (eye.x, eye.y, eye.z - model.position.z))
+        var u = RingFrame(half: half, height: height, time: Float(time.truncatingRemainder(dividingBy: 3600)), seed: seed, burst: calm ? 0 : burst, calm: calm ? 1 : 0, bold: min(1, max(0, (d - 12) / 40)), delay: sound.delay, live: live, roll: roll.truncatingRemainder(dividingBy: 2 * .pi), climb: climb.truncatingRemainder(dividingBy: 1), fold: fold, girth: girth, eye: (eye.x, eye.y, eye.z - model.position.z))
         dress()?.draw(form, &u, sound.history, arc)
         for (e, side) in zip(shades, [-1, 1] as [Float]) { e.scale = .one * max(0.001, 1 - burst); e.position.x = side * (post + (0.5 - post) * fold) }
         if calm { components.set(OpacityComponent(opacity: 1 - burst)) }
@@ -195,7 +205,7 @@ extension Gate {
                 Self.orders[n * 1000 + m] = Array(p.prefix(k))
             }
             // С запасом на раскрытие самой большой арки, иначе она пропадёт у края кадра.
-            let box = BoundingBox(min: [-20, -1, -6], max: [20, 23, 6])
+            let box = BoundingBox(min: [-26, -1, -6], max: [26, 23, 6])
             l.parts.replaceAll([.init(indexOffset: 0, indexCount: tris * 2, materialIndex: 0, bounds: box), .init(indexOffset: tris * 2 * 4, indexCount: halo, materialIndex: 1, bounds: box)])
             guard let r = try? MeshResource(from: l) else { return nil }
             low = l; mesh = r
@@ -264,7 +274,7 @@ extension Gate {
 
 /// Данные кадра, повторяют `Frame` в шейдере.
 struct RingFrame {
-    var half: Float, height: Float, time: Float, seed: Float, burst: Float, calm: Float, bold: Float, delay: Float, live: Float, roll: Float, climb: Float, fold: Float = 0, tall: Float = Ring.tall
+    var half: Float, height: Float, time: Float, seed: Float, burst: Float, calm: Float, bold: Float, delay: Float, live: Float, roll: Float, climb: Float, fold: Float = 0, tall: Float = Ring.tall, girth: Float = 1
     var eye: (Float, Float, Float)
     var segments: UInt32 = 0, sides: UInt32 = 0
 }
@@ -308,7 +318,7 @@ struct RingShader: @unchecked Sendable {
     #include <metal_stdlib>
     using namespace metal;
     struct Form { float folds, twist, thickness, depth, round, ripples, ripple, drift, swell, strings; int sides[2]; };
-    struct Frame { float half_, height, time, seed, burst, calm, bold, delay, live, roll, climb, fold, tall; packed_float3 eye; uint segments, sides; };
+    struct Frame { float half_, height, time, seed, burst, calm, bold, delay, live, roll, climb, fold, tall, girth; packed_float3 eye; uint segments, sides; };
     struct Vertex { packed_float3 position; packed_float2 uv; };
     struct Point { float3 p; float ridge; float3 out; float ground, whole; };
 
@@ -337,7 +347,7 @@ struct RingShader: @unchecked Sendable {
         float2 v = sound(h, up, u.calm, u.delay) * mix(1.0, 0.35, u.calm) * mix(0.45, 1.15, u.live);
         float breath = 0.5 + 0.5 * sin(u.time * 1.1 + u.seed);
         float open = u.burst * u.burst * (3 - 2 * u.burst);
-        float R = f.thickness * (1 + 0.45 * u.bold);
+        float R = f.thickness * mix(u.girth, 1.0, u.fold) * (1 + 0.45 * u.bold);
         // Проход остаётся свободным: стойки целиком снаружи ширины дороги.
         float w = u.half_ + R * 0.75, H = u.height + R * 0.4;
         float2 c = spine(a, w, H, up, u), e = path(a + 0.01, w, H) - path(a - 0.01, w, H);

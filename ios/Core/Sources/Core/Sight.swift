@@ -32,7 +32,7 @@ public struct Sight: Sendable {
         guard let road, road < d * (loose ? 1.1 : 1.05) + (loose ? 12 : 8) else { return false }
         // Бегун сам на дороге, а сбоку от неё только ошибка GPS.
         let eye = net.nearest(p, in: net.playable, within: 15)?.point ?? p
-        return net.covers(eye, g.position, within: g.width / 2 + (loose ? 2.5 : 0))
+        return net.covers(eye, g.position, within: min(6, g.width / 2) + (loose ? 2.5 : 0))
     }
 }
 
