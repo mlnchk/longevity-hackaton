@@ -16,9 +16,8 @@ final class AudioOutput {
     /// Наполняет два канала звуком. Зовётся из звукового потока.
     typealias Render = (_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, _ frames: Int) -> Void
     private var live: (render: Render, recorder: Recorder?, rate: Double)?, player: StemPlayer?, observers: [NSObjectProtocol] = []
-    /// Громкость музыки под голосом. Стоит после записи, поэтому в треке провалов нет.
-    private var under = AVAudioMixerNode(), ducked = false, fade: Timer?
-    private static let low: Float = 0.3
+    /// Место под голос. Стоит после записи, поэтому в треке провалов нет.
+    private let bed = VoiceBed()
     /// Звук забрал звонок или другое приложение. Не отбираем, пока нам его не вернут.
     private var interrupted = false
     /// Сессия, в которой можно слушать микрофон. `play` спрашивает это до старта музыки. Стало false - вывод из-за неё переезжал, микрофон не открывать.
@@ -59,8 +58,8 @@ final class AudioOutput {
             let l = b[0].mData!.assumingMemoryBound(to: Float.self), r = b[1].mData!.assumingMemoryBound(to: Float.self)
             render(l, r, Int(count)); level.feed(l, r, frames: Int(count), rate: rate); return noErr
         }
-        engine.attach(n); engine.attach(bus); engine.connect(n, to: bus, format: f); under = AVAudioMixerNode(); engine.attach(under)
-        engine.connect(bus, to: under, format: f); engine.connect(under, to: engine.mainMixerNode, format: f); under.outputVolume = ducked ? Self.low : 1
+        engine.attach(n); engine.attach(bus); engine.connect(n, to: bus, format: f); let room = bed.renew(); engine.attach(room)
+        engine.connect(bus, to: room, format: f); engine.connect(room, to: engine.mainMixerNode, format: f)
         if let recorder { bus.installTap(onBus: 0, bufferSize: 4096, format: f) { b, _ in recorder.write(b) } }
         engine.mainMixerNode.outputVolume = Self.silent ? 0 : 1; keep()
     }
@@ -84,18 +83,9 @@ final class AudioOutput {
         if session.category == .playAndRecord { return true }
         let open = listen(); keep(); return open
     }
-    /// Уводит музыку под голос за 0,25 с и возвращает за 0,6 с. Музыка не останавливается. Звать из главного потока, вызовы парные.
-    func duck(_ on: Bool) {
-        guard on != ducked else { return }
-        ducked = on; fade?.invalidate()
-        let goal: Float = on ? Self.low : 1, step = (1 - Self.low) / (on ? 0.25 : 0.6) / 60
-        let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] t in
-            guard let self else { t.invalidate(); return }
-            let v = under.outputVolume; under.outputVolume = v < goal ? min(goal, v + step) : max(goal, v - step)
-            if under.outputVolume == goal { t.invalidate() }
-        }
-        RunLoop.main.add(t, forMode: .common); fade = t
-    }
+    /// Уступает место голосу, а с `.microphone` - уху телефона: тогда музыка уходит глубже. Не останавливается, паузы до 0,5 с между фразами держит сама.
+    /// Звать за 0,2 с до первого слова, вызовы парные, у каждой причины свои.
+    func duck(_ on: Bool, for reason: VoiceRoom.Reason = .voice) { bed.duck(on, for: reason) }
     func stop() {
         live = nil; engine.stop(); player?.stop(); player = nil; engine = AVAudioEngine()
         // Итог пробежки играет без микрофона.

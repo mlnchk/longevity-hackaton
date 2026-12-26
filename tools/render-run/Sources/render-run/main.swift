@@ -6,11 +6,13 @@ import Core
 // Сценарий: {"seed": 1, "genre": "garageRock", "seconds": 180, "moves": [{"at": 0, "speed": 0, "cadence": 0, "shake": 0.02, "uneven": 0}],
 //   "arches": [{"at": 30, "genre": "garageRock", "rare": false}]}
 // Между отметками `moves` скорость и каденс меняются плавно. `shake` - размах ускорения в g, `uneven` - насколько гуляет длина шага, 0...1.
+// Есть `voice` или `microphone`, список {"from": 5, "to": 9}, - рядом ляжет <выход>-bed.wav: та же музыка, как она звучит под голосом.
 // Скорость и шагомер отстают на три секунды, как на телефоне.
 struct Scene: Decodable {
     struct Move: Decodable { let at: Double, speed: Double, cadence: Double, shake: Double, uneven: Double }
     struct Arch: Decodable { let at: Double, genre: Genre, rare: Bool? }
-    let seed: UInt64, genre: Genre, seconds: Double, moves: [Move], arches: [Arch]
+    let seed: UInt64, genre: Genre, seconds: Double, moves: [Move], arches: [Arch], voice: [Span]?, microphone: [Span]?
+    struct Span: Decodable { let from: Double, to: Double }
     func move(at t: Double) -> Move {
         guard let i = moves.lastIndex(where: { $0.at <= t }) else { return moves[0] }
         guard i + 1 < moves.count else { return moves[i] }
@@ -49,3 +51,19 @@ let beats = player.history.map { b -> [String: Any] in
 }
 try JSONSerialization.data(withJSONObject: ["arches": scene.arches.map(\.at), "beats": beats, "moves": moves], options: [.sortedKeys]).write(to: out.deletingPathExtension().appendingPathExtension("json"))
 if player.trouble.failures > 0 { print("Не прочиталось кусков: \(player.trouble.failures)"); exit(1) }
+
+if scene.voice != nil || scene.microphone != nil {
+    let engine = AVAudioEngine(), tape = AVAudioPlayerNode(), bed = VoiceBed(), music = try AVAudioFile(forReading: out), step = 480
+    engine.attach(tape); engine.attach(bed.node); engine.connect(tape, to: bed.node, format: format); engine.connect(bed.node, to: engine.mainMixerNode, format: format)
+    try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: AVAudioFrameCount(step)); try engine.start(); tape.scheduleFile(music, at: nil); tape.play()
+    let under = try AVAudioFile(forWriting: out.deletingLastPathComponent().appending(path: out.deletingPathExtension().lastPathComponent + "-bed.wav"), settings: file.fileFormat.settings)
+    let piece = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: AVAudioFrameCount(step))!
+    for i in 0..<Int(music.length) / step {
+        let now = Double(i * step) / player.rate
+        for (spans, why) in [(scene.voice, VoiceRoom.Reason.voice), (scene.microphone, .microphone)] { bed.duckNow((spans ?? []).contains { $0.from <= now && now < $0.to }, for: why) }
+        bed.step(Double(step) / player.rate)
+        guard try engine.renderOffline(AVAudioFrameCount(step), to: piece) == .success else { print("Звук под голосом не посчитался"); exit(1) }
+        try under.write(from: piece)
+    }
+    under.close()
+}
