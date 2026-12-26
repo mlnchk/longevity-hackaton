@@ -6,12 +6,12 @@ import UIKit
 @MainActor final class Beacon: Entity {
     /// Выше этого над глазами табличку закрывают верхние плашки экрана: с кнопками темпа и без них. Всё в долях расстояния, как и её высота.
     static let crowded: Float = 0.112, roomy: Float = 0.215
-    private static let level: Float = 0.045, letter: Float = 0.04
-    private let plate: Plate, letter: Float
+    private static let level: Float = 0.045, letter: Float = 0.05
+    private let plate: Plate
     private var lift: Float?
 
     init(_ g: Gate) {
-        plate = g.surprise ? Plate(.surprise) : Plate(.genre(g.genre)); letter = g.surprise ? 0.05 : Self.letter
+        plate = g.surprise ? Plate(.surprise) : Plate(.genre(g.genre))
         super.init(); addChild(plate)
     }
     @available(*, unavailable) required init() { fatalError() }
@@ -23,7 +23,7 @@ import UIKit
         let to = SIMD3(at.x - camera.x, 0, at.z - camera.z), way = to / max(simd_length(to), 0.01), near = min(d, 90)
         position = SIMD3(camera.x, 0, camera.z) + way * near; orientation = simd_quatf(angle: atan2(-way.x, -way.z), axis: [0, 1, 0])
         plate.show(metres)
-        let size = letter, want = min(limit, top.map { (at.y + $0 - camera.y) / d + size * 0.7 } ?? Self.level), from = lift ?? want
+        let size = Self.letter, want = min(limit, top.map { (at.y + $0 - camera.y) / d + size * 0.7 } ?? Self.level), from = lift ?? want
         let high = from + (want - from) * min(1, dt * 6); lift = high
         plate.scale = .one * (size * near); plate.position = [0, camera.y + high * near, min(4, near * 0.12)]
         plate.components.set(OpacityComponent(opacity: Self.smooth(9, 14, d) * strength))
