@@ -2,68 +2,40 @@ import Core
 import RealityKit
 import UIKit
 
-/// Знак над аркой, пока она далеко: столб света, дымка у земли и табличка с жанром и метрами.
-/// На 100 м ошибка совмещения в 5° - это 9 м вбок. Поэтому столб мягкий, шириной с эту ошибку и до земли не достаёт:
-/// он говорит «примерно там», а точное место занимает сама арка, когда бегун подойдёт.
+/// Табличка с жанром и метрами. На обелиске висит на уровне глаз, у арки - над сводом, между ними переезжает плавно.
 @MainActor final class Beacon: Entity {
-    /// Столб гаснет между этими расстояниями, м: ближе арку видно саму. Дымка у ног держится дольше.
-    private static let clear: Float = 62, full: Float = 100
-    /// Дальше этого знак рисуем на этом расстоянии: на экране он такой же, а в дальний край сцены не упирается.
-    private static let far: Float = 90
     /// Выше этого над глазами табличку закрывают верхние плашки экрана: с кнопками темпа и без них. Всё в долях расстояния, как и её высота.
     static let crowded: Float = 0.112, roomy: Float = 0.215
-    private static let letter: Float = 0.06, widest: Float = 0.4
-    private let beam: ModelEntity, mist: ModelEntity, plate: Plate
-    private let veiled: Bool
-    private var wide: Float = 0, lift: Float = 0
+    private static let level: Float = 0.045, letter: Float = 0.06, widest: Float = 0.4
+    private let plate: Plate, letter: Float
+    private var lift: Float?
 
     init(_ g: Gate) {
-        let p = g.ring.paint, veiled = g.surprise; self.veiled = veiled
-        beam = Self.quad(p, "beam") { x, y in
-            // Середина светлая, края тают. Низ растворяется над горизонтом, верх уходит в небо.
-            let c = 1 - Self.smooth(0.3, 1, abs(x)), core = exp(-x * x * 22), v = Self.smooth(0, 0.14, y) * (1 - Self.smooth(0.45, 1, y))
-            // Белый столб на светлом небе не виден, поэтому у сюрприза края темнее.
-            return (veiled ? 1 - 1.9 * Self.smooth(0.3, 0.8, abs(x)) : core * 0.8, min(1, 0.7 * c + 0.3 * core) * v)
-        }
-        mist = Self.quad(p, "mist") { x, y in let r = x * x + (y * 2 - 1) * (y * 2 - 1); return (0.25, 0.8 * pow(max(0, 1 - r), 1.5)) }
-        plate = g.surprise ? Plate(.surprise) : Plate(.genre(g.genre))
-        super.init(); for e in [beam, mist, plate] { addChild(e) }
+        plate = g.surprise ? Plate(.surprise) : Plate(.genre(g.genre)); letter = g.surprise ? 0.08 : Self.letter
+        super.init(); addChild(plate)
     }
     @available(*, unavailable) required init() { fatalError() }
 
-    /// `at` - место арки на земле, `d` - метры до неё, `spread` - неуверенность поворота в градусах, `metres` - что написать.
-    /// `strength` - насколько знак важен: 1 у арки, к которой бежим, меньше у остальных.
-    /// `top` - верх арки над землёй, табличка сидит над ним, пока не упрётся в `limit`, а потом висит в проёме.
-    func update(at: SIMD3<Float>, camera: SIMD3<Float>, distance d: Float, half: Float, top: Float, limit: Float, spread: Float, metres: Int?, strength: Float, dt: Float) {
-        let to = SIMD3(at.x - camera.x, 0, at.z - camera.z), way = to / max(simd_length(to), 0.01), near = min(d, Self.far)
+    /// `at` - место арки на земле, `d` - метры до неё, `metres` - что написать, `nil` - таблички нет.
+    /// `top` - верх арки над землёй, `nil` у обелиска. Табличка сидит над аркой, пока не упрётся в `limit`, а потом висит в проёме.
+    func update(at: SIMD3<Float>, camera: SIMD3<Float>, distance d: Float, top: Float?, limit: Float, metres: Int?, strength: Float, dt: Float) {
+        plate.isEnabled = metres != nil && d > 9; guard let metres, plate.isEnabled else { return }
+        let to = SIMD3(at.x - camera.x, 0, at.z - camera.z), way = to / max(simd_length(to), 0.01), near = min(d, 90)
         position = SIMD3(camera.x, 0, camera.z) + way * near; orientation = simd_quatf(angle: atan2(-way.x, -way.z), axis: [0, 1, 0])
-        let want = min(0.14, max(0.055, spread * 1.3 * .pi / 180)); wide += (want - wide) * (wide == 0 ? 1 : min(1, dt * 1.5))
-        let away = Self.smooth(Self.clear, Self.full, d), haze = Self.smooth(38, 75, d)
-        beam.isEnabled = away > 0.01; mist.isEnabled = haze > 0.01 && d < 135; plate.isEnabled = metres != nil && d > 9
-        if beam.isEnabled {
-            beam.scale = [2 * wide * near, 0.62 * near, 1]; beam.position = [0, camera.y - 0.012 * near + 0.31 * near, 0]
-            beam.components.set(OpacityComponent(opacity: away * strength))
-        }
-        if mist.isEnabled {
-            // Дымка прячет ноги арки: где именно она стоит, издали ещё неизвестно.
-            mist.scale = [2.6 * (half + wide * near * 0.6), 0.05 * near, 1]; mist.position = [0, at.y + 0.012 * near, 2]
-            mist.components.set(OpacityComponent(opacity: haze * strength * (1 - Self.smooth(112, 135, d))))
-        }
-        if let metres, plate.isEnabled {
-            plate.show(metres)
-            // Длинное имя мельче, иначе табличка шире пол-экрана.
-            let letter = min(veiled ? 0.08 : Self.letter, max(0.046, Self.widest / plate.width)); plate.scale = .one * (letter * near); let high = d > Float(WorldScene.sight) ? limit : (at.y + top - camera.y) / d + letter * 0.7; lift += (min(limit, high) - lift) * (lift == 0 ? 1 : min(1, dt * 3))
-            plate.position = [0, camera.y + lift * near, min(4, near * 0.12)]
-            plate.components.set(OpacityComponent(opacity: Self.smooth(9, 14, d) * strength))
-        }
+        plate.show(metres)
+        // Длинное имя мельче, иначе табличка шире пол-экрана.
+        let size = min(letter, max(0.046, Self.widest / plate.width)), want = min(limit, top.map { (at.y + $0 - camera.y) / d + size * 0.7 } ?? Self.level), from = lift ?? want
+        let high = from + (want - from) * min(1, dt * 6); lift = high
+        plate.scale = .one * (size * near); plate.position = [0, camera.y + high * near, min(4, near * 0.12)]
+        plate.components.set(OpacityComponent(opacity: Self.smooth(9, 14, d) * strength))
     }
     static func smooth(_ a: Float, _ b: Float, _ x: Float) -> Float { let t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
     private static var looks: [String: any RealityKit.Material] = [:]
-    /// Прямоугольник с краской жанра. `at` получает x -1...1 и y 0...1 снизу вверх, отдаёт светлоту (меньше нуля - темнее основного цвета) и плотность.
+    /// Прямоугольник с краской жанра. `at` получает x -1...1 и y 0...1 снизу вверх, отдаёт светлоту и плотность.
     static func quad(_ p: RingPaint, _ kind: String, _ at: (Float, Float) -> (light: Float, alpha: Float)) -> ModelEntity {
         let key = kind + p.key
-        if looks[key] == nil, let t = RingShader.picture(64, 128, { u, v in let c = at(u * 2 - 1, 1 - v); return SIMD4(p.main + (c.light < 0 ? p.main - p.groove : p.edge - p.main) * c.light, c.alpha) }) {
+        if looks[key] == nil, let t = RingShader.picture(64, 128, { u, v in let c = at(u * 2 - 1, 1 - v); return SIMD4(p.main + (p.edge - p.main) * c.light, c.alpha) }) {
             var m = UnlitMaterial(applyPostProcessToneMap: false); m.color = .init(tint: .white, texture: .init(t)); m.blending = .transparent(opacity: .init(floatLiteral: 1)); m.writesDepth = false; m.faceCulling = .none; looks[key] = m
         }
         return ModelEntity(mesh: square, materials: [looks[key] ?? UnlitMaterial(color: .clear)])

@@ -64,17 +64,15 @@ private struct WorldCanvas: UIViewRepresentable {
     private weak var view: ARView?
     private var sub: (any Cancellable)?
     private let root = AnchorEntity(world: .zero), camera = PerspectiveCamera()
-    /// Дальше этого арки не видно, только знак над ней.
-    static let sight = 135.0
     /// С `wake` метров арка оживает вместе с нарастанием в музыке, к `full` бурлит в полную силу.
     private static let wake = 40.0, full = 14.0
-    /// Арка на месте и знак над ней. Сама арка появляется, когда до неё меньше `sight`.
-    private struct Shown { let gate: Gate, sign: Beacon; let seen: Double; var arch: Entity?, born = 0.0, live: Float = 0 }
+    /// Арка на месте и табличка у неё. Пока арку не видно, она сложена в обелиск: `fold` 1 - обелиск, 0 - арка.
+    private struct Shown { let gate: Gate, sign: Beacon, arch: Entity, born: Double; var sight = Sight(), looked = -1.0, fold: Float = 0, live: Float = 0 }
     private var shown: [Int: Shown] = [:], signs: [String: (e: TurnSign, born: Double)] = [:], edge = RingEdge(), eye = AnchorEntity(.camera), way: (fork: Int, course: Double)?, side: Float = 0, lastGate: Entity.ID?, bursting: [(e: Entity, t: Double)] = [], fading: [(e: Entity, t: Double, from: Float)] = []
     /// На границе зоны бывает и десяток арок, а каждая стоит времени кадра. Рисуем ближние.
     private static let most = 6
-    /// Ворота собираются из лепестков столько секунд.
-    private static let gather = 0.9
+    /// Ворота собираются из лепестков столько секунд, а обелиск раскрывается в арку столько.
+    private static let gather = 0.9, unfold: Float = 0.4
     private var pins = Pins(), glide = Glide(), epoch = 0, tracking = false
     private var geo = false, lastGeo = 0.0, compass = CLLocationManager(), lens = RunModel.Lens.live, lastPose = 0.0, lastNorth = Date.distantPast
     private var ground: Float = -1.35, time = 0.0, passedAt = -100.0, lastRay = 0.0
@@ -250,35 +248,44 @@ private struct WorldCanvas: UIViewRepresentable {
         if !al.ready { epoch = al.epoch; scatter() } else if al.epoch != epoch { epoch = al.epoch; fadeSigns() }
         guard al.ready, let run = model.run else { return }
         let me = P2(Double(cam.x), Double(-cam.z)), next = model.ahead
-        var gates = Array(run.rim.sorted { simd_distance_squared($0.position, model.here) < simd_distance_squared($1.position, model.here) }.prefix(Self.most))
-        if let g = next?.gate, !gates.contains(where: { $0.id == g.id }) { gates.append(g) }
+        // Первой та, к которой бежим, за ней ближние.
+        func far(_ g: Gate) -> Double { g.id == next?.gate.id ? 0 : simd_distance_squared(g.position, model.here) }
+        let gates = run.rim.sorted { far($0) < far($1) }.prefix(Self.most)
         let ids = Set(gates.map(\.id))
         for (id, x) in shown where !ids.contains(id) { fade(x); shown[id] = nil }
         for g in gates {
             guard let at = glide.move(g.id, to: pins.place(g.id, at: g.position, direction: g.direction, me: me, by: al), me: me, dt: dt) else { if let x = shown.removeValue(forKey: g.id) { fade(x) }; continue }
             // На месте пройденной арки встала арка назад. Пока бегун в ней, её не строим: здесь ещё летят лепестки.
             if shown[g.id] == nil, time - passedAt < 30, simd_distance(at.at, me) < 10 { continue }
-            var x = shown[g.id] ?? { let n = Shown(gate: g, sign: Beacon(g), seen: time); root.addChild(n.sign); return n }()
+            var x = shown[g.id] ?? { let n = Shown(gate: g, sign: Beacon(g), arch: Ring.gate(g) ?? Props.gate(g), born: time); root.addChild(n.sign); root.addChild(n.arch); return n }()
             let pos = onGround(at.at), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z)), mine = next?.gate.id == g.id
             let metres: Double = mine ? next!.distance : Double(d)
             // Свернул или встал - арка снова дремлет.
             let near = Float((Self.wake - metres) / (Self.wake - Self.full)), want: Float = mine && next!.closing ? Beacon.smooth(0, 1, near) : 0
             x.live += (want - x.live) * Float(min(1, dt * 2.5))
-            if x.arch == nil, d < Float(Self.sight) { let a = Ring.gate(g) ?? Props.gate(g); root.addChild(a); x.arch = a; x.born = time }
-            if let e = x.arch { stand(e, pos, at.angle, d, part: Float(max(0, 1 - (time - x.born) / Self.gather)), live: x.live, cam) }
+            // Видно ли её, решаем четыре раза в секунду. Видна - стоит арка, не видна - обелиск, вместе их не бывает.
+            if time - x.looked > 0.25 {
+                let first = x.looked < 0; x.looked = time
+                x.sight.look(at: g, from: model.here, road: mine ? next!.distance : run.far[g.id], on: model.network, time: time); if first { x.fold = x.sight.clear ? 0 : 1 }
+            }
+            let step = Float(dt) / Self.unfold; x.fold = min(1, max(0, x.fold + (x.sight.clear ? -step : step)))
+            stand(x.arch, pos, at.angle, d, part: Float(max(0, 1 - (time - x.born) / Self.gather)), live: x.live, fold: x.fold, cam)
             // Табличка одна - у арки, к которой бежим. У остальных она появляется вблизи: два жанра рядом бегун не прочтёт.
-            let label: Int? = mine || d < 60 ? Int(metres) : nil, strength: Float = (mine ? 1 : 0.5) * Float(min(1, (time - x.seen) / 0.6))
-            x.sign.update(at: pos, camera: cam, distance: d, half: Float(g.width / 2), top: (x.arch as? Ring)?.top(d) ?? 5.4 * Ring.scale(d), limit: model.pacing ? Beacon.crowded : Beacon.roomy, spread: Float(al.spread), metres: label, strength: strength, dt: Float(dt))
+            let label: Int? = mine || d < 60 ? Int(metres) : nil, strength: Float = (mine ? 1 : 0.5) * Float(min(1, (time - x.born) / 0.6))
+            x.sign.update(at: pos, camera: cam, distance: d, top: x.sight.clear ? (x.arch as? Ring)?.top(d) ?? 5.4 * Ring.scale(d) : nil, limit: model.pacing ? Beacon.crowded : Beacon.roomy, metres: label, strength: strength, dt: Float(dt))
             shown[g.id] = x
         }
         let kept = placeSigns(cam, me, al); pins.forget(except: ids.union(kept)); glide.forget(except: ids)
     }
     /// Кадр арки в `d` метрах. `part` - сколько ей ещё собираться из лепестков.
-    private func stand(_ e: Entity, _ pos: SIMD3<Float>, _ angle: Double, _ d: Float, part: Float, live: Float, _ cam: SIMD3<Float>) {
-        let size = Ring.scale(d), there = 1 - Beacon.smooth(112, Float(Self.sight), d)
-        e.position = pos; e.orientation = facing(angle); e.scale = .one * (e is Ring ? size : size * (1 - part * part * 0.6))
-        (e as? Ring)?.update(time: time, sound: .shared, camera: cam, burst: part, flying: false, live: live)
-        e.components.set(OpacityComponent(opacity: there * (1 - part * part)))
+    private func stand(_ e: Entity, _ pos: SIMD3<Float>, _ angle: Double, _ d: Float, part: Float, live: Float, fold: Float, _ cam: SIMD3<Float>) {
+        // При «Уменьшении движения» одно гаснет, другое проступает.
+        let calm = UIAccessibility.isReduceMotionEnabled, m = calm ? (fold > 0.5 ? 1 : 0) : Beacon.smooth(0, 1, fold)
+        // Дальний обелиск ставим ближе и во столько же раз меньше: на экране то же самое, а в дальний край сцены он не упирается.
+        let size = Ring.scale(d) + (Ring.far(d) - Ring.scale(d)) * m, pull = min(1, 120 / max(d, 1))
+        e.position = cam + (pos - cam) * pull; e.orientation = facing(angle); e.scale = .one * (e is Ring ? size : size * (1 - part * part * 0.6)) * pull
+        (e as? Ring)?.update(time: time, sound: .shared, camera: cam, burst: m > 0 ? 0 : part, flying: false, live: live, fold: m)
+        e.components.set(OpacityComponent(opacity: (1 - part * part) * (calm ? abs(1 - 2 * fold) : 1)))
     }
     /// Указатели на развилке впереди: за 45 м, у каждого ответвления, кроме того, откуда бежим.
     private func placeSigns(_ cam: SIMD3<Float>, _ me: P2, _ al: Aligner) -> Set<Int> {
@@ -327,7 +334,7 @@ private struct WorldCanvas: UIViewRepresentable {
             guard d < 0.6 || simd_dot(look, SIMD3(to.x, 0, to.z)) > 0.5 * simd_length(look) * simd_length(SIMD2(to.x, to.z)) else { continue }
             best = (id, d, p.z)
         }
-        lastGate = best.flatMap { shown[$0.g]?.arch?.id }; side = best?.z ?? 0
+        lastGate = best.flatMap { shown[$0.g]?.arch.id }; side = best?.z ?? 0
         edge.update(best.flatMap { shown[$0.g]?.gate }, distance: best?.d ?? 0, view: half, camera: cam, time: time, dt: dt, sound: .shared, live: best.flatMap { shown[$0.g]?.live } ?? 0)
     }
     /// Чем быстрее бежит человек, тем ярче вспышка: так же силён и дроп в музыке.
@@ -335,11 +342,11 @@ private struct WorldCanvas: UIViewRepresentable {
     private func burst(_ g: Gate) {
         passedAt = time
         edge.pass(g, time: time); edge.flash(g, strength: power, time: time)
-        if let x = shown.removeValue(forKey: g.id) { x.sign.removeFromParent(); if let a = x.arch { (a as? Ring)?.reveal(g); bursting.append((a, time)) } }
+        if let x = shown.removeValue(forKey: g.id) { x.sign.removeFromParent(); (x.arch as? Ring)?.reveal(g); bursting.append((x.arch, time)) }
     }
     private func drop(_ e: Entity) { e.removeFromParent(); (e as? Ring)?.retire() }
     /// Гаснет там, где стояло.
-    private func fade(_ x: Shown) { for e in [x.arch, x.sign].compactMap({ $0 }) { fading.append((e, time, e.components[OpacityComponent.self]?.opacity ?? 1)) } }
+    private func fade(_ x: Shown) { for e in [x.arch, x.sign] { fading.append((e, time, e.components[OpacityComponent.self]?.opacity ?? 1)) } }
     private func fadeSigns() { for s in signs.values { fading.append((s.e, time, 1)) }; signs = [:] }
     /// Прежние места неверны все сразу.
     private func scatter() { for x in shown.values { fade(x) }; fadeSigns(); shown = [:]; pins = Pins(); glide = Glide() }
