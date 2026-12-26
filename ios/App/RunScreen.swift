@@ -76,7 +76,7 @@ struct NextGate: View {
         VStack(alignment: .leading, spacing: -4) {
             Text(m.ahead.map { "\(Int($0.distance)) m" } ?? "Go!").font(.big(66)).tracking(-2.6).monospacedDigit()
             Text(gift).font(.text(24))
-        }.lineLimit(1).minimumScaleFactor(0.6).contentShape(.rect).onLongPressGesture(minimumDuration: 0.6) { m.tuning = true }.accessibilityElement(children: .combine)
+        }.lineLimit(1).minimumScaleFactor(0.6).contentShape(.rect).simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in m.tuning = true }).accessibilityElement(children: .combine)
     }
     private var gift: String {
         guard let g = m.ahead?.gate else { return "arches pop up ahead" }
@@ -130,7 +130,7 @@ struct RunCapsule: View {
             Text(countdown(Double(m.seconds))).font(.big(22)); Text(km(m.run?.distance ?? 0) + (m.bySteps ? ", by steps" : "")).font(.text(19))
             if m.simulated { Text("SIM \(Int(m.cadence))").font(.text(14, .heavy)).foregroundStyle(night).padding(.horizontal, 8).padding(.vertical, 3).background(sun, in: .capsule).accessibilityLabel("Simulated pace, \(Int(m.cadence)) steps per minute") }
         }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.white)
-            .padding(.horizontal, Gap.wide).frame(maxWidth: .infinity, minHeight: 52).background(night, in: .capsule).contentShape(.capsule).onLongPressGesture(minimumDuration: 0.6) { m.tuning = true }.accessibilityElement(children: .combine)
+            .padding(.horizontal, Gap.wide).frame(maxWidth: .infinity, minHeight: 52).background(night, in: .capsule).contentShape(.capsule).simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in m.tuning = true }).accessibilityElement(children: .combine)
     }
 }
 /// Короткие сообщения и причина, по которой арок не видно.

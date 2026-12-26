@@ -36,7 +36,7 @@ struct DevMenu: View {
                 if m.phase == .home { Button("Run in a simulation") { m.tuning = false; m.startDemo() }.buttonStyle(Big(fill: key, ink: .white)) }
             }.padding(.horizontal, Gap.side).padding(.top, 28).padding(.bottom, Gap.side)
         }
-        .tint(.white).foregroundStyle(.white).background(night)
+        .tint(sun).foregroundStyle(.white).background(night)
         .presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium)).presentationDragIndicator(.visible).presentationBackground(night)
     }
     private func play(_ t: String, _ c: Color, _ act: @escaping () -> Void) -> some View {

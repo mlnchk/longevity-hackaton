@@ -61,7 +61,7 @@ import UIKit
     /// Есть чем смотреть: камера разрешена и ARKit работает на этом устройстве.
     private(set) var canSee = false
     /// Метры между арками. Меняет дев-меню, действует сразу.
-    var spacing = Run.usualSpacing { didSet { guard spacing != oldValue else { return }; run?.space(spacing); mapVersion += 1; select(nil) } }
+    var spacing = Run.usualSpacing { didSet { guard spacing != oldValue else { return }; run?.space(spacing); select(nil) } }
     /// Дев-меню открыто.
     var tuning = false
     /// Ползунок темпа из дев-меню вместо датчиков. На место на карте не влияет, только на музыку.
@@ -189,7 +189,7 @@ import UIKit
     /// Жанр выбрал человек: в знакомстве, на главном экране или на бегу. Дорога под ногами красится в него.
     func choose(genre g: Genre) {
         Genre.favorite = g; genre = g; run?.choose(g); mapVersion += 1; target = nil
-        if phase == .running { player?.choose(genre: g); heard.genre = g; UISelectionFeedbackGenerator().selectionChanged() }
+        if phase == .running { player?.choose(genre: g); UISelectionFeedbackGenerator().selectionChanged() }
     }
 
     private func located(at g: GeoPoint, accuracy a: Double) {

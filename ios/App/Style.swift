@@ -36,7 +36,7 @@ extension Font {
     static func text(_ s: CGFloat, _ w: Font.Weight = .semibold) -> Font { .system(size: s, weight: w) }
 }
 enum Gap { static let side: CGFloat = 24, tight: CGFloat = 6, small: CGFloat = 10, edge: CGFloat = 12, wide: CGFloat = 16 }
-/// Подпись под цифрами говорит, что арка сделает с музыкой.
+/// Имя для тесного места.
 extension Genre { var short: String { self == .industrialRock ? "Industrial" : self == .garageRock ? "Garage" : title } }
 enum Corner { static let slot: CGFloat = 12, button: CGFloat = 18, card: CGFloat = 24, panel: CGFloat = 32 }
 /// Кнопка на чёрной панели.

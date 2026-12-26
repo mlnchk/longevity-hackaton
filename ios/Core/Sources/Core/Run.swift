@@ -110,7 +110,7 @@ public struct Run: Sendable {
 
     private mutating func clear() { gates = [:]; cells = [:]; loose = [:]; laid = [] }
     private mutating func color() {
-        paint.lay(network, start: nearestWay(start)?.id); lanes = network.playable.map { Lane(points: $0.points, genre: paint.genre($0.id)) }; forks = findForks()
+        paint.lay(network, start: nearestWay(last ?? start)?.id); lanes = network.playable.map { Lane(points: $0.points, genre: paint.genre($0.id)) }; forks = findForks()
     }
     /// Арки встают на дороги вокруг бегуна, по мере бега - на следующие. Частых нужно меньше: дальше двухсот метров их не видно.
     private mutating func grow(around c: P2) {

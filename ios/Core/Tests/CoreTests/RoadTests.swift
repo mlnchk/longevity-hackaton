@@ -94,3 +94,9 @@ func clip(_ radius: Double) throws -> Data {
     }
     #expect(count[5]! >= 6); #expect(count[80]! <= 2)
 }
+@Test("Знакомство кончилось раньше, чем загрузилась карта: улица, где бегун сейчас, получает выбранный жанр")
+func roadUnderfootGetsThePickedGenreWhenTheMapArrivesMidRun() throws {
+    let n = try block(); var run = Run(network: .empty(origin: oldCity), seed: 1, start: P2(-150, -150), home: .orchestral)
+    for k in 0...150 { _ = run.move(to: P2(-150, -150) + P2(1, 1) * Double(k), dt: 0.6) }
+    run.adopt(n); #expect(run.near(.zero, radius: 60).contains { $0.genre == .orchestral })
+}

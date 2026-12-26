@@ -30,8 +30,8 @@ let step = 0.25
     // Бежим своим маршрутом. Если по пути нота не попалась, она просто исчезает.
     while run.elapsed < 27 * 60 {
         me.advance(beginnerPace * step); let was = Set(run.rares.map(\.id)), got = run.move(to: me.position, dt: step)
-        // Во второй половине арка зовёт обратно к старту.
-        for r in run.rares where !was.contains(r.id) && r.born >= Run.turnBack { #expect(try #require(start.distance(to: r.position)) < max(450, start.distance(to: me.position) ?? 0)) }
+        // Во второй половине арка не уводит от старта дальше пяти минут бега.
+        for r in run.rares where !was.contains(r.id) && r.born >= Run.turnBack { #expect(try #require(start.distance(to: r.position)) < max(Run.rareReach, start.distance(to: me.position) ?? 0)) }
         for r in run.visibleRares where seen[r.id] == nil {
             seen[r.id] = r
             let life = (r.expires - r.born) / 60; #expect((8...12).contains(life))
