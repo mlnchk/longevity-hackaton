@@ -499,7 +499,7 @@ import UIKit
         voice.step(.init(time: clock, distance: run.distance, speed: track.speed, gait: movement.gait, cadence: movement.cadence, even: movement.trend == .even, genre: run.genre,
                          busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next, arch: run.ahead.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing, surprise: $0.gate.surprise) },
                          // Нарастание по кнопке тоже место музыки.
-                         nearest: rehearsal != nil ? 0 : run.gates.values.map { simd_distance($0.position, here) }.min()))
+                         nearest: rehearsal != nil ? 0 : run.far.values.min()))
     }
 
     // MARK: дев-меню

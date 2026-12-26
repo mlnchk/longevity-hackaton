@@ -188,23 +188,25 @@ extension Jog {
         for i in 0..<Int(20 * 60 / 0.25) {
             me.advance(speed * 0.25); if let g = run.move(to: me.position, dt: 0.25).last { t.arches.append(j.m.time); j.talk.passed(surprise: g.surprise) }
             if i % 2 == 0 { j.m.crossing = run.crossing(); if let c = j.m.crossing, c.distance < 45 { t.forks.insert(c.id) } }
-            j.m.speed = speed; j.m.genre = run.genre; j.m.arch = run.ahead.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing, surprise: $0.gate.surprise) }; j.m.nearest = run.gates.values.map { simd_distance($0.position, me.position) }.min(); j.go(0.25)
+            j.m.speed = speed; j.m.genre = run.genre; j.m.arch = run.ahead.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing, surprise: $0.gate.surprise) }; j.m.nearest = run.far.values.min(); j.go(0.25)
         }
         t.lines = j.said.map { ($0.at, $0.line) }; return t
     }
     @Test(arguments: ["старый город", "кампус"]) func sheGuidesWithoutBecomingANavigator(name: String) throws {
-        let city = name != "кампус", n = city ? try block() : try park(), from = city ? P2(-150, -150) : P2(45, -60); var perMinute: [Double] = [], crowd: [Int] = [], late = 0
+        let city = name != "кампус", n = city ? try block() : try park(), from = city ? P2(-150, -150) : P2(45, -60); var perMinute: [Double] = [], crowd: [Int] = [], quiet: [Double] = [], late = 0
         for (seed, speed) in [(UInt64(1), 2.2), (2, 2.8), (3, 2.8), (4, 2.8), (5, 3.4)] {
             let t = try Self.jog(n, from: from, seed: seed, speed: speed, edge: 350), kinds = Dictionary(grouping: t.lines, by: \.line.kind).mapValues(\.count)
             let at = t.lines.map(\.at), busiest = at.map { a in at.filter { (a..<a + 60).contains($0) }.count }.max() ?? 0
             let silence = zip(at, at.dropFirst()).map { $1 - $0 }.max() ?? 0
-            perMinute.append(Double(at.count) / t.minutes); crowd.append(busiest)
+            perMinute.append(Double(at.count) / t.minutes); crowd.append(busiest); quiet.append(silence)
             // Одна реплика на запись, до четырёх секунд каждая.
             for l in t.lines { let end = l.at + 4 * Double(l.line.ids.count); for a in t.arches where l.at < a + 11.5 && end > a - 8 { late += 1 } }
             print("\(name) \(speed) м/с: арок \(t.arches.count), развилок \(t.forks.count), реплик \(at.count), в минуту \(String(format: "%.1f", Double(at.count) / t.minutes)), больше всего за минуту \(busiest), самая длинная тишина \(Int(silence)) с,", kinds.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: " "))
         }
         print("\(name): задето тишины у арок \(late)")
         #expect(perMinute.allSatisfy { $0 < 2.5 }); #expect(crowd.allSatisfy { $0 <= 4 }); #expect(late <= 2)
+        // Арки на соседних улицах её не глушат.
+        #expect(quiet.allSatisfy { $0 < 240 })
     }
 }
 

@@ -38,7 +38,7 @@ public struct RunTalk: Sendable {
         public var crossing: Crossing?
         /// `nil`: арок поблизости нет.
         public var arch: Ahead?
-        /// Метры напрямик до ближайшей из всех арок. На развилке бегун может свернуть и к другой, не к той, что в `arch`.
+        /// Метры по дороге до ближайшей из арок, к которым отсюда можно прибежать: на развилке бегун может свернуть не к той, что в `arch`. Напрямик считать нельзя: арка на соседней улице заглушила бы её зря.
         public var nearest: Double?
         public init(time: Double, distance: Double, speed: Double, gait: Drive.Gait = .running, cadence: Double = 160, even: Bool = true, genre: Genre = .funk, busy: Bool = false, speaking: Bool = false, crossing: Crossing? = nil, arch: Ahead? = nil, nearest: Double? = nil) {
             self.time = time; self.distance = distance; self.speed = speed; self.gait = gait; self.cadence = cadence; self.even = even; self.genre = genre; self.busy = busy; self.speaking = speaking; self.crossing = crossing; self.arch = arch; self.nearest = nearest
