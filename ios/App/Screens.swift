@@ -99,7 +99,7 @@ struct DoneView: View {
     @State private var story: Image?
     var body: some View {
         GeometryReader { box in
-            let top = box.size.height * 0.54, log = m.finished, end = log.points.last
+            let top = min(box.size.height * 0.54, box.size.height - 430), log = m.finished, end = log.points.last
             ZStack(alignment: .top) {
                 GameMap(mode: .trail, camera: camera, bottom: 24).frame(height: top + 24)
                 HStack(alignment: .top) {
@@ -118,35 +118,31 @@ struct DoneView: View {
         .task { story = Story.picture(m.finished) }
     }
 }
-/// Трек десятью отрезками: сыгранное ярким, остальное тёмным. Тянут за любое место.
+/// График темпа, жанр с темпом отрезка и кнопка прослушивания.
 struct Player: View {
     let playback: Playback
     @State private var resume: Bool?
+    private let sections: [RunLog.Section]
+    init(playback: Playback) {
+        self.playback = playback; let all = playback.log.sections(until: playback.duration)
+        sections = all.isEmpty ? [.init(genre: .funk, start: 0, end: max(0.1, playback.duration), distance: 0)] : all
+    }
     var body: some View {
-        let t = playback.time, all = max(0.1, playback.duration), n = 10, now = min(n - 1, Int(t / all * Double(n))), genre = genre(at: t)
-        VStack(alignment: .leading, spacing: 18) {
-            GeometryReader { box in
-                HStack(spacing: 5) { ForEach(0..<n, id: \.self) { i in
-                    let part = min(1, max(0, t / all * Double(n) - Double(i))), c = self.genre(at: (Double(i) + 0.5) / Double(n) * all).color
-                    RoundedRectangle(cornerRadius: 8).fill(c).brightness(-0.02).opacity(0.5).overlay(alignment: .leading) { GeometryReader { b in Rectangle().fill(c).frame(width: b.size.width * part) } }.clipShape(.rect(cornerRadius: 8))
-                } }
-                .overlay(alignment: .leading) { Capsule().fill(.white).frame(width: 5, height: 44).offset(x: box.size.width * t / all - 2.5) }
-                .contentShape(.rect)
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { v in if resume == nil { resume = playback.playing; playback.pause() }; playback.seek(to: all * v.location.x / box.size.width) }
-                    .onEnded { _ in if resume == true, playback.time < all - 0.3 { playback.play() }; resume = nil })
-            }.frame(height: 34).accessibilityElement().accessibilityLabel("Position").accessibilityValue("\(countdown(t)) of \(countdown(all))").accessibilityAdjustableAction { playback.seek(to: t + ($0 == .increment ? 15 : -15)) }
+        let t = playback.time, all = playback.duration, now = sections.lastIndex { $0.start <= t } ?? 0, s = sections[now]
+        VStack(alignment: .leading, spacing: 16) {
+            PaceChart(sections: sections, time: t, seek: { playback.seek(to: $0) }) { on in
+                if on { resume = playback.playing; playback.pause() } else { if resume == true, playback.time < all - 0.3 { playback.play() }; resume = nil }
+            }.accessibilityElement().accessibilityLabel("Position").accessibilityValue("\(countdown(t)) of \(countdown(all))").accessibilityAdjustableAction { playback.seek(to: t + ($0 == .increment ? 15 : -15)) }
             VStack(alignment: .leading, spacing: 0) {
-                Text(genre.title).font(.big(42)).lineLimit(1).minimumScaleFactor(0.7)
-                Text("part \(now + 1) of \(n)").font(.text(17)).foregroundStyle(quiet)
+                Text(s.genre.title).font(.big(42)).lineLimit(1).minimumScaleFactor(0.7)
+                Text("part \(now + 1) of \(sections.count)" + (s.pace.map { ", \(paceText($0))" } ?? "")).font(.text(17)).foregroundStyle(quiet).monospacedDigit()
             }
             HStack(spacing: 20) {
-                Button { playback.toggle() } label: { Image(systemName: playback.playing ? "pause.fill" : "play.fill").font(.system(size: 44, weight: .heavy)).foregroundStyle(night).frame(width: 104, height: 104).background(genre.color, in: .circle) }.buttonStyle(.plain).accessibilityLabel(playback.playing ? "Pause" : "Play your track")
-                VStack(alignment: .leading, spacing: 0) { Text(countdown(t)).font(.big(50)); Text("of \(countdown(all))").font(.text(17)).foregroundStyle(quiet) }.monospacedDigit()
+                Button { playback.toggle() } label: { Image(systemName: playback.playing ? "pause.fill" : "play.fill").font(.system(size: 38, weight: .heavy)).foregroundStyle(night).frame(width: 88, height: 88).background(s.genre.color, in: .circle) }.buttonStyle(.plain).accessibilityLabel(playback.playing ? "Pause" : "Play your track")
+                VStack(alignment: .leading, spacing: 0) { Text(countdown(t)).font(.big(46)); Text("of \(countdown(all))").font(.text(17)).foregroundStyle(quiet) }.monospacedDigit()
             }
         }
     }
-    private func genre(at t: Double) -> Genre { playback.log.index(at: t).map { playback.log.points[$0].genre } ?? .funk }
 }
 /// Картинка для сторис: кольцо главного жанра, внутри маршрут. Карты и улиц нет: по ним видно дом бегуна.
 struct Story: View {

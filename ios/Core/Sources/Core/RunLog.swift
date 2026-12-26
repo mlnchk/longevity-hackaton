@@ -33,6 +33,30 @@ public struct RunLog: Sendable {
         }
     }
 
+    /// Кусок пробежки от арки до арки. Стоянка внутри входит в его время, поэтому темп падает.
+    public struct Section: Sendable, Equatable {
+        public let genre: Genre, start: Double, end: Double, distance: Double
+        public init(genre: Genre, start: Double, end: Double, distance: Double) { self.genre = genre; self.start = start; self.end = end; self.distance = distance }
+        public var duration: Double { end - start }
+        /// Метры в секунду.
+        public var speed: Double { duration > 0 ? distance / duration : 0 }
+        /// Секунды на километр. `nil`, если почти стоял: шаг медленнее 25 минут на километр темпом не назовёшь.
+        public var pace: Double? { speed > 0.67 ? 1000 / speed : nil }
+    }
+    /// Отрезки по порядку, без дыр от нуля до `end`. Новый начинается в арке, а без арки там, где сменился жанр.
+    public func sections(until end: Double) -> [Section] {
+        guard let first = points.first, let last = points.last else { return [] }
+        var out: [Section] = [], from = first, start = 0.0
+        for (a, b) in zip(points, points.dropFirst()) where (b.gates != a.gates || b.genre != a.genre) && b.time > start && b.time < end {
+            out.append(Section(genre: from.genre, start: start, end: b.time, distance: b.distance - from.distance)); from = b; start = b.time
+        }
+        return out + [Section(genre: from.genre, start: start, end: max(start, end), distance: last.distance - from.distance)]
+    }
+    /// Самый быстрый отрезок. Короче ста метров или полминуты не считается: там темп решает ошибка GPS.
+    public static func fastest(_ all: [Section]) -> Int? {
+        all.indices.filter { all[$0].distance >= 100 && all[$0].duration >= 30 && all[$0].pace != nil }.max { all[$0].speed < all[$1].speed }
+    }
+
     /// Последняя точка не позже этой секунды.
     public func index(at t: Double) -> Int? {
         guard !points.isEmpty else { return nil }
