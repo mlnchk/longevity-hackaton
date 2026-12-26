@@ -115,6 +115,8 @@ public struct Arranger: Sendable {
     static let build = 12.0, patience = 6.0, glow = 8
     /// Полный дроп звучит не чаще, чем раз в столько секунд: 8 ярких тактов и хотя бы короткое нарастание. Арка раньше просто меняет тему с такта.
     static let apart = 17.0
+    /// Соло-арка уступает арке с дропом: столько секунд остаётся нарастанию. В самом дропе соло звучит только в каждом четвёртом.
+    static let least = 3.5, soloEvery = 4
     /// Тихая смена жанра ждёт границы фразы: столько тактов.
     static let phrase = 4
 
@@ -122,13 +124,13 @@ public struct Arranger: Sendable {
     public enum State: Int, CaseIterable, Sendable, Comparable { case stand, walk, jog, run
         public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     }
-    /// `lead` - громкость солиста: темп главнее арки, поэтому на ходьбе соло тихое.
+    /// `lead` - громкость солиста: темп главнее арки, поэтому на ходьбе соло тише, но его слышно.
     private struct Sound { let drums, bass, band, plain, pad, bright, tops, drive, lead: Double }
     private static let sounds = [
         Sound(drums: 0, bass: 0, band: 0, plain: 0, pad: 0.55, bright: 1, tops: 1, drive: 0, lead: 0),            // одна подложка
-        Sound(drums: 0, bass: 0.48, band: 0, plain: 0.68, pad: 0.15, bright: 0.55, tops: 0.5, drive: 0, lead: 0.4),   // простой бит и бас вполголоса
-        Sound(drums: 1, bass: 0.95, band: 0.5, plain: 0, pad: 0, bright: 0.85, tops: 0.8, drive: 0, lead: 0.8),   // живой бит, мелодия сзади
-        Sound(drums: 1.1, bass: 1.05, band: 1.15, plain: 0.3, pad: 0, bright: 1, tops: 1.25, drive: 0.6, lead: 1.35), // вся группа, верх открыт
+        Sound(drums: 0, bass: 0.48, band: 0, plain: 0.68, pad: 0.15, bright: 0.55, tops: 0.5, drive: 0, lead: 0.6),   // простой бит и бас вполголоса
+        Sound(drums: 1, bass: 0.95, band: 0.5, plain: 0, pad: 0, bright: 0.85, tops: 0.8, drive: 0, lead: 1),   // живой бит, мелодия сзади
+        Sound(drums: 1.1, bass: 1.05, band: 1.15, plain: 0.3, pad: 0, bright: 1, tops: 1.25, drive: 0.6, lead: 1.5), // вся группа, верх открыт
     ]
     /// С какой `Movement.energy` музыка переходит на трусцу и на бег и ниже какой возвращается: 130 и 166 шагов в минуту вверх, 123 и 160 вниз.
     private static let up = [0.5, 0.83], down = [0.44, 0.77]
@@ -157,7 +159,7 @@ public struct Arranger: Sendable {
     /// Нарастание перед аркой: 0...1 и сколько долей уже ждём на пике. `spent` - не дождались, второй раз к той же арке не нарастаем.
     private var build: (k: Double, peak: Int)?, spent = false
     /// Пройденная арка ждёт своей доли. `glowBars` - сколько ещё тактов после дропа звучим ярко, `soloDrop` - в каком дропе играло последнее соло.
-    private var passed: Genre?, drifting: Genre?, sinceDrop = Double.infinity, glowBars = 0, drops = 0, soloDrop = 0
+    private var asked = false, passed: Genre?, drifting: Genre?, sinceDrop = Double.infinity, glowBars = 0, drops = 0, soloDrop = 0
     /// Доля внутри такта: дроп начинает такт заново.
     private var pulse = 0, rolled = false
 
@@ -183,6 +185,10 @@ public struct Arranger: Sendable {
     public mutating func arch(id: Int, genre g: Genre) {
         random = SeededRandom(UInt64(bitPattern: Int64(id)) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(random.unit() * 0x1p52))
         passed = has(g) ? g : genre; ahead = nil
+    }
+    /// Пройдена соло-арка: с ближайшего такта 8 тактов соло поверх того, что играет, без нарастания и удара.
+    public mutating func solo(id: Int) {
+        random = SeededRandom(UInt64(bitPattern: Int64(id)) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(random.unit() * 0x1p52)); asked = true
     }
     /// Человек оказался в зоне другого жанра мимо арки: жанр меняется на границе фразы, без нарастания и дропа.
     public mutating func drift(to g: Genre) { drifting = g != genre && has(g) ? g : nil }
@@ -244,12 +250,12 @@ public struct Arranger: Sendable {
 
     /// Арка пройдена: новая тема, бас, барабаны и подложка с первой доли, такт начинается заново.
     private mutating func drop(_ g: Genre) -> Set<Layer> {
-        passed = nil; nextGenre = nil; drifting = nil; endSolo(); if state > .walk { sinceDrop = 0 }; restBars = 0; breather = 0; build = nil; spent = false; pulse = 0; drops += 1
+        passed = nil; nextGenre = nil; drifting = nil; asked = false; endSolo(); if state > .walk { sinceDrop = 0 }; restBars = 0; breather = 0; build = nil; spent = false; pulse = 0; drops += 1
         let was = genre, beat = part(groove).groove; move(to: pickTheme(g, bright: true)); groove = pickGroove(); groove.beat = 0; if part(groove).groove != beat { grooveBars = 0 }; low = pickLow(); if g != was || tracks[pad.track].key != tracks[theme.track].key || state > .walk { pad = (theme.track, 0) }
         guard state > .stand else { return [.drums, .bass, .band, .plain, .pad] }
         glowBars = Self.glow
-        // Записанное соло играет вместо мелодии через раз: новая тема важнее. Нет соло под этот бас - дождётся следующего дропа.
-        if state == .run, drops > soloDrop + 1, let s = phrase() { soloDrop = drops; solo = s; soloed[g, default: []].insert(s.key); lead = .solo; leadName = tracks[s.track].lead; leadBars = Self.solo }
+        // Записанное соло в дропе - редкость: новая тема важнее, а соло звучит в своих арках. Нет соло под этот бас - дождётся следующего дропа.
+        if state == .run, drops >= soloDrop + Self.soloEvery, let s = phrase(jump: false) { soloDrop = drops; perform(s) }
         return Set(Layer.allCases)
     }
     /// Нарастание перед аркой: растёт по секундам до неё, на пике ждёт, без арки отпускает за такт.
@@ -257,8 +263,8 @@ public struct Arranger: Sendable {
         // Свернул или впереди уже другая арка: к ней нарастаем заново.
         if (ahead?.seconds ?? .infinity) > Self.build + 3 { spent = false }
         guard state > .stand else { build = nil; return }
-        // Пока звучит дроп, новое нарастание не начинается. Не начинается и то, которому до дропа не дорасти.
-        if let a = ahead, !spent, build != nil || glowBars == 0 && sinceDrop + a.seconds >= Self.apart, a.seconds <= (build == nil ? Self.build : Self.build + 3) {
+        // Пока звучит дроп или соло, новое нарастание не начинается. Не начинается и то, которому до дропа не дорасти.
+        if let a = ahead, !spent, build != nil || glowBars == 0 && lead == nil && sinceDrop + a.seconds >= Self.apart, a.seconds <= (build == nil ? Self.build : Self.build + 3) {
             let k = build?.k ?? 0, now = max(k, min(1 - a.seconds / Self.build, k + 0.15)), top = now > 0.97
             build = (top ? 1 : now, top ? (build?.peak ?? 0) + 1 : 0)
             if Double(build!.peak) * 60 / bpm > Self.patience { spent = true }
@@ -280,8 +286,17 @@ public struct Arranger: Sendable {
         let calm = theme.beat % (Self.phrase * Self.perBar) == 0 && (lead == nil || leadBars == 0) ? drifting : nil
         let new = passed ?? nextGenre ?? calm, changed = new != nil, themeOver = theme.beat >= part(theme).bars * Self.perBar
         if let g = new { let arch = passed != nil; passed = nil; nextGenre = nil; drifting = nil; restBars = 0; endSolo(); move(to: pickTheme(g, bright: arch)); fresh = [.bass, .band, .pad]; pad = (theme.track, 0) }
+        // До арки с дропом: сколько останется, если соло доиграет ещё один такт.
+        let room = (ahead?.seconds ?? .infinity) - Self.least, bar = 240 / bpm
+        if asked, !changed {
+            asked = false
+            // Две доли секунды до дропа соло не нужны: там уже нарастание.
+            if state > .stand, room > 2 * bar { build = nil; restBars = 0; fresh.formUnion(startSolo()) }
+        }
+        if lead != nil, glowBars == 0, room < bar / 2 { leadBars = 0 }
+        if lead == .band, leadBars == 0 { endSolo() }
         if lead != nil, leadBars == 0 {
-            // Соло кончилось: тема дропа, которая под ним молчала, вступает со своего начала.
+            // Соло кончилось: тема, которая под ним молчала, вступает со своего начала.
             endSolo(); theme.beat = 0; low.beat = 0; fresh.formUnion([.bass, .band])
         } else if resting, !changed, lead == nil {
             // Отбивка кончилась: тема вступает со своего начала.
@@ -382,14 +397,26 @@ public struct Arranger: Sendable {
 
     // MARK: соло
 
-    /// Фраза записанного соло, которой ещё не было: в тональности темы и согласна с басом, который звучит.
-    private mutating func phrase() -> Place? {
+    /// Соло-арка: записанное соло вместо мелодии темы. Нет ни одного подходящего - вперёд выходит сама мелодия, чтобы проход было слышно.
+    private mutating func startSolo() -> Set<Layer> {
+        endSolo()
+        guard let s = phrase(jump: true) else { lead = .band; leadName = tracks[theme.track].lead; leadBars = Self.solo; return [] }
+        perform(s)
+        guard !agrees(s, low) else { return [.solo] }
+        // Мелодия темы молчит, поэтому бас можно взять тот, с которым согласно соло: лучше из той же песни.
+        let song = low.track; low = best(basses[s.key]!.map { ($0, $0.track == song ? 0 : 1) }); return [.solo, .bass]
+    }
+    private mutating func perform(_ s: Place) { solo = s; soloed[genre, default: []].insert(s.key); lead = .solo; leadName = tracks[s.track].lead; leadBars = Self.solo }
+    private func agrees(_ s: Place, _ l: Place) -> Bool { part(s).basses == nil || basses[s.key]?.contains { $0.key == l.key } == true }
+    /// Фраза записанного соло, которой ещё не было: в тональности темы и согласна с басом, который звучит. С `jump` бас можно сменить,
+    /// но только под соло, которому подходят хотя бы пять: одно-два совпадения случайны.
+    private mutating func phrase(jump: Bool) -> Place? {
         let key = tracks[theme.track].key, clips = tracks.indices.filter { tracks[$0].genre == genre && tracks[$0].isSolo && tracks[$0].key == key }.flatMap { t in tracks[t].parts.indices.map { Place(track: t, part: $0) } }
-            .filter { s in part(s).basses == nil || basses[s.key]?.contains { $0.key == low.key } == true }
+            .filter { agrees($0, low) || jump && (basses[$0.key]?.count ?? 0) >= 5 }
         if clips.isEmpty { return nil }
         var left = clips.filter { !(soloed[genre] ?? []).contains($0.key) }
         if left.isEmpty { soloed[genre] = []; left = clips.filter { $0.key != solo?.key }; if left.isEmpty { left = clips } }
-        return best(left.map { ($0, 0) })
+        return best(left.map { ($0, agrees($0, low) ? 0 : 0.4) })
     }
     private mutating func endSolo() { lead = nil; leadName = nil; leadBars = 0; solo = nil }
 
@@ -428,7 +455,8 @@ public struct Arranger: Sendable {
         // Отбивка между кругами тем: мелодия молчит, бит и бас идут.
         if restBars > 0 { set(.band, 0); set(.pad, max(s.pad, 0.3)) }
         // Соло занимает место мелодии темы: две сразу не звучат. Под ним подложка.
-        if lead != nil, now > .stand { set(.band, 0); set(.solo, glowBars > 0 ? s.lead * 1.15 : s.lead); set(.pad, now == .walk ? 0.2 : 0.5) }
+        if lead == .solo, now > .stand { set(.band, 0); set(.solo, s.lead); set(.pad, now == .walk ? 0.2 : 0.5) }
+        if lead == .band, now > .stand { set(.band, s.lead); set(.pad, 0.3) }
         // К арке мелодия уступает учащению, на последнем такте уходит бас. Живые барабаны идут до конца.
         if let k = build?.k, now > .stand {
             if now == .walk { set(.pad, s.pad + 0.4 * k); set(.bass, s.bass * (1 - 0.4 * k)) }
@@ -439,6 +467,7 @@ public struct Arranger: Sendable {
     private var shade: Tone {
         let s = Self.sounds[state.rawValue]; var t = Tone(bright: s.bright, tops: s.tops, drive: s.drive, echo: lead == nil ? 0 : 1)
         if glowBars > 0, state > .stand { t.bright = max(t.bright, state == .walk ? 0.75 : 1); t.tops = state == .walk ? 0.7 : state == .jog ? 1.05 : 1.35; if state == .run { t.drive = 0.75 } }
+        if lead != nil, state > .stand { t.bright = max(t.bright, state == .walk ? 0.8 : 1) }
         // К арке фильтр сначала прикрывается, потом раскрывается целиком, шум растёт. На пике он дышит по тактам.
         if let b = build, state > .stand {
             let k = b.k, power = [0, 0.45, 0.85, 1][state.rawValue], low = min(t.bright, 0.6)

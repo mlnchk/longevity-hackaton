@@ -94,13 +94,13 @@ private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawVal
     var s = Session(library, 0); s.play(200); #expect(Set(s.beats.map { $0.track * 100 + $0.part }).count == 1)
 }
 
-@Test func everySecondDropOnTheRunPlaysTheNextRecordedPhraseOverTheWholeBand() {
-    var s = Session(library + [sax], 178); s.play(16); for i in 0..<5 { s.arch(i); s.play(48) }
-    let drops = s.beats.indices.filter { s.beats[$0].drop != nil }; #expect(drops.map { s.beats[$0].lead } == [nil, .solo, nil, .solo, nil], "новая тема важнее соло")
+@Test func everyFourthDropOnTheRunPlaysTheNextRecordedPhraseOverTheWholeBand() {
+    var s = Session(library + [sax], 178); s.play(16); for i in 0..<9 { s.arch(i); s.play(48) }
+    let drops = s.beats.indices.filter { s.beats[$0].drop != nil }; #expect(drops.map { s.beats[$0].lead } == [nil, nil, nil, .solo, nil, nil, nil, .solo, nil], "новая тема важнее соло")
     let bars = s.beats.filter { $0.lead == .solo }.map { $0.spots[Layer.solo.rawValue].beat / 4 }; #expect(bars.count == 64 && Set(bars) == Set(0..<16), "фразы разные")
-    let plain = s.beats[drops[0] + 4], hit = s.beats[drops[1] + 4]; #expect(hit.leadName == "Sax" && level(hit, .solo) > 1 && level(hit, .band) == 0, "мелодия одна")
+    let plain = s.beats[drops[0] + 4], hit = s.beats[drops[3] + 4]; #expect(hit.leadName == "Sax" && level(hit, .solo) > 1 && level(hit, .band) == 0, "мелодия одна")
     #expect([Layer.drums, .bass, .plain].allSatisfy { level(hit, $0) == level(plain, $0) }, "остальные не отступают")
-    let after = s.beats[drops[1] + 32]; #expect(after.lead == nil && after.join && after.track == hit.track && after.part == hit.part, "после соло - тема этого дропа"); #expect(level(s.beats[drops[1] + 40], .band) > 1)
+    let after = s.beats[drops[3] + 32]; #expect(after.lead == nil && after.join && after.track == hit.track && after.part == hit.part, "после соло - тема этого дропа"); #expect(level(s.beats[drops[3] + 40], .band) > 1)
 }
 
 @Test(arguments: [true, false]) func aDropPlaysARecordedSoloOnlyOverABassItAgreesWith(agrees: Bool) {

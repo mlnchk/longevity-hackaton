@@ -88,6 +88,8 @@ final class StemPlayer: @unchecked Sendable {
     func approach(_ seconds: Double?, genre: Genre?) { tell { $0.approach(seconds, genre: genre) } }
     /// Прошёл арку: дроп. Силу плеер берёт из состояния.
     func arch(id: Int, genre: Genre) { tell { $0.arch(id: id, genre: genre) } }
+    /// Прошёл соло-арку: с ближайшего такта 8 тактов соло, жанр и тема прежние, без нарастания и удара.
+    func solo(id: Int) { tell { $0.solo(id: id) } }
     /// Бегун попал в зону другого жанра мимо арки: жанр тихо меняется на границе фразы, без дропа.
     func drift(to genre: Genre) { tell { $0.drift(to: genre) } }
     /// Жанр выбрал человек.
