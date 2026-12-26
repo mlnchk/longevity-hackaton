@@ -21,13 +21,24 @@ final class AudioOutput {
     private static let low: Float = 0.3
     /// Звук забрал звонок или другое приложение. Не отбираем, пока нам его не вернут.
     private var interrupted = false
+    /// Сессия, в которой можно слушать микрофон. `play` спрашивает это до старта музыки. Стало false - вывод из-за неё переезжал, микрофон не открывать.
+    var listens = false
+    /// Куда играла музыка до этой сессии. Уйти оттуда из-за микрофона она не должна.
+    private var output: AVAudioSession.Port?
+    private var session: AVAudioSession { .sharedInstance() }
     var sampleRate: Double { let r = AVAudioSession.sharedInstance().sampleRate; return r > 8000 ? r : 48000 }
 
     init() {
         let nc = NotificationCenter.default
-        observers = [AVAudioSession.interruptionNotification, .AVAudioEngineConfigurationChange, AVAudioSession.mediaServicesWereResetNotification, UIApplication.willEnterForegroundNotification].map { name in
+        observers = [AVAudioSession.interruptionNotification, .AVAudioEngineConfigurationChange, AVAudioSession.mediaServicesWereResetNotification, AVAudioSession.routeChangeNotification, UIApplication.willEnterForegroundNotification].map { name in
             nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
                 guard let self else { return }
+                if name == AVAudioSession.routeChangeNotification {
+                    // Вывод может переехать и чуть позже смены категории.
+                    let why = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                    if why == AVAudioSession.RouteChangeReason.categoryChange.rawValue, live != nil, !interrupted, session.category == .playAndRecord, port != output { deafen(); keep() }
+                    return
+                }
                 if name == AVAudioSession.interruptionNotification, n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt != 0 { interrupted = true; return }
                 if name != .AVAudioEngineConfigurationChange { interrupted = false }
                 // После сброса звуковой службы старый движок мёртв.
@@ -40,7 +51,8 @@ final class AudioOutput {
     private func play(rate: Double, into recorder: Recorder?, _ render: @escaping Render) { stop(); interrupted = false; live = (render, recorder, rate) }
     private func build() {
         guard let (render, recorder, rate) = live else { return }
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        try? session.setCategory(.playback, mode: .default)
+        if listens { try? session.setActive(true); listen() }
         let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!, bus = AVAudioMixerNode(), level = SoundLevel.shared
         let n = AVAudioSourceNode(format: f) { _, _, count, list in
             let b = UnsafeMutableAudioBufferListPointer(list)
@@ -54,6 +66,24 @@ final class AudioOutput {
     }
     /// Возвращает звук, если он остановился. После звонка первая попытка иногда не удаётся, поэтому игра зовёт это каждые 3 секунды.
     func keep() { guard live != nil, !interrupted, !engine.isRunning else { return }; try? AVAudioSession.sharedInstance().setActive(true); try? engine.start() }
+    private var port: AVAudioSession.Port? { session.currentRoute.outputs.first?.portType }
+    /// Разрешает сессии микрофон. HFP не включаем: с ним наушники ушли бы в телефонный режим.
+    @discardableResult private func listen() -> Bool {
+        output = port
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .allowAirPlay, .defaultToSpeaker]); try session.setActive(true)
+        } catch { deafen(); return false }
+        guard port == output else { deafen(); return false }
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true); listens = true; return true
+    }
+    private func deafen() { listens = false; try? session.setCategory(.playback, mode: .default) }
+    /// Включает микрофонную сессию на ходу, если разрешение дали посреди пробежки. false - вывод из-за этого переехал или категория не встала,
+    /// всё возвращено как было. Музыка может на миг прерваться, поэтому звать, пока она приглушена.
+    func openMicrophone() -> Bool {
+        guard live != nil, !interrupted else { return false }
+        if session.category == .playAndRecord { return true }
+        let open = listen(); keep(); return open
+    }
     /// Уводит музыку под голос за 0,25 с и возвращает за 0,6 с. Музыка не останавливается. Звать из главного потока, вызовы парные.
     func duck(_ on: Bool) {
         guard on != ducked else { return }
@@ -66,5 +96,9 @@ final class AudioOutput {
         }
         RunLoop.main.add(t, forMode: .common); fade = t
     }
-    func stop() { live = nil; engine.stop(); player?.stop(); player = nil; engine = AVAudioEngine() }
+    func stop() {
+        live = nil; engine.stop(); player?.stop(); player = nil; engine = AVAudioEngine()
+        // Итог пробежки играет без микрофона.
+        if session.category == .playAndRecord { try? session.setCategory(.playback, mode: .default) }
+    }
 }
