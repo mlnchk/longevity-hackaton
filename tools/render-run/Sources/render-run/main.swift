@@ -9,11 +9,13 @@ import Core
 // Есть `voice` или `microphone`, список {"from": 5, "to": 9}, - рядом ляжет <выход>-bed.wav: та же музыка, как она звучит под голосом.
 // `buttons`: темп подставляется вместо датчиков, как кнопками на экране бега.
 // У арки `expected` - когда игра её ждёт: до этого нарастание, а в `at` дроп. Без него дроп без нарастания. `turns` - когда бегун свернул, и дропа нет.
+// `drifts`, список {"at": 40, "genre": "funk"}, - бегун попал в другую зону мимо арки.
 // Скорость и шагомер отстают на три секунды, как на телефоне.
 struct Scene: Decodable {
     struct Move: Decodable { let at: Double, speed: Double, cadence: Double, shake: Double, uneven: Double }
     struct Arch: Decodable { let at: Double, genre: Genre, expected: Double?, turns: Double? }
-    let seed: UInt64, genre: Genre, seconds: Double, moves: [Move], arches: [Arch], voice: [Span]?, microphone: [Span]?, buttons: Bool?
+    let seed: UInt64, genre: Genre, seconds: Double, moves: [Move], arches: [Arch], voice: [Span]?, microphone: [Span]?, buttons: Bool?, drifts: [Drift]?
+    struct Drift: Decodable { let at: Double, genre: Genre }
     struct Span: Decodable { let from: Double, to: Double }
     func move(at t: Double) -> Move {
         guard let i = moves.lastIndex(where: { $0.at <= t }) else { return moves[0] }
@@ -32,6 +34,7 @@ let format = AVAudioFormat(standardFormatWithSampleRate: player.rate, channels: 
 let file = try AVAudioFile(forWriting: out, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: player.rate, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false])
 let block = 1024, buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(block))!
 var arches = scene.arches.sorted { $0.at < $1.at }[...], frame = 0, passed = 0, meter = MovementMeter(), random = SeededRandom(scene.seed)
+var drifts = (scene.drifts ?? [])[...]
 var step = 0.0, gap = 0.5, moves: [[String: Any]] = [], noted = -1, asked = -1
 while Double(frame) < scene.seconds * player.rate {
     let now = Double(frame) / player.rate, dt = Double(block) / player.rate, m = scene.move(at: now)
@@ -41,6 +44,7 @@ while Double(frame) < scene.seconds * player.rate {
     if scene.buttons == true { meter.simulate(cadence: m.cadence) }
     let late = scene.move(at: max(0, now - 3)); meter.update(speed: late.speed, cadence: late.cadence, dt: dt); player.move(meter.movement)
     if let g = arches.first, let e = g.expected, Int(now * 4) != asked { asked = Int(now * 4); player.approach(now < (g.turns ?? .infinity) && e - now < 40 && m.speed > 0.3 ? max(0, e - now) : nil, genre: g.genre) }
+    while let d = drifts.first, d.at <= now { drifts.removeFirst(); player.drift(to: d.genre) }
     if let g = arches.first, g.at <= now {
         arches.removeFirst(); passed += 1; let id = passed * 7919 + 13
         if g.turns == nil { player.arch(id: id, genre: g.genre) } else { player.approach(nil, genre: nil) }

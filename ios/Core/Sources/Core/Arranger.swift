@@ -113,6 +113,10 @@ public struct Arranger: Sendable {
     static let rest = 4
     /// За сколько секунд до арки музыка начинает нарастать, сколько ждёт на пике и сколько тактов после дропа звучит ярче обычного.
     static let build = 12.0, patience = 6.0, glow = 8
+    /// Полный дроп звучит не чаще, чем раз в столько секунд: 8 ярких тактов и хотя бы короткое нарастание. Арка раньше просто меняет тему с такта.
+    static let apart = 17.0
+    /// Тихая смена жанра ждёт границы фразы: столько тактов.
+    static let phrase = 4
 
     /// Что делает человек и как это слышно.
     public enum State: Int, CaseIterable, Sendable, Comparable { case stand, walk, jog, run
@@ -153,7 +157,7 @@ public struct Arranger: Sendable {
     /// Нарастание перед аркой: 0...1 и сколько долей уже ждём на пике. `spent` - не дождались, второй раз к той же арке не нарастаем.
     private var build: (k: Double, peak: Int)?, spent = false
     /// Пройденная арка ждёт своей доли. `glowBars` - сколько ещё тактов после дропа звучим ярко, `soloDrop` - в каком дропе играло последнее соло.
-    private var passed: Genre?, glowBars = 0, drops = 0, soloDrop = 0
+    private var passed: Genre?, drifting: Genre?, sinceDrop = Double.infinity, glowBars = 0, drops = 0, soloDrop = 0
     /// Доля внутри такта: дроп начинает такт заново.
     private var pulse = 0, rolled = false
 
@@ -180,6 +184,8 @@ public struct Arranger: Sendable {
         random = SeededRandom(UInt64(bitPattern: Int64(id)) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(random.unit() * 0x1p52))
         passed = has(g) ? g : genre; ahead = nil
     }
+    /// Человек оказался в зоне другого жанра мимо арки: жанр меняется на границе фразы, без нарастания и дропа.
+    public mutating func drift(to g: Genre) { drifting = g != genre && has(g) ? g : nil }
     /// Жанр выбрал человек.
     public mutating func choose(_ g: Genre) { nextGenre = g != genre && has(g) ? g : nil }
     private func has(_ g: Genre) -> Bool { tracks.contains { $0.genre == g && !$0.isSolo } }
@@ -194,12 +200,14 @@ public struct Arranger: Sendable {
 
     /// Следующая доля. Плеер зовёт это чуть раньше, чем доля зазвучит.
     public mutating func next() -> Beat {
-        let first = count == 0; var fresh = Set<Layer>(), hit: Double?
+        let first = count == 0; var fresh = Set<Layer>(), hit: Double?; sinceDrop += 60 / bpm
         pulse = first ? 0 : (pulse + 1) % Self.perBar
         if !first {
             theme.beat += 1; groove.beat += 1; low.beat += 1; pad.beat = (pad.beat + 1) % (tracks[pad.track].loop * Self.perBar); solo?.beat += 1
             // Ровный бит ходьбы дроп не сбивает: ждём бочку. На бегу его прячет удар.
-            if let g = passed, state > .walk || pulse % 2 == 0 { fresh = drop(g); hit = [0, 0, 0.6, 1][state.rawValue] } else if pulse == 0 { fresh = turn() }
+            // Арка сразу после дропа второго удара не даёт: тема меняется с начала такта.
+            let close = state > .walk && build == nil && sinceDrop < Self.apart
+            if let g = passed, !close, state != .walk || pulse % 2 == 0 { fresh = drop(g); hit = [0, 0, 0.6, 1][state.rawValue] } else if pulse == 0 { fresh = turn() }
         }
         let inBar = pulse
         feel(inBar); grow()
@@ -236,7 +244,7 @@ public struct Arranger: Sendable {
 
     /// Арка пройдена: новая тема, бас, барабаны и подложка с первой доли, такт начинается заново.
     private mutating func drop(_ g: Genre) -> Set<Layer> {
-        passed = nil; nextGenre = nil; endSolo(); restBars = 0; breather = 0; build = nil; spent = false; pulse = 0; drops += 1
+        passed = nil; nextGenre = nil; drifting = nil; endSolo(); if state > .walk { sinceDrop = 0 }; restBars = 0; breather = 0; build = nil; spent = false; pulse = 0; drops += 1
         let was = genre, beat = part(groove).groove; move(to: pickTheme(g, bright: true)); groove = pickGroove(); groove.beat = 0; if part(groove).groove != beat { grooveBars = 0 }; low = pickLow(); if g != was || tracks[pad.track].key != tracks[theme.track].key || state > .walk { pad = (theme.track, 0) }
         guard state > .stand else { return [.drums, .bass, .band, .plain, .pad] }
         glowBars = Self.glow
@@ -249,7 +257,8 @@ public struct Arranger: Sendable {
         // Свернул или впереди уже другая арка: к ней нарастаем заново.
         if (ahead?.seconds ?? .infinity) > Self.build + 3 { spent = false }
         guard state > .stand else { build = nil; return }
-        if let a = ahead, !spent, a.seconds <= (build == nil ? Self.build : Self.build + 3) {
+        // Пока звучит дроп, новое нарастание не начинается. Не начинается и то, которому до дропа не дорасти.
+        if let a = ahead, !spent, build != nil || glowBars == 0 && sinceDrop + a.seconds >= Self.apart, a.seconds <= (build == nil ? Self.build : Self.build + 3) {
             let k = build?.k ?? 0, now = max(k, min(1 - a.seconds / Self.build, k + 0.15)), top = now > 0.97
             build = (top ? 1 : now, top ? (build?.peak ?? 0) + 1 : 0)
             if Double(build!.peak) * 60 / bpm > Self.patience { spent = true }
@@ -267,8 +276,10 @@ public struct Arranger: Sendable {
         grooveBars += 1; if breather > 0 { breather -= 1; if breather == 0 { grooveBars = 0 } }
         if leadBars > 0 { leadBars -= 1 }; if glowBars > 0 { glowBars -= 1 }
         let was = theme, resting = restBars > 0; if resting { restBars -= 1 }
-        let changed = nextGenre != nil, themeOver = theme.beat >= part(theme).bars * Self.perBar
-        if let g = nextGenre { nextGenre = nil; restBars = 0; endSolo(); move(to: pickTheme(g, bright: false)); fresh = [.bass, .band, .pad]; pad = (theme.track, 0) }
+        // Новая тема с этого такта: выбор человека, арка вплотную за дропом или тихая смена на границе фразы.
+        let calm = theme.beat % (Self.phrase * Self.perBar) == 0 && (lead == nil || leadBars == 0) ? drifting : nil
+        let new = passed ?? nextGenre ?? calm, changed = new != nil, themeOver = theme.beat >= part(theme).bars * Self.perBar
+        if let g = new { let arch = passed != nil; passed = nil; nextGenre = nil; drifting = nil; restBars = 0; endSolo(); move(to: pickTheme(g, bright: arch)); fresh = [.bass, .band, .pad]; pad = (theme.track, 0) }
         if lead != nil, leadBars == 0 {
             // Соло кончилось: тема дропа, которая под ним молчала, вступает со своего начала.
             endSolo(); theme.beat = 0; low.beat = 0; fresh.formUnion([.bass, .band])
@@ -278,8 +289,8 @@ public struct Arranger: Sendable {
         } else if themeOver, lead == .solo {
             // Мелодия темы под соло молчит: тема ждёт и не считается сыгранной.
             theme.beat = 0
-        } else if themeOver, !changed, state == .stand || (build?.k ?? 0) > 0.5 {
-            // Пока человек стоит, тему не слышно: она ждёт его. А под конец нарастания новая тема бережётся для дропа.
+        } else if themeOver, !changed, state == .stand || !spent && (ahead?.seconds ?? .infinity) < Self.build / 2 {
+            // Пока человек стоит, тему не слышно: она ждёт его. А перед самой аркой новая тема бережётся для неё.
             theme.beat = 0; fresh.formUnion([.bass, .band])
         } else if themeOver, !changed {
             // Следующий по клипу кусок звучит без стыка, если его ещё не было.
@@ -343,9 +354,9 @@ public struct Arranger: Sendable {
     private var dense: Double { [1.5, 2.5, 3.5, 5][state.rawValue] }
     private mutating func pickTheme(_ g: Genre, bright: Bool) -> Place {
         let left = unheard(g)
-        // Чем быстрее бежим, тем плотнее тема. Клип по возможности другой, чем только что.
-        let want = bright ? 6 : dense
-        return best(left.map { ($0, abs(part($0).energy - want) * 0.4 + ($0.track == theme.track ? 0.5 : 0) + (tracks[$0.track].key == tracks[theme.track].key ? 0 : solo == nil ? 0.8 : 10)) })
+        // Чем быстрее бежим, тем плотнее тема. Клип по возможности другой, чем только что. В арке - другой и чем звучал в этом жанре до неё.
+        let want = bright ? 6 : dense, before = bright ? lastPart[g].map { $0 / 1000 } : nil
+        return best(left.map { ($0, abs(part($0).energy - want) * 0.4 + ($0.track == theme.track ? 0.5 : 0) + ($0.track == before ? 3 : 0) + (tracks[$0.track].key == tracks[theme.track].key ? 0 : solo == nil ? 0.8 : 10)) })
     }
     /// Самый дешёвый вариант. Немного случайности, чтобы пробежки отличались.
     private mutating func best(_ from: [(place: Place, cost: Double)]) -> Place {
