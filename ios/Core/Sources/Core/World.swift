@@ -7,30 +7,31 @@ struct World: Sendable {
     struct Zone: Sendable { let center: P2, surprise: Bool; fileprivate(set) var genre: Genre }
     /// Граница двух зон. `direction` смотрит из `a` в `b`. Улица и тротуар рядом делят одну арку, поэтому кусков дороги под ней бывает несколько.
     struct Arch: Sendable {
-        let id: Int, a: Int, b: Int, position: P2, direction: Double, width: Double
-        fileprivate(set) var spans: [(from: P2, to: P2, t: Double)]
+        let id: Int, a: Int, b: Int; fileprivate(set) var position: P2; let direction: Double; fileprivate(set) var width: Double
+        /// Насколько дальний из кусков отстоит вбок от середины арки.
+        fileprivate(set) var reach = 0.0, spans: [(span: Span, t: Double)]
         func beyond(_ z: Int) -> Int { z == a ? b : a }
     }
+    /// Арка внутри зоны: жанр тот же, вступает соло.
+    struct Solo: Sendable { let zone: Int, position: P2, direction: Double, width: Double, span: Span, t: Double }
     struct Piece: Sendable { let points: [P2], zone: Int }
 
     private(set) var zones: [Zone] = [], arches: [Arch] = [], pieces: [Piece] = []
     /// Обрывки дорог без связи с сетью.
     private(set) var scraps: [[P2]] = []
     /// Зона -> арки на её границе.
-    private(set) var border: [[Int]] = []
+    private(set) var border: [[Int]] = [], solos: [Solo] = []
 
-    private struct Span: Hashable { let a: P2, b: P2 }
     private var tone: [P2: (zone: Int, far: Double)] = [:]
     /// Кусок дороги от меньшей точки к большей: с какого метра какая зона.
     private var cuts: [Span: [(t: Double, zone: Int)]] = [:]
-    private static func before(_ a: P2, _ b: P2) -> Bool { (a.x, a.y) < (b.x, b.y) }
 
     func neighbours(_ z: Int) -> [Int] { Array(Set(border[z].map { arches[$0].beyond(z) })).sorted() }
     func zone(node p: P2) -> Int? { tone[p]?.zone }
     /// Зона под ногами. `nil` на обрывке дороги.
     func zone(_ f: Foot, _ net: PathNetwork) -> Int? {
-        let a = net.nodes[f.a], b = net.nodes[f.b], on = Self.before(a, b); guard let c = cuts[on ? Span(a: a, b: b) : Span(a: b, b: a)] else { return nil }
-        let t = on ? f.t : f.length - f.t; return c.last { $0.t <= t }?.zone ?? c[0].zone
+        let s = net.span(net.nodes[f.a], net.nodes[f.b]); guard let c = cuts[s] else { return nil }
+        let t = simd_distance(s.a, f.point); return c.last { $0.t <= t }?.zone ?? c[0].zone
     }
 
     // MARK: разметка
@@ -42,7 +43,11 @@ struct World: Sendable {
     /// Размечает дороги, которых ещё нет в мире. `size` - метры поперёк зоны.
     mutating func grow(_ net: PathNetwork, from start: P2, size: Double, genres: GenreSet, first: Genre, seed: UInt64) {
         let nodes = net.nodes, near = nodes.indices.map { n in Array(Set(net.edges[n].map(\.to))).sorted() }
-        func known(_ a: Int, _ b: Int) -> Bool { let p = nodes[a], q = nodes[b]; return cuts[Self.before(p, q) ? Span(a: p, b: q) : Span(a: q, b: p)] != nil }
+        func known(_ a: Int, _ b: Int) -> Bool { cuts[net.span(nodes[a], nodes[b])] != nil }
+        // Новая точка на уже размеченном куске узнаёт свою зону.
+        for n in nodes.indices where tone[nodes[n]] == nil { for m in near[n] { let s = net.span(nodes[n], nodes[m]); if let c = cuts[s] {
+            let t = simd_distance(s.a, nodes[n]); tone[nodes[n]] = (c.last { $0.t <= t }?.zone ?? c[0].zone, min((tone[s.a]?.far ?? 0) + t, (tone[s.b]?.far ?? 0) + s.length - t)); break
+        } } }
         var kindOf: [Int: Int] = [:]; func pair(_ a: Int, _ b: Int) -> Int { min(a, b) << 32 | max(a, b) }
         for n in nodes.indices { for e in net.edges[n] { kindOf[pair(n, e.to)] = kindOf[pair(n, e.to)] ?? e.way } }
 
@@ -68,17 +73,26 @@ struct World: Sendable {
             let room = min(9, l.length * 0.35); guard t >= (l.open.0 ? max(6, room) : 2), t <= l.length - (l.open.1 ? max(6, room) : 2) else { return false }
             let s = spot(l, t), v = spot(l, min(l.length, t + 7)).p - spot(l, max(0, t - 7)).p
             guard simd_dot(v, P2(cos(s.direction), sin(s.direction))) > 0.9 * simd_length(v) else { return false }
-            switch net.kinds[s.way] { case .path: return true; case .street, .road, .tertiary: return net.nearest(s.p, in: net.majors, within: 12) == nil; default: return false }
+            // У перекрёстка с большой улицей арка стояла бы на проезжей части. Вдоль улицы можно.
+            switch net.kinds[s.way] {
+            case .path, .major: return true
+            case .street, .road, .tertiary: return net.nearest(s.p, in: wide, within: 12).map { abs(cos(angleDiff($0.direction, s.direction))) > 0.8 } ?? true
+            default: return false
+            }
         }
+        let wide = net.ways.filter { $0.kind == .major } + net.majors
         /// Ближайшее к `t` место для арки между `lo` и `hi`.
         func settle(_ l: Link, _ t: Double, _ lo: Double, _ hi: Double) -> Double? {
             for d in stride(from: 0.0, through: max(t - lo, hi - t), by: 3) { for x in [t - d, t + d] where x >= lo && x <= hi && calm(l, x) { return x } }; return nil
         }
 
+        // Ближе 60 м от старта арке не место.
+        let begin = zones.first?.center ?? net.foot(start, within: 300)?.point ?? start
+        func clear(_ l: Link, _ t: Double) -> Bool { simd_distance(spot(l, t).p, begin) >= Self.quiet }
         // Перекрёстки, между которыми арку поставить негде, всегда в одной зоне.
         var parent = Array(nodes.indices); func top(_ n: Int) -> Int { var n = n; while parent[n] != n { n = parent[n] }; return n }
         var held: [Int: Int] = [:]; for l in links { for n in [l.nodes[0], l.nodes.last!] { if let t = tone[nodes[n]] { held[n] = t.zone } } }
-        for l in links where settle(l, l.length / 2, 0, l.length) == nil {
+        for l in links where !stride(from: 0, through: l.length, by: 3).contains(where: { calm(l, $0) && clear(l, $0) }) {
             let a = top(l.nodes[0]), b = top(l.nodes.last!); guard a != b else { continue }
             if let x = held[a], let y = held[b], x != y { continue }; parent[b] = a; held[a] = held[a] ?? held[b]
         }
@@ -122,12 +136,15 @@ struct World: Sendable {
         // Круги: на стадионе три зоны, иначе вся пробежка прошла бы в одном жанре.
         var round = Set<Int>()
         for ring in Self.rings(ends, links.map(\.length)) where !ring.contains(where: { round.contains($0.i) }) && (metres[part[ends[ring[0].i].0]!] >= 300) {
-            round.formUnion(ring.map(\.i)); let all = ring.reduce(0) { $0 + links[$1.i].length }, n = genres.list.count > 2 ? 3 : 2
+            round.formUnion(ring.map(\.i)); let all = ring.reduce(0) { $0 + links[$1.i].length }, want = genres.list.count > 2 ? 3 : 2
             var s = 0.0, begin = 0.0; for x in ring { if let c = inside[x.i]?.first { begin = s + (x.forward ? c.t : links[x.i].length - c.t) }; s += links[x.i].length }
-            let standing = ring.contains { inside[$0.i] != nil }; lit.insert(part[ends[ring[0].i].0]!)
+            // На коротком круге третья зона встала бы вплотную к старту.
+            let standing = ring.contains { inside[$0.i] != nil }, n = all / Double(want) < 125 ? 2 : want; lit.insert(part[ends[ring[0].i].0]!)
             for k in (standing ? 1 : 0)..<n {
                 var t = (begin + all * Double(k) / Double(n)).truncatingRemainder(dividingBy: all)
-                for x in ring { let l = links[x.i].length; if t <= l { centre(x.i, x.forward ? t : l - t); break }; t -= l }
+                for x in ring { let l = links[x.i].length; if t <= l {
+                    let t = x.forward ? t : l - t, k = knots(x.i), d = k.map { $0.d + abs($0.t - t) }.min() ?? .infinity; if d >= 100 { centre(x.i, t) }; break
+                }; t -= l }
             }
         }
         for p in metres.indices where !lit.contains(p) && metres[p] >= 300 {
@@ -146,43 +163,138 @@ struct World: Sendable {
             guard let b = best else { break }; centre(b.i, b.t)
         }
 
+        // Граница, идущая вдоль улицы, пересекла бы подряд все проезды. Перекрёсток на границе переходит в ту зону, с которой у него больше дорог, если прежняя зона от этого не рвётся: арок между двумя зонами становится меньше.
+        var home: [Int: [(i: Int, zone: Int)]] = [:]; for (i, c) in inside { for x in c { home[x.zone, default: []].append((i, x.zone)) } }
+        /// Зона на другом конце дороги от перекрёстка `n`.
+        func across(_ i: Int, _ n: Int) -> Int? { if let c = inside[i] { return ends[i].0 == n ? c[0].zone : c.last!.zone }; return far[ends[i].0 == n ? ends[i].1 : ends[i].0]?.zone }
+        /// Метры от центра зоны до её перекрёстков, если перекрёсток `out` из неё убрать.
+        func walk(_ z: Int, without out: Int?) -> [Int: Double] {
+            var d: [Int: Double] = [:], heap = Heap(); func offer(_ n: Int, _ x: Double) { if n != out, far[n]?.zone == z, x < d[n] ?? .infinity { d[n] = x; heap.push(x, n) } }
+            for h in home[z] ?? [] { let c = inside[h.i]!; if c[0].zone == z { offer(ends[h.i].0, c[0].t) }; if c.last!.zone == z { offer(ends[h.i].1, links[h.i].length - c.last!.t) } }
+            while let (x, n) = heap.pop() { guard x <= d[n]! else { continue }; for i in touch[n]! where inside[i] == nil { offer(ends[i].0 == n ? ends[i].1 : ends[i].0, x + links[i].length) } }
+            return d
+        }
+        var members: [Int: Int] = [:]; for (_, f) in far { members[f.zone, default: 0] += 1 }
+        for _ in 0..<6 {
+            var moved = false
+            for n in far.keys.sorted() where held[n] == nil && !round.contains(where: { ends[$0].0 == n || ends[$0].1 == n }) {
+                let z = far[n]!.zone; guard z >= old else { continue }; var count: [Int: Int] = [:]; for i in touch[n]! where ends[i].0 != ends[i].1 { if let y = across(i, n) { count[y, default: 0] += 1 } }
+                guard let best = count.filter({ $0.key != z && $0.key >= old }).max(by: { ($0.value, -$0.key) < ($1.value, -$1.key) }), best.value > count[z] ?? 0 else { continue }
+                let reach = touch[n]!.compactMap { i -> Double? in guard ends[i].0 != ends[i].1, across(i, n) == best.key else { return nil }; if let c = inside[i] { return ends[i].0 == n ? c[0].t : links[i].length - c.last!.t }; return far[ends[i].0 == n ? ends[i].1 : ends[i].0]!.d + links[i].length }.min()!
+                guard reach < size, walk(z, without: n).count == members[z]! - 1 else { continue }
+                far[n] = (reach, best.key); members[z]! -= 1; members[best.key, default: 0] += 1; moved = true
+            }
+            if !moved { break }
+        }
+        for z in old..<zones.count { for (n, d) in walk(z, without: nil) where held[n] == nil { far[n] = (d, z) } }
+
         // Границы зон и арки на них.
         struct Edge { let i: Int, lo: Double, hi: Double, a: Int, b: Int; var t: Double }
         var edges: [Edge] = []
         for i in links.indices { let k = knots(i); for (x, y) in zip(k, k.dropFirst()) where x.zone != y.zone {
-            let t = min(y.t, max(x.t, (x.t + y.t + y.d - x.d) / 2)); edges.append(Edge(i: i, lo: x.t, hi: y.t, a: x.zone, b: y.zone, t: settle(links[i], t, x.t, y.t) ?? t))
+            let t = min(y.t, max(x.t, (x.t + y.t + y.d - x.d) / 2)); 
+            var place = settle(links[i], t, x.t, y.t)
+            if let p = place, !clear(links[i], p) { place = stride(from: x.t, through: y.t, by: 3).filter { clear(links[i], $0) && calm(links[i], $0) }.min { abs($0 - p) < abs($1 - p) } ?? p }
+            edges.append(Edge(i: i, lo: x.t, hi: y.t, a: x.zone, b: y.zone, t: place ?? t))
         } }
+        /// Место на куске OpenStreetMap: он останется прежним, даже если сеть догрузится.
+        func mark(_ l: Link, _ t: Double) -> (span: Span, t: Double) { let s = spot(l, t), x = net.span(nodes[l.nodes[s.k - 1]], nodes[l.nodes[s.k]]); return (x, simd_distance(x.a, s.p)) }
+        let built = arches.count
         func rank(_ e: Edge) -> Int { switch net.kinds[spot(links[e.i], e.t).way] { case .path: 0; case .street: 1; case .road, .tertiary: 2; default: 3 } }
         for k in edges.indices.sorted(by: { (rank(edges[$0]), $0) < (rank(edges[$1]), $1) }) {
-            var e = edges[k]; let l = links[e.i], s = spot(l, e.t), u = P2(cos(s.direction), sin(s.direction))
+            var e = edges[k]; let l = links[e.i], s = spot(l, e.t); if s.way == PathNetwork.link { continue }; let major = net.kinds[s.way] == .major, u = P2(cos(s.direction), sin(s.direction))
             // Тротуар рядом с улицей: арка общая, граница на обоих в одном месте.
             if let g = arches.indices.first(where: { g in
-                let q = arches[g], v = P2(cos(q.direction), sin(q.direction)); guard Set([q.a, q.b]) == [e.a, e.b], simd_distance(q.position, s.p) < 45, abs(simd_dot(u, v)) > 0.8, (simd_dot(u, v) > 0) == (q.a == e.a) else { return false }
-                return abs(simd_dot(s.p - q.position, P2(-v.y, v.x))) < q.width / 2 + 9
+                let q = arches[g], v = P2(cos(q.direction), sin(q.direction)); guard Set([q.a, q.b]) == [e.a, e.b], simd_distance(q.position, s.p) < 50, abs(simd_dot(u, v)) > 0.8, (simd_dot(u, v) > 0) == (q.a == e.a) else { return false }
+                return abs(simd_dot(s.p - q.position, P2(-v.y, v.x))) < (major || q.width > 12 ? 30 : q.width / 2 + 9)
             }) {
                 let q = arches[g], v = P2(cos(q.direction), sin(q.direction)); func off(_ t: Double) -> Double { abs(simd_dot(spot(l, t).p - q.position, v)) }
                 if let t = stride(from: e.lo, through: e.hi, by: 1).filter({ calm(l, $0) }).min(by: { off($0) < off($1) }), off(t) < 6 {
-                    e.t = t; edges[k] = e; let s = spot(l, t); arches[g].spans.append((nodes[l.nodes[s.k - 1]], nodes[l.nodes[s.k]], t - l.at[s.k - 1])); continue
+                    e.t = t; edges[k] = e; arches[g].spans.append(mark(l, t)); continue
                 }
             }
             let kind = net.kinds[s.way], id = arches.count
-            arches.append(Arch(id: id, a: e.a, b: e.b, position: s.p, direction: s.direction, width: kind == .path ? 7 : kind == .tertiary ? 11 : 9, spans: [(nodes[l.nodes[s.k - 1]], nodes[l.nodes[s.k]], e.t - l.at[s.k - 1])]))
+            arches.append(Arch(id: id, a: e.a, b: e.b, position: s.p, direction: s.direction, width: Self.width(kind), spans: [mark(l, e.t)]))
             border[e.a].append(id); border[e.b].append(id)
         }
 
+        // Большая улица без отдельной дорожки: арка во всю ширину, с тротуара до тротуара. Стоит над дорожкой - засчитывается и с дальних полос.
+        for g in arches.indices.dropFirst(built) {
+            let a = arches[g], v = P2(-sin(a.direction), cos(a.direction)), off = a.spans.map { simd_dot($0.span.a + ($0.span.b - $0.span.a) * ($0.t / max(0.01, $0.span.length)) - a.position, v) }
+            if a.width > 12 { let lo = off.min()!, hi = off.max()!; arches[g].position += v * ((lo + hi) / 2); arches[g].width = min(36, hi - lo + a.width); arches[g].reach = (hi - lo) / 2 } else { arches[g].reach = off.map(abs).max()! }
+        }
+
         // Каждый кусок дороги запоминает свою зону.
+        var fresh: [Span: [(t: Double, zone: Int)]] = [:]
         var marks: [Int: [Edge]] = [:]; for e in edges { marks[e.i, default: []].append(e) }
         for (i, l) in links.enumerated() {
             let k = knots(i); guard let z0 = k.first?.zone else { continue }
             let own = (marks[i] ?? []).sorted { $0.t < $1.t }; func zone(_ t: Double) -> Int { own.last { $0.t <= t }?.b ?? z0 }
             for j in 1..<l.nodes.count {
                 let a = nodes[l.nodes[j - 1]], b = nodes[l.nodes[j]], t0 = l.at[j - 1], t1 = l.at[j], len = t1 - t0; let within = own.filter { $0.t > t0 && $0.t <= t1 }
-                if Self.before(a, b) { cuts[Span(a: a, b: b)] = [(0, zone(t0))] + within.map { ($0.t - t0, $0.b) } }
-                else { let rev = within.reversed().map { (t: len - ($0.t - t0), zone: $0.a) }; cuts[Span(a: b, b: a)] = [(0, zone(t1))] + rev }
+                let x = net.span(a, b), from = simd_distance(x.a, a), back = simd_distance(x.a, b)
+                if from < back { fresh[x, default: []] += [(from, zone(t0))] + within.map { (from + $0.t - t0, $0.b) } }
+                else { fresh[x, default: []] += [(back, zone(t1))] + within.map { (back + len - ($0.t - t0), $0.a) } }
             }
             for (j, n) in l.nodes.enumerated() where tone[nodes[n]] == nil { tone[nodes[n]] = (zone(l.at[j]), k.map { $0.d + abs($0.t - l.at[j]) }.min()!) }
         }
+        for (x, c) in fresh { var out: [(t: Double, zone: Int)] = []; for p in c.sorted(by: { $0.t < $1.t }) where out.last?.zone != p.zone { out.append(p) }; out[0].t = 0; cuts[x] = out }
+
+        // Арки-соло: внутри зоны, не ближе 100 м от других арок, на самых ходовых дорогах и там, где можно кружить.
+        var strips: [Int: [Strip]] = [:]
+        for i in links.indices { let k = knots(i); guard let z0 = k.first?.zone, kindOf[pair(links[i].nodes[0], links[i].nodes[1])] != PathNetwork.link else { continue }
+            var from = 0.0, z = z0, shut = false; for e in (marks[i] ?? []).sorted(by: { $0.t < $1.t }) + [] { strips[z, default: []].append(Strip(i: i, lo: from, hi: e.t, a: shut ? nil : ends[i].0, b: nil)); from = e.t; z = e.b; shut = true }
+            strips[z, default: []].append(Strip(i: i, lo: from, hi: links[i].length, a: shut ? nil : ends[i].0, b: ends[i].1))
+        }
+        for z in old..<zones.count {
+            for (i, t) in Self.solos(strips[z] ?? [], { i, t in calm(links[i], t) ? spot(links[i], t).p : nil }, avoid: border[z].map { arches[$0].position }, start: z == 0 ? begin : nil) {
+                let s = spot(links[i], t), m = mark(links[i], t); solos.append(Solo(zone: z, position: s.p, direction: s.direction, width: Self.width(net.kinds[s.way]), span: m.span, t: m.t))
+            }
+        }
         draw(net); paint(from: old, genres, first: first, seed: seed)
+    }
+
+    /// Ближе к старту арок нет.
+    static let quiet = 60.0
+    private static func width(_ k: Way.Kind?) -> Double { switch k { case .path: 7; case .tertiary: 11; case .major: 18; default: 9 } }
+
+    /// Кусок дороги внутри одной зоны. Конец без узла - граница зоны, там арка.
+    private struct Strip { let i: Int, lo: Double, hi: Double, a: Int?, b: Int?; var length: Double { hi - lo } }
+    /// Места арок-соло в одной зоне: дорога и метры на ней.
+    private static func solos(_ strips: [Strip], _ spot: (Int, Double) -> P2?, avoid: [P2], start: P2?) -> [(Int, Double)] {
+        var at: [Int: [Int]] = [:]; for (k, s) in strips.enumerated() { if let a = s.a { at[a, default: []].append(k) }; if let b = s.b { at[b, default: []].append(k) } }
+        /// Метры от мест `from` до узлов зоны и куски, по которым к ним пришли.
+        func spread(_ from: [(node: Int, d: Double)]) -> (d: [Int: Double], via: [Int: Int]) {
+            var d: [Int: Double] = [:], via: [Int: Int] = [:], heap = Heap(); for f in from where f.d < d[f.node] ?? .infinity { d[f.node] = f.d; heap.push(f.d, f.node) }
+            while let (x, n) = heap.pop() { guard x <= d[n]! else { continue }; for k in at[n] ?? [] { guard let a = strips[k].a, let b = strips[k].b else { continue }; let m = a == n ? b : a, y = x + strips[k].length; if y < d[m] ?? .infinity { d[m] = y; via[m] = k; heap.push(y, m) } } }
+            return (d, via)
+        }
+        // Сколько путей от арки до арки проходит по каждому куску.
+        let doors = strips.indices.filter { strips[$0].a == nil || strips[$0].b == nil }; var use = [Double](repeating: 0, count: strips.count), pairs = 0.0
+        for k in doors.prefix(16) { guard let n = strips[k].a ?? strips[k].b else { continue }; let s = spread([(n, strips[k].length)])
+            for j in doors.prefix(16) where j != k { guard var m = strips[j].a ?? strips[j].b, s.d[m] != nil else { continue }; pairs += 1; use[k] += 0.5; use[j] += 0.5; var left = 200; while m != n, let v = s.via[m], left > 0 { use[v] += 1; m = strips[v].a == m ? strips[v].b! : strips[v].a!; left -= 1 } }
+        }
+        // Тупики отпадают по одному, остаются круги.
+        var round = strips.map { $0.a != nil && $0.b != nil }, degree: [Int: Int] = [:]; for (k, s) in strips.enumerated() where round[k] { degree[s.a!, default: 0] += 1; degree[s.b!, default: 0] += 1 }
+        while let k = strips.indices.first(where: { round[$0] && strips[$0].a != strips[$0].b && (degree[strips[$0].a!]! < 2 || degree[strips[$0].b!]! < 2) }) { round[k] = false; degree[strips[k].a!]! -= 1; degree[strips[k].b!]! -= 1 }
+
+        var out: [(k: Int, t: Double, p: P2)] = []
+        // Сначала не ближе 100 м. В плотной сетке такого места может не быть, тогда не ближе 75 м, а в больших зонах до пяти арок, чтобы круг внутри зоны не оставался пустым.
+        var room = 100.0
+        while out.count < 5 {
+            var from: [(node: Int, d: Double)] = []; for k in doors { if let n = strips[k].a ?? strips[k].b { from.append((n, strips[k].length)) } }
+            for o in out { if let a = strips[o.k].a { from.append((a, o.t - strips[o.k].lo)) }; if let b = strips[o.k].b { from.append((b, strips[o.k].hi - o.t)) } }
+            let d = spread(from).d; var best: (score: Double, k: Int, t: Double, p: P2)?
+            for (k, s) in strips.enumerated() where s.length > 12 {
+                for t in stride(from: s.lo + 6, through: s.hi - 6, by: 12) {
+                    let own = out.filter { $0.k == k }.map { abs($0.t - t) }.min() ?? .infinity, gap = min(own, (s.a.map { d[$0] ?? 400 } ?? 0) + t - s.lo, (s.b.map { d[$0] ?? 400 } ?? 0) + s.hi - t)
+                    guard gap >= room, out.count < 2 || round[k], let p = spot(s.i, t), start.map({ simd_distance($0, p) >= quiet }) ?? true, !avoid.contains(where: { simd_distance($0, p) < 45 }), !out.contains(where: { simd_distance($0.p, p) < quiet }) else { continue }
+                    let score = (pairs > 0 ? use[k] / pairs * 2 : 0) + (round[k] ? 0.5 : 0) + 0.4 * min(1, gap / 160); if score > best?.score ?? 0 { best = (score, k, t, p) }
+                }
+            }
+            guard let b = best else { if room > 75 { room = 75; continue }; break }; out.append((b.k, b.t, b.p))
+        }
+        return out.map { (strips[$0.k].i, $0.t) }
     }
 
     /// Круги длиной с дорожку стадиона, на которых не больше трёх перекрёстков.
@@ -199,25 +311,24 @@ struct World: Sendable {
 
     /// Дороги для карты: новые куски, порезанные границами зон.
     private mutating func draw(_ net: PathNetwork) {
-        scraps = []; var done = Set(drawn)
+        scraps = []; let done = drawn; var seen = Set<Span>()
         for w in net.ways {
             var line: [P2] = [], zone: Int?
             func flush() { if line.count > 1 { if let z = zone { pieces.append(Piece(points: line, zone: z)) } else { scraps.append(line) } }; line = [] }
             for (a, b) in zip(w.points, w.points.dropFirst()) where a != b {
-                let on = Self.before(a, b), s = on ? Span(a: a, b: b) : Span(a: b, b: a)
-                guard done.insert(s).inserted else { flush(); continue }
+                let s = net.span(a, b); guard !done.contains(s), seen.insert(Span(a, b)).inserted else { flush(); continue }
                 guard let c = cuts[s] else { if zone != nil { flush() }; zone = nil; if line.isEmpty { line = [a] }; line.append(b); continue }
-                let len = simd_distance(a, b), parts = c.indices.map { k in (from: c[k].t, to: k + 1 < c.count ? c[k + 1].t : len, zone: c[k].zone) }
-                for x in on ? parts : parts.reversed().map({ (len - $0.to, len - $0.from, $0.zone) }) {
-                    if zone != x.zone || line.isEmpty { flush(); zone = x.zone; line = [a + (b - a) * (x.from / len)] }
-                    line.append(a + (b - a) * (x.to / len))
+                drawn.insert(s); let from = simd_distance(s.a, a), to = simd_distance(s.a, b), on = from < to, lo = min(from, to), hi = max(from, to)
+                let parts = c.indices.compactMap { k -> (from: Double, to: Double, zone: Int)? in let x = max(lo, c[k].t), y = k + 1 < c.count ? min(hi, c[k + 1].t) : hi; return y > x ? (x, y, c[k].zone) : nil }
+                for x in on ? parts : parts.reversed().map({ ($0.to, $0.from, $0.zone) }) {
+                    func at(_ t: Double) -> P2 { a + (b - a) * ((t - from) / (to - from)) }
+                    if zone != x.zone || line.isEmpty { flush(); zone = x.zone; line = [at(x.from)] }; line.append(at(x.to))
                 }
             }
             flush()
         }
-        drawn = Array(done.filter { cuts[$0] != nil })
     }
-    private var drawn: [Span] = []
+    private var drawn = Set<Span>()
 
     // MARK: жанры
 

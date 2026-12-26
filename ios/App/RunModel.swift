@@ -496,10 +496,11 @@ import UIKit
     private func talk() {
         guard let run else { return }
         if clock - crossing.at > 0.5 { crossing = (clock, run.crossing()) }
+        func metres(_ solo: Bool) -> Double? { run.far.filter { run.gates[$0.key]?.solo == solo }.values.min() }
         voice.step(.init(time: clock, distance: run.distance, speed: track.speed, gait: movement.gait, cadence: movement.cadence, even: movement.trend == .even, genre: run.genre,
-                         busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next, arch: run.ahead.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing, surprise: $0.gate.surprise) },
+                         busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next, arch: run.drop.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing, surprise: $0.gate.surprise) },
                          // Нарастание по кнопке тоже место музыки.
-                         nearest: rehearsal != nil ? 0 : run.far.values.min()))
+                         nearest: rehearsal != nil ? 0 : metres(false), solo: metres(true)))
     }
 
     // MARK: дев-меню
@@ -542,7 +543,11 @@ import UIKit
     }
     /// Фаза доли 0...1 для анимации.
     func beat() -> Double { phase == .running ? player?.now?.phase ?? 1 : 1 }
-    private func passed(_ g: Gate) { rehearsal = nil; hit(id: g.id, g.genre, surprise: g.surprise); onPass?(g) }
+    private func passed(_ g: Gate) {
+        // Арка-соло жанр не меняет, а начатое по кнопке нарастание не сбивает.
+        if g.solo { player?.solo(id: g.id); voice.passedSolo(); UIImpactFeedbackGenerator(style: .medium).impactOccurred(); onPass?(g); return }
+        rehearsal = nil; hit(id: g.id, g.genre, surprise: g.surprise); onPass?(g)
+    }
     private func hit(id: Int, _ g: Genre, surprise: Bool = false) {
         player?.arch(id: id, genre: g); voice.passed(surprise: surprise); genre = g
         flash = (flash.count + 1, g); UIImpactFeedbackGenerator(style: .heavy).impactOccurred()

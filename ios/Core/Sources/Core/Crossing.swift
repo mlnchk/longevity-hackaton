@@ -69,7 +69,7 @@ extension Run {
     /// Арки на этом куске дороги по порядку. Арка соседнего тротуара тоже считается: пробежать мимо неё нельзя.
     private func arches(on road: Road) -> [(gate: Gate, far: Double)] {
         near(road.points[0], radius: road.length + 15).compactMap { g in
-            guard let (far, off, dir) = road.place(g.position), off < g.width / 2 + 3, abs(cos(angleDiff(dir, g.direction))) > 0.85 else { return nil }
+            guard !g.solo, let (far, off, dir) = road.place(g.position), off < g.width / 2 + g.reach + 3, abs(cos(angleDiff(dir, g.direction))) > 0.85 else { return nil }
             return (g, far)
         }.sorted { $0.far < $1.far }
     }

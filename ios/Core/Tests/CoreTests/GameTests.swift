@@ -95,7 +95,7 @@ func block() throws -> PathNetwork {
 }
 @Test func gatesNeverStandOnABigRoadEvenWithoutPaths() throws {
     // Есть только шоссе, бегун бежит по его краю.
-    let json = #"{"elements":[{"type":"way","id":1,"tags":{"highway":"primary"},"nodes":[1,2],"geometry":[{"lat":18.8054,"lon":98.93},{"lat":18.8054,"lon":98.97}]}]}"#
+    let json = #"{"elements":[{"type":"way","id":1,"tags":{"highway":"motorway"},"nodes":[1,2],"geometry":[{"lat":18.8054,"lon":98.93},{"lat":18.8054,"lon":98.97}]}]}"#
     var run = Run(network: try PathNetwork(json: Data(json.utf8), origin: origin), seed: 1, start: P2(0, 9), home: .funk), p = P2(0, 9)
     while run.elapsed < 5 * 60 { p.x += beginnerPace * step; _ = run.move(to: p, dt: step); #expect(run.gates.values.allSatisfy { abs($0.position.y) > 11 }) }
     #expect(run.passed.count == 2)

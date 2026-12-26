@@ -16,6 +16,8 @@ public struct Gate: Identifiable, Sendable {
     public let leadsTo: Int
     /// Арка внутри зоны: жанр тот же, вступает соло.
     public var solo = false
+    /// Насколько дальняя полоса или тротуар отстоят вбок от середины арки.
+    var reach = 0.0
     /// Стоит на дороге. В свободном режиме арка стоит просто впереди.
     var onRoad: Bool { id >= 0 }
 }
@@ -54,8 +56,12 @@ public struct Run: Sendable {
     static let offPath = 25.0
     /// Пройденная арка молчит, пока бегун не отошёл на столько метров.
     static let rest = 40.0
+    /// Сколько метров вокруг открывает туман.
+    static let view = 600.0
     /// На сколько метров вперёд по дороге показывает стрелка.
     static let lead = 25.0
+    /// С этого номера идут арки-соло.
+    static let solo = 1_000_000
     /// Секунды в чужой зоне, после которых жанр меняется без арки.
     static let quiet = 5.0
     /// Метры поперёк зоны. Новый размер действует со следующего старта.
@@ -116,14 +122,23 @@ public struct Run: Sendable {
     private mutating func settle(_ p: P2) {
         world.grow(network, from: p, size: spacing, genres: genres, first: genre, seed: seed)
         if zone == nil, let f = network.foot(p, within: 60), let z = world.zone(f, network) { seen.insert(z); zone = z }
-        if let z = zone { open.formUnion([z] + world.neighbours(z)) }
+        if let z = zone { open.formUnion(around(p, z)) }
         gather(); look(p)
     }
     /// Бегун в другой зоне: через арку или мимо.
     private mutating func enter(_ z: Int, at p: P2) {
         zone = z; seen.insert(z); genre = world.zones[z].genre; strayed = nil
-        let new = Set([z] + world.neighbours(z)).subtracting(open); if !new.isEmpty { open.formUnion(new); opened = ((opened?.version ?? 0) + 1, p) }
+        let new = around(p, z).subtracting(open); if !new.isEmpty { open.formUnion(new); opened = ((opened?.version ?? 0) + 1, p) }
         gather()
+    }
+    /// Туман отступает на 600 м: зоны, у которых ближе есть хоть одна дорога, и все соседи.
+    private func around(_ p: P2, _ z: Int) -> Set<Int> {
+        var out = Set([z] + world.neighbours(z)); let r = Self.view
+        for x in world.pieces where !out.contains(x.zone) { for (a, b) in zip(x.points, x.points.dropFirst()) {
+            if min(a.x, b.x) - r > p.x || max(a.x, b.x) + r < p.x || min(a.y, b.y) - r > p.y || max(a.y, b.y) + r < p.y { continue }
+            let ab = b - a, q = a + ab * min(1, max(0, simd_dot(p - a, ab) / max(1e-9, simd_length_squared(ab)))); if simd_distance(p, q) < r { out.insert(x.zone); break }
+        } }
+        return out
     }
     private func hidden(_ z: Int) -> Bool { world.zones[z].surprise && !seen.contains(z) }
     /// Собирает то, что видно: дороги, арки вокруг зоны бегуна и дальние стыки.
@@ -132,11 +147,15 @@ public struct Run: Sendable {
         gates = gates.filter { !$0.value.onRoad }; fields = [:]; guard let zone else { joints = []; return }
         let rim = world.border[zone].map { world.arches[$0] }
         joints = world.arches.filter { a in a.a != zone && a.b != zone && (open.contains(a.a) || open.contains(a.b)) }.map(\.position)
-        let feet = rim.map { a in a.spans.compactMap { s -> Foot? in guard let x = network.node[s.from], let y = network.node[s.to] else { return nil }; return Foot(a: x, b: y, t: s.t, length: simd_distance(s.from, s.to), point: a.position, way: 0, off: 0) } }
+        let feet = rim.map { a in a.spans.compactMap { network.foot(on: $0.span, $0.t) } }
         for (i, a) in rim.enumerated() {
-            let to = a.beyond(zone), g = Gate(id: a.id * 2 + (a.a == zone ? 0 : 1), position: a.position, direction: a.a == zone ? a.direction : angleDiff(a.direction + .pi, 0), width: a.width, genre: world.zones[to].genre, surprise: hidden(to), leadsTo: to)
+            let to = a.beyond(zone), g = Gate(id: a.id * 2 + (a.a == zone ? 0 : 1), position: a.position, direction: a.a == zone ? a.direction : angleDiff(a.direction + .pi, 0), width: a.width, genre: world.zones[to].genre, surprise: hidden(to), leadsTo: to, reach: a.reach)
             // Расстояния только внутри зоны: сквозь чужие арки дороги нет.
             gates[g.id] = g; if !feet[i].isEmpty { fields[g.id] = Field(network, from: feet[i], reach: spacing * 4, walls: feet.enumerated().filter { $0.offset != i }.flatMap(\.element)) }
+        }
+        for (i, x) in world.solos.enumerated() where x.zone == zone {
+            let g = Gate(id: Self.solo + i * 2, position: x.position, direction: x.direction, width: x.width, genre: world.zones[zone].genre, surprise: false, leadsTo: zone, solo: true)
+            gates[g.id] = g; if let f = network.foot(on: x.span, x.t) { fields[g.id] = Field(network, from: [f], reach: spacing * 4, walls: feet.flatMap { $0 }) }
         }
     }
 
@@ -147,7 +166,7 @@ public struct Run: Sendable {
         guard let a = network.node[n], let b = network.node[m] else { return [] }; return arches(a, b, simd_distance(n, m))
     }
     private func arches(_ n: Int, _ m: Int, _ length: Double) -> [(gate: Gate, distance: Double)] {
-        fields.compactMap { id, f in f.distance(leaving: n, to: m, length).map { (gates[id]!, $0) } }.sorted { ($0.1, $0.0.id) < ($1.1, $1.0.id) }
+        fields.compactMap { id, f in gates[id]!.solo ? nil : f.distance(leaving: n, to: m, length).map { (gates[id]!, $0) } }.sorted { ($0.1, $0.0.id) < ($1.1, $1.0.id) }
     }
     private func fork(_ j: Joint) -> Fork? {
         // За аркой чужая зона: её выходы ведут уже к другим аркам.
@@ -160,11 +179,13 @@ public struct Run: Sendable {
     /// Ближайшая развилка впереди на дороге, по которой бегут. Соседние дороги не в счёт.
     public func fork(ahead p: P2, look: Double, within reach: Double = 70) -> Fork? {
         // За аркой другая зона, её выходы покажем, когда бегун туда попадёт.
-        let reach = ahead.map { $0.closing ? min(reach, $0.distance) : reach } ?? reach
-        guard let way = network.nearest(p, in: network.playable, course: look, within: 20)?.way else { return nil }
+        let reach = drop.map { $0.closing ? min(reach, $0.distance) : reach } ?? reach
+        guard let mine = network.nearest(p, in: network.playable, course: look, within: 20) else { return nil }
+        // По тротуару вдоль улицы: её развилки тоже мои.
+        let side = Set(crossways.filter { simd_distance($0.position, p) < reach + 10 }.flatMap { $0.exits.map(\.way) }), ways = Set([mine.way] + network.playable.filter { side.contains($0.id) }.compactMap { network.nearest(p, in: [$0], within: mine.distance + 12) }.filter { abs(cos(angleDiff($0.direction, mine.direction))) > 0.9 }.map(\.way))
         return crossways.filter { f in
             let v = f.position - p, d = simd_length(v)
-            return d < reach && f.exits.contains { $0.way == way } && (d < 10 || simd_dot(v, P2(cos(look), sin(look))) > 0.4 * d)
+            return d < reach && f.exits.contains { ways.contains($0.way) } && (d < 10 || simd_dot(v, P2(cos(look), sin(look))) > 0.4 * d)
         }.min { simd_distance($0.position, p) < simd_distance($1.position, p) }.flatMap(fork)
     }
 
@@ -187,6 +208,7 @@ public struct Run: Sendable {
         if let r = resting, simd_distance(r.at, p) > Self.rest { resting = nil }
         if jump > 0, jump < 25, let g = crossed(from, p) {
             passed.append((g, elapsed)); sinceArch = 0; ahead = nil; drop = nil; resting = (g.id >> 1, g.position)
+            if g.solo { passed.removeLast(); solos.append((g, elapsed)); self.look(p); return [g] }
             if g.onRoad { enter(g.leadsTo, at: g.position) } else { genre = g.genre; gates[g.id] = nil; layout += 1 }
             self.look(p); return [g]
         }
@@ -198,11 +220,11 @@ public struct Run: Sendable {
         let run = p - trail[max(0, trail.count - 3)], way = simd_length(run) > 1 ? simd_normalize(run) : simd_normalize(p - from)
         return gates.values.filter { g in
             let u = P2(cos(g.direction), sin(g.direction)), a = simd_dot(from - g.position, u), b = simd_dot(p - g.position, u)
-            guard g.id >> 1 != resting?.arch, a * b <= 0, a != b, simd_dot(way, u) > 0.4 else { return false }
+            guard g.id >> 1 != resting?.arch, a * b <= 0, a != b, g.solo ? abs(simd_dot(way, u)) > 0.4 : simd_dot(way, u) > 0.4 else { return false }
             let c = from + (p - from) * (a / (a - b)) - g.position
-            let side = abs(c.x * u.y - c.y * u.x); guard side < g.width / 2 + Self.slack * (g.onRoad ? 1 : 2) else { return false }
+            let side = abs(c.x * u.y - c.y * u.x); guard side < g.width / 2 + g.reach + Self.slack * (g.onRoad ? 1 : 2) else { return false }
             // Арка на соседней дороге рядом: по своей бегун остаётся в той же зоне.
-            guard g.onRoad, let f = network.foot(p + way * 6, course: atan2(way.y, way.x), within: Self.offPath), let z = world.zone(f, network) else { return true }
+            guard g.onRoad, !g.solo, let f = network.foot(p + way * 6, course: atan2(way.y, way.x), within: Self.offPath), let z = world.zone(f, network) else { return true }
             return z != zone
         }.min { simd_distance($0.position, p) < simd_distance($1.position, p) }
     }

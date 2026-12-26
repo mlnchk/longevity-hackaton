@@ -130,7 +130,8 @@ public struct Aligner: Sendable {
         if let e = edgesAt, simd_distance(e, p) < 15 { return }
         edgesAt = p; edges = []
         let r = reach + 60
-        for w in net.ways {
+        // Осевая большой улицы ничего не говорит о том, где бежит человек: он на тротуаре.
+        for w in net.ways where w.kind != .major {
             // На улице идут по краю, на дорожке - почти посередине.
             let (loose, handicap): (Double, Double) = switch w.kind { case .path, .steps, .crossing: (1.3, 0); case .street: (2.2, 0.4); default: (3, 0.9) }
             for (a, b) in zip(w.points, w.points.dropFirst()) {
