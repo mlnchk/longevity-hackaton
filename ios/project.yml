@@ -22,12 +22,13 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Трек
+        CFBundleDisplayName: Trek
+        CFBundleDevelopmentRegion: en
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio, location]
-        NSCameraUsageDescription: На улице камера показывает дорогу с воротами, а перед выходом Саманта смотрит через неё на комнату. Кадры разбираются на телефоне, не сохраняются и никуда не отправляются.
-        NSLocationWhenInUseUsageDescription: По месту мы находим дорожки рядом и считаем, где стоят ворота.
-        NSLocationTemporaryUsageDescriptionDictionary: { Run: Без точного места нельзя понять, на какой ты дорожке и где стоят ворота. }
-        NSMotionUsageDescription: Темп музыки подстраивается под твои шаги.
+        NSCameraUsageDescription: Outside, the camera shows the road and the arches on it. Before you leave, Samantha uses it to look around the room. Pictures are processed on your phone, never sent anywhere.
+        NSLocationWhenInUseUsageDescription: Trek uses your location to find roads near you and place arches on them.
+        NSLocationTemporaryUsageDescriptionDictionary: { Run: "Without your precise location Trek can't tell which road you are on." }
+        NSMotionUsageDescription: The music follows your steps.
         ITSAppUsesNonExemptEncryption: false

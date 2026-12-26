@@ -5,18 +5,15 @@ import simd
 /// не расходятся даже после звонка. Строки дописываются в файл по ходу бега: сбой теряет последние полсекунды.
 public struct RunLog: Sendable {
     public struct Point: Sendable {
-        public let time: Double, position: P2, score: Int, genre: Genre
+        public let time: Double, position: P2, genre: Genre
         public let distance: Double, moving: Double, gates: Int
-        public init(time: Double, position: P2, score: Int, genre: Genre, distance: Double, moving: Double, gates: Int) {
-            self.time = time; self.position = position; self.score = score; self.genre = genre; self.distance = distance; self.moving = moving; self.gates = gates
+        public init(time: Double, position: P2, genre: Genre, distance: Double, moving: Double, gates: Int) {
+            self.time = time; self.position = position; self.genre = genre; self.distance = distance; self.moving = moving; self.gates = gates
         }
-        public var level: Int { Stage.level(score) }
     }
     /// Где на Земле ноль координат.
     public private(set) var origin = GeoPoint(lat: 0, lon: 0)
     public private(set) var points: [Point] = []
-    /// С какой секунды какой режим музыки играл.
-    public private(set) var modes: [(time: Double, mode: MusicMode)] = []
     public init() {}
 
     /// Добавляет точку и возвращает строки для файла. Первая точка GPS может сдвинуть ноль, тогда он пишется заново.
@@ -24,18 +21,15 @@ public struct RunLog: Sendable {
         var out = ""
         if points.isEmpty || o != origin { origin = o; out = "o \(o.lat) \(o.lon)\n" }
         points.append(p)
-        return out + "p \(p.time) \(p.position.x) \(p.position.y) \(p.score) \(p.genre.rawValue) \(p.distance) \(p.moving) \(p.gates)\n"
+        // Число арок стоит дважды: на четвёртом месте раньше был счёт, а старые записи ещё читаются.
+        return out + "p \(p.time) \(p.position.x) \(p.position.y) \(p.gates) \(p.genre.rawValue) \(p.distance) \(p.moving) \(p.gates)\n"
     }
-    public mutating func add(_ m: MusicMode, time: Double) -> String { modes.append((time, m)); return "m \(time) \(m.rawValue)\n" }
-    /// Режим на этой секунде. В старых записях его нет.
-    public func mode(at t: Double) -> MusicMode? { modes.last { $0.time <= t }?.mode }
     /// Оборванная последняя строка пропускается.
     public init(text: String) {
         for l in text.split(separator: "\n", omittingEmptySubsequences: false).dropLast() {
             let w = l.split(separator: " "), n = w.dropFirst().compactMap { Double($0) }
             if w.first == "o", n.count == 2 { origin = GeoPoint(lat: n[0], lon: n[1]) }
-            if w.first == "m", n.count == 2, let m = MusicMode(rawValue: Int(n[1])) { modes.append((n[0], m)) }
-            if w.first == "p", n.count == 8, let g = Genre(rawValue: Int(n[4])) { points.append(Point(time: n[0], position: P2(n[1], n[2]), score: Int(n[3]), genre: g, distance: n[5], moving: n[6], gates: Int(n[7]))) }
+            if w.first == "p", n.count == 8, let g = Genre(rawValue: Int(n[4])) { points.append(Point(time: n[0], position: P2(n[1], n[2]), genre: g, distance: n[5], moving: n[6], gates: Int(n[7]))) }
         }
     }
 

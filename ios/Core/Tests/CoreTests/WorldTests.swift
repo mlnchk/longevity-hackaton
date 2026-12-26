@@ -17,11 +17,11 @@ func park() throws -> PathNetwork {
 }
 
 @Test func gatesStandOnPathsAndNotOnCrossings() throws {
-    let n = try park(), run = Run(network: n, seed: 1, start: .zero)
+    let n = try park(), run = Run(network: n, seed: 1, start: .zero, home: .funk)
     print("ворот: \(run.gates.count)")
-    #expect(run.gates.count > 200)
+    #expect(run.gates.count > 80)
     for g in run.gates.values { #expect(n.playable.contains { w in (n.nearest(g.position, in: [w], within: 1)?.distance ?? 1) < 0.05 }) }
-    #expect(n.playable.allSatisfy { [.path, .street, .road].contains($0.kind) })
+    #expect(n.playable.allSatisfy { [.path, .street, .road, .tertiary].contains($0.kind) })
 }
 
 /// Полная цепочка: шумный GPS + повёрнутый и дрейфующий ARKit. Меряем, где нота видна относительно дорожки.

@@ -11,13 +11,16 @@ public struct PathNetwork: Sendable {
     public let projection: Projection
     /// Всё, по чему можно спокойно бежать.
     public let ways: [Way]
-    /// Пути, где лежат ноты: дорожки и тихие улицы. Без переходов через дорогу, лестниц и крупных дорог.
+    /// Дороги с арками: дорожки, улицы и `tertiary`, в старых городах это часто обычный переулок. Без переходов, лестниц и крупных дорог.
     public let playable: [Way]
     public let trees: [P2]
     public let buildings: [[P2]]
     public let water: [[P2]]
     let links: [Int: [(way: Int, index: Int)]]
-    let genres: GenreMap
+    let streets: Streets
+    let kinds: [Int: Way.Kind]
+    /// Те же дороги, разрезанные перекрёстками.
+    let stretches: [Stretch]
     /// Крупные дороги: только для карты и чтобы не положить на них ноту.
     public let majors: [Way]
     /// Места для редких нот через каждые 20 м, с соседними узлами графа.
@@ -66,9 +69,10 @@ public struct PathNetwork: Sendable {
         projection = pr; self.trees = trees; self.buildings = buildings; self.water = water
         majors = ways.filter { $0.kind == .major }
         ways = ways.filter { $0.kind != .major }
-        self.ways = ways; genres = GenreMap(ways, projection: pr)
+        self.ways = ways
         // Сначала дорожки: если улица идёт вплотную, ноты достанутся дорожке.
-        playable = ways.filter { $0.kind == .path } + ways.filter { $0.kind == .street } + ways.filter { $0.kind == .road }
+        playable = ways.filter { $0.kind == .path } + ways.filter { $0.kind == .street } + ways.filter { $0.kind == .road || $0.kind == .tertiary }
+        kinds = Dictionary(ways.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a }); streets = Streets(playable); stretches = Stretch.cut(playable)
         var index: [Int: Int] = [:], nodes: [P2] = [], edges: [[(to: Int, d: Double)]] = [], segments: [(a: Int, b: Int)] = []
         for w in ways {
             var prev: Int?
@@ -92,14 +96,6 @@ public struct PathNetwork: Sendable {
         var links: [Int: [(way: Int, index: Int)]] = [:]
         for (i, w) in self.ways.enumerated() { for (k, n) in w.nodes.enumerated() { links[n, default: []].append((i, k)) } }
         self.links = links
-    }
-
-    /// Где лежат ноты для бегуна в этой точке. В старых городах `tertiary` часто обычный переулок,
-    /// поэтому берём и его, если бегун стоит на нём или рядом нет ничего тише.
-    func playable(near p: P2) -> [Way] {
-        let lanes = ways.filter { $0.kind == .tertiary }
-        guard nearest(p, in: lanes, within: 30) != nil || nearest(p, in: playable, within: 60) == nil else { return playable }
-        return playable + lanes.filter { w in w.points.contains { simd_distance($0, p) < 400 } }
     }
 
     public struct Snap: Sendable { public let point: P2, distance: Double, way: Int, direction: Double }

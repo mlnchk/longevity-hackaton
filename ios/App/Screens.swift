@@ -7,7 +7,8 @@ func countdown(_ s: Double) -> String { let t = max(0, Int(s)); return String(fo
 struct RootView: View {
     @Environment(RunModel.self) private var m
     var body: some View {
-        switch m.phase { case .home: HomeView(); case .running: RunView(); case .done: DoneView() }
+        @Bindable var m = m
+        Group { switch m.phase { case .home: HomeView(); case .running: RunView(); case .done: DoneView() } }.sheet(isPresented: $m.tuning) { DevMenu().environment(m).preferredColorScheme(.dark) }
     }
 }
 
@@ -28,58 +29,41 @@ struct HomeView: View {
         ZStack(alignment: .bottom) {
             GameMap(mode: .home, camera: camera, bottom: panel, top: 50).ignoresSafeArea()
             VStack(spacing: 10) {
-                HStack(alignment: .bottom) { Credit(); Spacer(); if !camera.follow { Button { camera.recenter() } label: { Round(icon: "location.fill") }.accessibilityLabel("Вернуться ко мне") } }.padding(.horizontal, 16)
+                HStack(alignment: .bottom) { Credit(); Spacer(); if !camera.follow { Button { camera.recenter() } label: { Round(icon: "location.fill") }.accessibilityLabel("Back to me") } }.padding(.horizontal, 16)
                 if m.target != nil { TargetCard().padding(.horizontal, 12) }
                 VStack(alignment: .leading, spacing: Gap.wide) {
-                    RouteRow()
+                    HStack {
+                        Text("Trek").font(.big(42)).contentShape(.rect).onLongPressGesture(minimumDuration: 0.6) { m.tuning = true }
+                        Spacer()
+                        if m.lastRun != nil { Button { m.openLast() } label: { Label("Last run", systemImage: "play.circle.fill").font(.text(17)).foregroundStyle(quiet).frame(minHeight: 48).contentShape(.rect) }.buttonStyle(.plain) }
+                    }
                     if let status { Text(status).font(.text(17, .medium)).fixedSize(horizontal: false, vertical: true) }
                     if let fix { Button(fix) { m.retry() }.buttonStyle(Big(fill: key, ink: .white)) }
-                    ModePicker()
-                    PlanPicker()
-                    Button("Побежали") { m.start() }.buttonStyle(Big(fill: .white))
-                    HStack {
-                        if m.lastRun != nil { Button { m.openLast() } label: { Label("Прошлая", systemImage: "play.circle.fill").frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect) } }
-                        Button { m.startDemo() } label: { Text("Симуляция").frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect) }
-                    }.lineLimit(1).font(.text(17)).foregroundStyle(quiet)
+                    VStack(spacing: Gap.tight) { ForEach([[Genre.funk, .hyperpop, .orchestral], [.industrialRock, .garageRock]], id: \.self) { row in
+                        HStack(spacing: Gap.tight) { ForEach(row, id: \.self) { g in let on = g == m.genre; GenreButton(genre: g, on: on, ink: on ? night : .white, fill: on ? g.color : key, wide: true) } }
+                    } }
+                    Button("Run") { m.start() }.buttonStyle(Big(fill: .white))
                 }
                 .padding(.horizontal, Gap.side).padding(.top, 20).frame(maxWidth: .infinity, alignment: .leading)
                 .background(night.clipShape(.rect(topLeadingRadius: Corner.panel, topTrailingRadius: Corner.panel)).ignoresSafeArea())
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panel = $0 + 34 }
             }
-        }.foregroundStyle(.white).onAppear { m.tasteChanged() }
+        }.foregroundStyle(.white)
     }
     /// Что мешает прямо сейчас. Бежать можно в любом случае.
     private var status: String? {
-        let ahead = "Беги куда хочешь: арки появятся впереди."
+        let ahead = "Run anywhere: arches will pop up ahead."
         return switch m.status {
-        case .locating: "Ищу GPS" + (m.accuracy.map { ", пока с точностью \(Int($0)) м" } ?? "") + ". Можно уже бежать."
-        case .imprecise: "Выключена «Точная геопозиция», дорожки не найти. \(ahead)"
-        case .denied: "Нет доступа к геопозиции, считаю по шагам. \(ahead)"
-        case .loading: "Загружаю дорожки рядом. Можно уже бежать."
-        case .noPaths: "На карте здесь нет дорожек. \(ahead)"
-        case .offline: "Дорожки не загрузились: сервер карт не отвечает. Пробую снова каждые 15 секунд."
+        case .locating: "Looking for GPS" + (m.accuracy.map { ", \(Int($0)) m off so far" } ?? "") + ". You can start already."
+        case .imprecise: "Precise Location is off, so Trek can't find roads. \(ahead)"
+        case .denied: "No access to your location, counting steps instead. \(ahead)"
+        case .loading: "Loading roads nearby. You can start already."
+        case .noPaths: "No roads on the map here. \(ahead)"
+        case .offline: "The map server isn't answering. Trying again every 15 seconds."
         case .ready: nil
         }
     }
-    private var fix: String? { switch m.status { case .imprecise, .denied: "Открыть Настройки"; case .offline: "Загрузить дорожки сейчас"; default: nil } }
-}
-/// Маршрут, который пробегают во всех режимах: длина, два жанра и кнопка, чтобы построить другой.
-struct RouteRow: View {
-    @Environment(RunModel.self) private var m
-    var body: some View {
-        if let l = m.loop {
-            HStack(spacing: Gap.small) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(km((l.lengths.lowerBound + l.lengths.upperBound) / 2)).font(.big(38)).monospacedDigit()
-                    HStack(spacing: Gap.tight) { ForEach(genres(l), id: \.self) { g in Text(g.title).font(.text(17, .heavy)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(night).padding(.horizontal, Gap.edge).frame(minHeight: 32).background(g.color, in: .capsule) } }
-                }
-                Spacer(minLength: 0)
-                Button { m.newRoute() } label: { VStack(spacing: 2) { if m.routing { ProgressView().tint(.white).frame(height: 24) } else { Image(systemName: "arrow.triangle.2.circlepath").font(.text(20, .bold)).frame(height: 24) }; Text("Новый\nмаршрут").font(.text(17)).multilineTextAlignment(.center).fixedSize() }.padding(.horizontal, Gap.edge).padding(.vertical, Gap.tight).background(key, in: .rect(cornerRadius: Corner.button)).contentShape(.rect) }
-                    .buttonStyle(.plain).disabled(m.routing).accessibilityLabel("Новый маршрут")
-            }
-        } else if m.routing { HStack(spacing: Gap.small) { ProgressView().tint(.white); Text("Прокладываю маршрут").font(.text(24)) } }
-    }
-    private func genres(_ l: Loop) -> [Genre] { m.mode == .motion ? [m.taste] : l.legs.map(\.genre).reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
+    private var fix: String? { switch m.status { case .imprecise, .denied: "Open Settings"; case .offline: "Load roads now"; default: nil } }
 }
 /// Что лежит в выбранной точке, сколько до неё и что она даст.
 struct TargetCard: View {
@@ -92,21 +76,21 @@ struct TargetCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title(t)).font(.text(19, .heavy))
                     Text(gives(t)).font(.text(15, .medium)).fixedSize(horizontal: false, vertical: true)
-                    Text("\(km(t.distance)), \(minutes(t.distance)) бегом").font(.text(17, .bold)).foregroundStyle(quiet)
+                    Text("\(km(t.distance)), \(minutes(t.distance)) of running").font(.text(17, .bold)).foregroundStyle(quiet)
                 }
                 Spacer(minLength: 0)
-                Button { m.select(nil) } label: { Image(systemName: "xmark").font(.text(18, .bold)).frame(width: 48, height: 48).contentShape(.rect) }.accessibilityLabel("Закрыть")
+                Button { m.select(nil) } label: { Image(systemName: "xmark").font(.text(18, .bold)).frame(width: 48, height: 48).contentShape(.rect) }.accessibilityLabel("Close")
             }.foregroundStyle(.white).padding(.leading, 14).padding(.vertical, 12).background(night, in: .rect(cornerRadius: 24))
         }
     }
-    private func icon(_ t: RunModel.Target) -> String { if case .rare(let s) = t.gate.kind { s.icon } else { "music.note" } }
+    private func icon(_ t: RunModel.Target) -> String { t.gate.isRare ? "sparkles" : "music.note" }
     private func tint(_ t: RunModel.Target) -> Color { t.gate.isRare ? rareTint : t.gate.genre.color }
-    private func title(_ t: RunModel.Target) -> String { if case .rare(let s) = t.gate.kind { "Редкое кольцо" } else { t.gate.genre.title } }
+    private func title(_ t: RunModel.Target) -> String { t.gate.isRare ? "Rare \(t.gate.genre.title)" : t.gate.genre.title }
     private func gives(_ t: RunModel.Target) -> String {
-        if let r = m.targetRare { return "Самая яркая часть трека. Исчезнет через \(countdown(r.expires - (m.run?.elapsed ?? 0)))" }
-        return m.mode == .motion ? "В этом режиме арки музыку не меняют" : "Пробеги насквозь, и трек вырастет"
+        if let r = m.targetRare { return "A long solo and the brightest theme. Gone in \(countdown(r.expires - (m.run?.elapsed ?? 0)))" }
+        return t.gate.genre == m.genre ? "Run through it for a solo" : "Run through it to switch genre"
     }
-    private func minutes(_ d: Double) -> String { let s = d / beginnerPace; return s < 60 ? "меньше минуты" : "\(Int((s / 60).rounded())) мин" }
+    private func minutes(_ d: Double) -> String { let s = d / beginnerPace; return s < 60 ? "under a minute" : "\(Int((s / 60).rounded())) min" }
 }
 struct Big: ButtonStyle {
     var fill: Color, ink = night
@@ -124,14 +108,14 @@ struct DoneView: View {
             ZStack(alignment: .top) {
                 GameMap(mode: .trail, camera: camera, bottom: 24).frame(height: top + 24)
                 HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 0) { Text(km(end?.distance ?? 0)).font(.big(38)); Text("\(end?.gates ?? 0) арок за \(countdown(end?.moving ?? 0))").font(.text(17)).foregroundStyle(quiet); Credit().padding(.top, 6) }.monospacedDigit().shadow(color: night, radius: 4)
+                    VStack(alignment: .leading, spacing: 0) { Text(km(end?.distance ?? 0)).font(.big(38)); Text("\(end?.gates ?? 0) \(end?.gates == 1 ? "arch" : "arches") in \(countdown(end?.moving ?? 0))").font(.text(17)).foregroundStyle(quiet); Credit().padding(.top, 6) }.monospacedDigit().shadow(color: night, radius: 4)
                     Spacer()
-                    Button { m.home() } label: { Round(icon: "xmark") }.accessibilityLabel("На карту")
+                    Button { m.home() } label: { Round(icon: "xmark") }.accessibilityLabel("Back to the map")
                 }.padding(.horizontal, Gap.side).padding(.top, 62)
                 VStack(alignment: .leading, spacing: 18) {
-                    if let p = m.playback { Player(playback: p) } else { Text("Звук этой пробежки не записался").font(.text(24)); Text(end?.genre.title ?? "").font(.big(42)) }
+                    if let p = m.playback { Player(playback: p) } else { Text("This run has no sound").font(.text(24)); Text(end?.genre.title ?? "").font(.big(42)) }
                     Spacer(minLength: 0)
-                    if let story { ShareLink(item: story, preview: SharePreview("Мой трек", image: story)) { Text("Поделиться") }.buttonStyle(Big(fill: .white)) }
+                    if let story { ShareLink(item: story, preview: SharePreview("My track", image: story)) { Text("Share") }.buttonStyle(Big(fill: .white)) }
                 }.padding(.horizontal, Gap.side).padding(.top, 28).padding(.bottom, 34).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(night, in: .rect(topLeadingRadius: Corner.panel, topTrailingRadius: Corner.panel)).padding(.top, top)
             }
@@ -156,14 +140,14 @@ struct Player: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { v in if resume == nil { resume = playback.playing; playback.pause() }; playback.seek(to: all * v.location.x / box.size.width) }
                     .onEnded { _ in if resume == true, playback.time < all - 0.3 { playback.play() }; resume = nil })
-            }.frame(height: 34).accessibilityElement().accessibilityLabel("Перемотка").accessibilityValue("\(countdown(t)) из \(countdown(all))").accessibilityAdjustableAction { playback.seek(to: t + ($0 == .increment ? 15 : -15)) }
+            }.frame(height: 34).accessibilityElement().accessibilityLabel("Position").accessibilityValue("\(countdown(t)) of \(countdown(all))").accessibilityAdjustableAction { playback.seek(to: t + ($0 == .increment ? 15 : -15)) }
             VStack(alignment: .leading, spacing: 0) {
                 Text(genre.title).font(.big(42)).lineLimit(1).minimumScaleFactor(0.7)
-                Text("отрезок \(now + 1) из \(n)" + (playback.log.mode(at: t).map { ", режим «\($0.title)»" } ?? "")).font(.text(17)).foregroundStyle(quiet).lineLimit(1).minimumScaleFactor(0.7)
+                Text("part \(now + 1) of \(n)").font(.text(17)).foregroundStyle(quiet)
             }
             HStack(spacing: 20) {
-                Button { playback.toggle() } label: { Image(systemName: playback.playing ? "pause.fill" : "play.fill").font(.system(size: 44, weight: .heavy)).foregroundStyle(night).frame(width: 104, height: 104).background(genre.color, in: .circle) }.buttonStyle(.plain).accessibilityLabel(playback.playing ? "Пауза" : "Слушать свой трек")
-                VStack(alignment: .leading, spacing: 0) { Text(countdown(t)).font(.big(50)); Text("из \(countdown(all))").font(.text(17)).foregroundStyle(quiet) }.monospacedDigit()
+                Button { playback.toggle() } label: { Image(systemName: playback.playing ? "pause.fill" : "play.fill").font(.system(size: 44, weight: .heavy)).foregroundStyle(night).frame(width: 104, height: 104).background(genre.color, in: .circle) }.buttonStyle(.plain).accessibilityLabel(playback.playing ? "Pause" : "Play your track")
+                VStack(alignment: .leading, spacing: 0) { Text(countdown(t)).font(.big(50)); Text("of \(countdown(all))").font(.text(17)).foregroundStyle(quiet) }.monospacedDigit()
             }
         }
     }
@@ -188,8 +172,8 @@ struct Story: View {
                     path(g, in: CGRect(x: c.x - r * 0.36, y: c.y - r * 0.36, width: r * 0.72, height: r * 0.72))
                 }.frame(width: 920, height: 920)
                 VStack(spacing: 8) {
-                    Text("Мой трек").font(.system(size: 190, weight: .heavy)).tracking(-7)
-                    Text("\(km(end?.distance ?? 0)) за \(max(1, Int(((end?.moving ?? 0) / 60).rounded()))) мин").font(.system(size: 64, weight: .semibold))
+                    Text("My track").font(.system(size: 190, weight: .heavy)).tracking(-7)
+                    Text("\(km(end?.distance ?? 0)) in \(max(1, Int(((end?.moving ?? 0) / 60).rounded()))) min").font(.system(size: 64, weight: .semibold))
                 }.foregroundStyle(Color(uiColor: hex(0x210A00)))
             }.padding(.top, 250).padding(.bottom, 340)
         }.frame(width: 1080, height: 1920)

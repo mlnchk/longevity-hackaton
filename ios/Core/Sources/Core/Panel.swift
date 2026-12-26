@@ -26,9 +26,9 @@ public struct Grip: Sendable {
     }
 }
 
-/// Панель с картой поверх камеры.
+/// Панель с картой поверх камеры. Карта видна всегда: половиной экрана или почти целиком.
 public struct Panel: Sendable {
-    public enum Level: Int, CaseIterable, Sendable { case low, mid, top }
+    public enum Level: Int, CaseIterable, Sendable { case mid, top }
     public private(set) var level: Level
     /// Камеры нет или она остывает: играем по карте, опускать панель незачем.
     public private(set) var locked = false
@@ -37,6 +37,6 @@ public struct Panel: Sendable {
     /// Бегун потянул сам. Его выбор держится, пока он не сменит положение телефона.
     public mutating func pull(to l: Level) { if !locked { level = l } }
     /// Телефон подняли - видна дорога, опустили - видна карта.
-    public mutating func held(_ h: Grip.Hold) { if !locked { level = h == .raised ? .low : .top } }
+    public mutating func held(_ h: Grip.Hold) { if !locked { level = h == .raised ? .mid : .top } }
     public mutating func lock(_ on: Bool) { locked = on; if on { level = .top } }
 }
