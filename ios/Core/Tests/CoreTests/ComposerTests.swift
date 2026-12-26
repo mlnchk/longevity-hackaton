@@ -3,7 +3,7 @@ import Testing
 @testable import Core
 
 private typealias Gate = (i: Instrument, g: Genre)
-private let route: [Gate] = [(.kick, .techno), (.chords, .lofi), (.hats, .techno), (.bass, .dnb), (.arpeggio, .dnb), (.claps, .lofi), (.melody, .techno)]
+private let route: [Gate] = [(.pulse, .techno), (.chords, .lofi), (.clicks, .techno), (.bass, .dnb), (.arp, .dnb), (.claps, .lofi), (.lead, .techno)]
 private let sixteenth = 15 / 160.0
 
 /// Бегун с воротами каждые 45 метров. Музыка идёт на 160 шагах в минуту, скорость зависит от места на маршруте.
@@ -25,7 +25,7 @@ private struct Jog {
     mutating func finished() -> Set<String> {
         go(seconds: 12) { _ in beginnerPace }; while step % 128 != 0 { tick(beginnerPace) }
         let from = step; for _ in 0..<128 { tick(beginnerPace) }
-        return Set(heard.filter { $0.step >= from }.map { "\($0.note.instrument) \($0.step - from) \($0.note.pitch)" })
+        return Set(heard.filter { $0.step >= from }.map { "\($0.note.role) \($0.step - from) \($0.note.pitch)" })
     }
 }
 private func track(_ gates: [Gate], _ speed: (Double) -> Double) -> Set<String> { var j = Jog(); j.go(gates, speed); return j.finished() }
@@ -49,9 +49,9 @@ private func surges(_ m: Double) -> Double { m.truncatingRemainder(dividingBy: 4
     let same = shared(track(route, even), track(order.map { route[$0] }, even))
     print("порядок \(order): общих нот \(same)"); #expect(same < 0.6)
 }
-@Test(arguments: Instrument.allCases, Genre.allCases) func paceWritesThePartAndItStaysInTheLoop(instrument: Instrument, genre: Genre) {
+@Test(arguments: [Instrument.pulse, .clicks, .bass, .claps, .chords, .arp, .lead], Genre.allCases) func paceWritesThePartAndItStaysInTheLoop(instrument: Instrument, genre: Genre) {
     func rhythm(_ j: Jog, from a: Double, to b: Double) -> [Int: Set<Int>] {
-        Dictionary(grouping: j.heard.filter { $0.at >= a && $0.at < b && $0.note.instrument == instrument }) { ($0.step / 16) % 4 }.mapValues { Set($0.map { $0.step % 16 }) }
+        Dictionary(grouping: j.heard.filter { $0.at >= a && $0.at < b && $0.note.role == Role(instrument) }) { ($0.step / 16) % 4 }.mapValues { Set($0.map { $0.step % 16 }) }
     }
     // Ровный бег: луп повторяет то, что бегун слышал, пока играл.
     var steady = Jog(); steady.composer.gate(instrument, genre); steady.go(seconds: 60, even)
@@ -70,7 +70,7 @@ private func surges(_ m: Double) -> Double { m.truncatingRemainder(dividingBy: 4
 }
 @Test(arguments: [(1.2, 2.1), (2.1, 2.8), (2.1, 1.2)]) func paceChangeIsHeardWithinTwoSeconds(from: Double, to: Double) {
     // Партия уже пишется, темп меняется на девятой секунде: ритм расходится с тем, где бегун темп не менял.
-    func run(_ change: Bool) -> [(at: Double, note: Note, step: Int)] { var j = Jog(); j.composer.gate(.arpeggio, .techno); j.go(seconds: 14) { $0 > 9 && change ? to : from }; return j.heard }
+    func run(_ change: Bool) -> [(at: Double, note: Note, step: Int)] { var j = Jog(); j.composer.gate(.arp, .techno); j.go(seconds: 14) { $0 > 9 && change ? to : from }; return j.heard }
     let a = Dictionary(grouping: run(false), by: \.step), b = Dictionary(grouping: run(true), by: \.step)
     let first = (0..<149).first { a[$0]?.map(\.note) != b[$0]?.map(\.note) }.map { Double($0) * sixteenth - 9 }
     print("\(from) → \(to) м/с: слышно через \(first ?? .infinity) с"); #expect((first ?? 99) < 2)
@@ -85,11 +85,13 @@ private func surges(_ m: Double) -> Double { m.truncatingRemainder(dividingBy: 4
     #expect(changes < 10); #expect(Double(turning) * sixteenth < 15)
 }
 @Test func secondGateOfTheSameInstrumentReplacesThePart() {
-    var j = Jog(); j.go([(.kick, .techno), (.arpeggio, .dnb)], even); j.go(seconds: 1, even)
+    var j = Jog(); j.go([(.kick, .techno), (.arp, .dnb)], even); j.go(seconds: 1, even)
     let before = j.composer.loops[1].sheet.steps
-    j.go([(.arpeggio, .dnb)], even)
-    #expect(j.composer.loops.map(\.instrument) == [.kick, .arpeggio]); #expect(j.composer.loops[1].sheet.steps != before)
+    j.go([(.arp, .dnb)], even)
+    #expect(j.composer.loops.map(\.instrument) == [.kick, .arp]); #expect(j.composer.loops[1].sheet.steps != before)
     j.go([(.kick, .lofi)], even); #expect(j.composer.loops.map(\.genre) == [.dnb, .lofi])
+    // «Полный газ» обновляет самую старую партию, новых не добавляет.
+    j.go([(.full, .techno)], even); #expect(j.composer.loops.map(\.instrument) == [.kick, .arp]); #expect(j.composer.loops.map(\.genre) == [.lofi, .techno])
 }
 /// Через `Synth`, как это видит приложение.
 @Test func screenShowsWhatIsBeingRecorded() {
@@ -102,9 +104,10 @@ private func surges(_ m: Double) -> Double { m.truncatingRemainder(dividingBy: 4
     let left = s.jam.take?.left ?? 0
     run(5, 0); #expect(abs((s.jam.take?.left ?? 0) - left) < 1.5, "остановился - запись ждёт")
     run(18, 2); #expect(s.jam.take == nil); #expect(s.jam.loops == [Jam.Part(instrument: .bass, genre: .dnb)])
+    s.gate(.claps, .lofi, zone: 12); run(3, 2); #expect(abs((s.jam.take?.progress ?? 0) - 0.5) < 0.12, "ворота стоят чаще - запись короче"); run(5, 2); #expect(s.jam.take == nil)
     // Финиш посреди партии: остановился и слушает трек.
     s.gate(.kick, .techno); run(5, 2); run(8, 0); #expect(s.jam.stride == .still)
-    s.replay(); s.render(left: &l, right: &r, frames: 512); for _ in 0..<20 { s.render(left: &l, right: &r, frames: 512) }; #expect(s.jam.take == nil); #expect(s.jam.loops.count == 2); #expect(s.jam.stride != .still)
+    s.replay(); s.render(left: &l, right: &r, frames: 512); for _ in 0..<20 { s.render(left: &l, right: &r, frames: 512) }; #expect(s.jam.take == nil); #expect(s.jam.loops.count == 3); #expect(s.jam.stride != .still)
 }
 @Test func fullBandPlaysCleanAndLouderThanOneInstrument() {
     func play(_ gates: [Gate], _ v: Double) -> [Float] {

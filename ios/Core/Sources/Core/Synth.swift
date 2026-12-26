@@ -27,7 +27,7 @@ public final class Synth: @unchecked Sendable {
         var room = 1.0, echo = 1.0
         var p1 = 0.0, p2 = 0.0, p3 = 0.0, l1 = 0.0, l2 = 0.0, h1 = 0.0, h2 = 0.0, delay = 0
     }
-    private enum Event { case gate(Instrument, Genre), run(speed: Double, cadence: Double, dt: Double) }
+    private enum Event { case gate(Instrument, Genre, zone: Double), run(speed: Double, cadence: Double, dt: Double) }
     private struct Hit { let kind: Kind, f: Double, amp: Double, pan: Double, dur: Double, delay: Int, bright: Double }
 
     private let sr: Double, lock = NSLock()
@@ -77,9 +77,10 @@ public final class Synth: @unchecked Sendable {
     // MARK: управление
 
     public func update(_ change: (inout Control) -> Void) { lock.lock(); change(&shared); lock.unlock() }
-    /// Бегун прошёл ворота: партия инструмента вступает с ближайшей доли, и следующие `Jam.zone` метров её пишет темп бега.
+    /// Бегун прошёл ворота: партия инструмента вступает с ближайшей доли, и следующие `zone` метров её пишет темп бега.
+    /// `zone` не длиннее пути до следующих ворот: новые ворота закрепляют партию раньше.
     /// С первых ворот состав трека задают только они, а `level` остаётся общей энергией.
-    public func gate(_ instrument: Instrument, _ genre: Genre) { lock.lock(); inbox.append(.gate(instrument, genre)); lock.unlock() }
+    public func gate(_ instrument: Instrument, _ genre: Genre, zone: Double = Jam.zone) { lock.lock(); inbox.append(.gate(instrument, genre, zone: zone)); lock.unlock() }
     /// Скорость бегуна, м/с, и каденс, шагов в минуту (0, если нет данных). Звать на каждом шаге игры.
     public func run(speed: Double, cadence: Double = 0, dt: Double) {
         guard dt > 0 else { return }
@@ -180,7 +181,7 @@ public final class Synth: @unchecked Sendable {
     /// Единственное место, где ноты превращаются в звук. Банк сэмплов заменит эту функцию.
     private func sound(_ n: Note, gain: Double = 1) {
         let g = n.genre, f = Self.frequency(n.pitch + min(6, c.lift * 2)), v = n.velocity * gain, d = n.length * s16, late = Int(n.late * s16 * sr)
-        switch n.instrument {
+        switch n.role {
         case .kick:
             let full = tone >= 0.6, push = (0.4 + 0.6 * hush) * v
             switch g {
@@ -259,10 +260,10 @@ public final class Synth: @unchecked Sendable {
 
     // MARK: трек по ступеням, пока ворот не было
 
-    private func hit(_ stage: Int, _ i: Instrument, _ velocity: Double, _ length: Double = 1, pan: Double = 0) -> Note { Note(instrument: i, genre: genre(stage), velocity: velocity, length: length, pan: pan) }
-    private func note(_ stage: Int, _ i: Instrument, _ deg: Int, _ oct: Int, _ velocity: Double, _ length: Double = 1, late: Double = 0, pan: Double = 0) -> Note {
+    private func hit(_ stage: Int, _ i: Role, _ velocity: Double, _ length: Double = 1, pan: Double = 0) -> Note { Note(role: i, genre: genre(stage), velocity: velocity, length: length, pan: pan) }
+    private func note(_ stage: Int, _ i: Role, _ deg: Int, _ oct: Int, _ velocity: Double, _ length: Double = 1, late: Double = 0, pan: Double = 0) -> Note {
         let o = Int(floor(Double(deg) / 7))
-        return Note(instrument: i, genre: genre(stage), pitch: key + Self.minor[deg - o * 7] + 12 * (o + oct), velocity: velocity, length: length, late: late, pan: pan)
+        return Note(role: i, genre: genre(stage), pitch: key + Self.minor[deg - o * 7] + 12 * (o + oct), velocity: velocity, length: length, late: late, pan: pan)
     }
     private func stages(_ i: Int, _ L: Int, _ ch: Int) {
         let fill = bar % 8 == 7 && i >= 12, odd = bar % 2 == 1
@@ -396,7 +397,7 @@ public final class Synth: @unchecked Sendable {
             c = shared
             for h in queue { play(h.kind, h.f, h.amp, h.dur, pan: h.pan, delay: h.delay, bright: h.bright) }
             queue.removeAll(keepingCapacity: true)
-            for e in inbox { switch e { case .gate(let i, let g): composer.gate(i, g); case .run(let v, let c, let t): composer.run(speed: v, cadence: c, dt: t) } }
+            for e in inbox { switch e { case .gate(let i, let g, let z): composer.gate(i, g, zone: z); case .run(let v, let c, let t): composer.run(speed: v, cadence: c, dt: t) } }
             inbox.removeAll(keepingCapacity: true)
             beatOut = phase; stageOut = active; chordOut = chord; jamOut = Jam(composer)
             lock.unlock()

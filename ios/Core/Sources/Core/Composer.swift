@@ -1,14 +1,17 @@
 import Foundation
 
-/// Инструмент, который дают ворота.
-public enum Instrument: Int, CaseIterable, Sendable { case kick, hats, claps, bass, chords, arpeggio, melody
-    public var name: String { switch self { case .kick: "Бочка"; case .hats: "Тарелки"; case .claps: "Хлопки"; case .bass: "Бас"; case .chords: "Аккорды"; case .arpeggio: "Арпеджио"; case .melody: "Мелодия" } }
+/// Место в составе. На каждое одна партия, поэтому трек не превращается в кашу.
+enum Role: Int, CaseIterable, Sendable { case kick, hats, claps, bass, chords, arpeggio, melody
     var isDrum: Bool { rawValue <= Self.claps.rawValue }
+    /// `nil` у «Полного газа»: он обновляет самую старую партию.
+    init?(_ i: Instrument) {
+        switch i { case .pulse, .kick: self = .kick; case .clicks: self = .hats; case .claps: self = .claps; case .bass, .rave: self = .bass; case .chords: self = .chords; case .arp: self = .arpeggio; case .lead: self = .melody; case .full: return nil }
+    }
 }
 
 /// Одна нота партии: что сыграть и как. Чем это звучит, решает `Synth.sound`.
 struct Note: Equatable, Sendable {
-    var instrument: Instrument, genre: Genre
+    var role: Role, genre: Genre
     /// Высота в MIDI. У ударных 0.
     var pitch = 0
     /// Сила 0...1. Длина и опоздание в шестнадцатых.
@@ -20,8 +23,7 @@ struct Note: Equatable, Sendable {
 /// Композитор: ворота дают инструмент, темп бега пишет его партию, партия закрепляется в луп.
 /// Здесь решается, какие ноты и когда звучат. Одинаковые ворота и бег дают одинаковый трек.
 struct Composer: Sendable {
-    /// Столько метров после ворот бегун играет партию. Каждая четверть пишет свой такт лупа.
-    static let zone = 40.0, bars = 4
+    static let bars = 4
 
     /// Бег в одну шестнадцатую: из этого и состоит запись.
     struct Moment: Equatable, Sendable {
@@ -33,13 +35,13 @@ struct Composer: Sendable {
     }
     /// Заготовка партии: порог каждой доли (`nil` - не звучит) и рисунок высот.
     struct Sheet: Sendable { var steps: [Int?], motif: [Int], octave: Int }
-    struct Loop: Sendable { let instrument: Instrument, genre: Genre, sheet: Sheet; var take: [Moment] }
+    struct Loop: Sendable { let instrument: Instrument, role: Role, genre: Genre, sheet: Sheet; var take: [Moment] }
 
     private(set) var pace: Pace
     /// Сыгранные партии. На инструмент одна: повтор заменяет старую.
     private(set) var loops: [Loop] = []
     /// Партия, которую бегун играет сейчас, и сколько метров он с ней пробежал.
-    private(set) var live: Loop?, metres = 0.0
+    private(set) var live: Loop?, metres = 0.0, zone = Jam.zone
     /// Жанр первых ворот: в нём звучит фон.
     private(set) var home: Genre?
     /// Сколько ворот вступило.
@@ -48,7 +50,7 @@ struct Composer: Sendable {
     /// Звучащие партии вместе с той, что пишется.
     var parts: [Loop] { loops + (live.map { [$0] } ?? []) }
 
-    private var pending: (Instrument, Genre)?, taken: [Instrument] = [], prog: [[Int]] = [], quarter = -1, climb = 0
+    private var pending: (Instrument, Genre, zone: Double)?, taken: [Role] = [], prog: [[Int]] = [], quarter = -1, climb = 0
     private let seed: UInt64, key: Int
     private var out: [Note] = []
 
@@ -58,7 +60,8 @@ struct Composer: Sendable {
     // MARK: бег
 
     /// Партия вступит с ближайшей доли.
-    mutating func gate(_ i: Instrument, _ g: Genre) { pending = (i, g) }
+    /// Каждая четверть `zone` метров пишет свой такт лупа.
+    mutating func gate(_ i: Instrument, _ g: Genre, zone: Double = Jam.zone) { pending = (i, g, max(1, zone)) }
 
     mutating func run(speed: Double, cadence: Double, dt: Double) {
         pace.update(speed: speed, cadence: cadence, dt: dt)
@@ -77,11 +80,11 @@ struct Composer: Sendable {
     /// Ноты одной шестнадцатой. Зовётся по порядку на каждую долю.
     mutating func step(_ i: Int, bar: Int) -> [Note] {
         climb = pace.trend == .rising ? climb + 1 : 0
-        if i % 4 == 0, let (instrument, genre) = pending { pending = nil; lock(); open(instrument, genre) }
-        if metres >= Self.zone { lock() }
+        if i % 4 == 0, let p = pending { pending = nil; lock(); zone = p.zone; open(p.0, p.1) }
+        if metres >= zone { lock() }
         let now = moment
         if live != nil {
-            let q = min(Self.bars - 1, Int(metres / Self.zone * Double(Self.bars)))
+            let q = min(Self.bars - 1, Int(metres / zone * Double(Self.bars)))
             if q != quarter {
                 // До конца зоны ещё не дошли: оставшиеся такты пока такие же.
                 quarter = q; let plain = Moment(density: now.density, falling: now.falling)
@@ -94,9 +97,9 @@ struct Composer: Sendable {
         let cap = now.falling ? now.density : now.density + 2
         for l in loops { var m = l.take[(bar % Self.bars) * 16 + i]; m.density = min(m.density, cap); if m.density < 7 { m.climb = 0 }; write(l, m, i, bar, live: false) }
         if let l = live { write(l, now, i, bar, live: true) }
-        else if now.climb > 0, let d = loops.last(where: { $0.instrument.isDrum }) {
+        else if now.climb > 0, let d = loops.last(where: { $0.role.isDrum }) {
             // Запись не идёт, но рывок всё равно слышен: последние ударные дают сбивку.
-            if !out.contains(where: { $0.instrument == d.instrument }) { write(d, now, i, bar, live: false) }
+            if !out.contains(where: { $0.role == d.role }) { write(d, now, i, bar, live: false) }
         }
         return out
     }
@@ -107,24 +110,25 @@ struct Composer: Sendable {
     }
 
     private mutating func open(_ instrument: Instrument, _ genre: Genre) {
-        let first = taken.isEmpty; if first { home = genre }
+        let role = Role(instrument) ?? loops.first?.role ?? .melody, instrument = Role(instrument) == nil ? loops.first?.instrument ?? .lead : instrument
+        if taken.isEmpty { home = genre }
         // Первые ворота выбирают гармонию, вторые - её продолжение.
         if prog.count < 2 {
             let all = [[0, 5, 2, 6], [0, 3, 5, 4], [5, 6, 0, 0], [0, 2, 5, 6], [0, 5, 3, 4]]
-            var k = (Int(seed % 5) + instrument.rawValue * 2 + genre.rawValue) % 5
+            var k = (Int(seed % 5) + role.rawValue * 2 + genre.rawValue) % 5
             if let a = prog.first, all[k] == a { k = (k + 1) % 5 }
             prog.append(all[k])
         }
-        loops.removeAll { $0.instrument == instrument }
-        let sheet = sheet(instrument, genre, again: taken.count { $0 == instrument })
-        taken.append(instrument)
-        live = Loop(instrument: instrument, genre: genre, sheet: sheet, take: Array(repeating: Moment(), count: Self.bars * 16))
+        loops.removeAll { $0.role == role }
+        let sheet = sheet(role, genre, again: taken.count { $0 == role })
+        taken.append(role)
+        live = Loop(instrument: instrument, role: role, genre: genre, sheet: sheet, take: Array(repeating: Moment(), count: Self.bars * 16))
     }
 
     // MARK: партия
 
     /// Порог доли: 0-3 звучит и на шаге, до 5 - в лёгком беге, до 7 - в обычном, 8-9 - в быстром.
-    private static func groove(_ i: Instrument, _ g: Genre) -> String {
+    private static func groove(_ i: Role, _ g: Genre) -> String {
         switch (i, g) {
         case (.kick, .lofi): "0.6...8...3..9.."
         case (.kick, .dnb): "0.7......92..8.."
@@ -151,27 +155,27 @@ struct Composer: Sendable {
     }
 
     /// Новая партия слышит те, что уже звучат: занимает свободные доли и другой регистр. Поэтому порядок ворот меняет трек.
-    private func sheet(_ instrument: Instrument, _ genre: Genre, again: Int) -> Sheet {
-        var steps = Self.groove(instrument, genre).map { $0.wholeNumberValue }
-        var r = SeededRandom(taken.reduce(seed &* 31 &+ UInt64(instrument.rawValue * 3 + genre.rawValue)) { $0 &* 31 &+ UInt64($1.rawValue + 1) })
+    private func sheet(_ role: Role, _ genre: Genre, again: Int) -> Sheet {
+        var steps = Self.groove(role, genre).map { $0.wholeNumberValue }
+        var r = SeededRandom(taken.reduce(seed &* 31 &+ UInt64(role.rawValue * 3 + genre.rawValue)) { $0 &* 31 &+ UInt64($1.rawValue + 1) })
         func busy(_ of: (Loop) -> Bool) -> [Int] { (0..<16).map { i in loops.filter(of).count { l in l.sheet.steps[i].map { $0 <= 5 } ?? false } } }
-        let tones = busy { !$0.instrument.isDrum }
-        switch instrument {
+        let tones = busy { !$0.role.isDrum }
+        switch role {
         case .chords, .arpeggio, .melody:
             let cost = { (shift: Int) in (0..<16).reduce(shift == 0 ? 0.0 : 0.5) { $0 + (steps[($1 + shift) % 16].map { $0 <= 5 } ?? false ? Double(tones[$1]) : 0) } }
             let shift = stride(from: 0, to: 16, by: 2).min { cost($0) < cost($1) }!
             steps = (0..<16).map { steps[($0 + shift) % 16] }
         case .bass:
             // Бас отвечает бочке, которая уже есть.
-            let kick = busy { $0.instrument == .kick }
+            let kick = busy { $0.role == .kick }
             for i in 0..<16 where kick[i] > 0 { let k = (i + 3) % 16; steps[k] = min(steps[k] ?? 9, 5) }
         case .kick:
             // Бочка подхватывает бас, который уже есть.
-            let bass = busy { $0.instrument == .bass }
+            let bass = busy { $0.role == .bass }
             for i in 0..<16 where bass[i] > 0 { steps[i] = min(steps[i] ?? 9, 6) }
         case .hats, .claps:
             // Тарелки подчёркивают уже сыгранную мелодию, хлопки отвечают ей в пустотах.
-            for i in 0..<16 { if instrument == .hats, tones[i] > 0 { steps[i] = max(0, (steps[i] ?? 9) - 3) } else if instrument == .claps, tones[i] == 0, i % 4 == 3, !loops.isEmpty { steps[i] = min(steps[i] ?? 9, 7) } }
+            for i in 0..<16 { if role == .hats, tones[i] > 0 { steps[i] = max(0, (steps[i] ?? 9) - 3) } else if role == .claps, tones[i] == 0, i % 4 == 3, !loops.isEmpty { steps[i] = min(steps[i] ?? 9, 7) } }
         }
         // Повторный инструмент: опора та же, мелкие доли другие.
         if again > 0 {
@@ -181,9 +185,9 @@ struct Composer: Sendable {
         }
         var at = Int(r.unit() * 4)
         let motif = (0..<16).map { _ in at = min(5, max(0, at + [-2, -1, -1, 1, 1, 2][Int(r.unit() * 6)])); return at }
-        var octave = switch (instrument, genre) { case (.bass, _): 1; case (.chords, _), (.arpeggio, .techno), (.melody, .lofi): 3; default: 4 }
+        var octave = switch (role, genre) { case (.bass, _): 1; case (.chords, _), (.arpeggio, .techno), (.melody, .lofi): 3; default: 4 }
         // Арпеджио и мелодия не толкаются в одной октаве: вторая уступает.
-        if loops.contains(where: { ($0.instrument == .arpeggio && instrument == .melody || $0.instrument == .melody && instrument == .arpeggio) && $0.sheet.octave == octave }) { octave = octave == 3 ? 4 : 3 }
+        if loops.contains(where: { ($0.role == .arpeggio && role == .melody || $0.role == .melody && role == .arpeggio) && $0.sheet.octave == octave }) { octave = octave == 3 ? 4 : 3 }
         return Sheet(steps: steps, motif: motif, octave: octave)
     }
 
@@ -195,18 +199,18 @@ struct Composer: Sendable {
         let turn = bar % Self.bars == Self.bars - 1 && i >= 12 && m.density >= 5 ? 2 : 0
         func sounds(_ i: Int) -> Bool { l.sheet.steps[i].map { $0 <= m.density + turn } ?? false }
         // Ускорение добавляет ровный бег поверх партии: сбивку у ударных, подъём у остальных.
-        let every = switch l.instrument { case .kick: m.climb > 16 ? 2 : 4; case .hats, .arpeggio: 1; case .claps, .bass, .melody: 2; case .chords: 4 }
+        let every = switch l.role { case .kick: m.climb > 16 ? 2 : 4; case .hats, .arpeggio: 1; case .claps, .bass, .melody: 2; case .chords: 4 }
         let rush = m.climb > 0 && i % every == 0
         guard sounds(i) || rush else { return }
         let build = min(1, Double(m.climb) / 32), weight = Double(l.sheet.steps[i] ?? 9) / 9
-        var n = Note(instrument: l.instrument, genre: l.genre, velocity: (1 - 0.5 * weight) * (rush ? 0.7 + 0.3 * build : 1), live: live)
+        var n = Note(role: l.role, genre: l.genre, velocity: (1 - 0.5 * weight) * (rush ? 0.7 + 0.3 * build : 1), live: live)
         // Нота тянется до следующей: на шаге связно, в быстром беге отрывисто.
         var gap = 1; while gap < 16, !sounds((i + gap) % 16) { gap += 1 }
         n.length = rush ? Double(every) * 0.8 : min(m.density <= 3 ? 10 : 6, Double(gap)) * (m.falling ? 1.15 : m.density <= 3 ? 1 : m.density >= 9 ? 0.65 : 0.85)
         let ch = chord(bar), rise = min(6, m.climb / 6)
         // Высота идёт за темпом: быстрее - выше, медленнее - ниже.
         let height = rush || m.climb > 0 ? rise : m.falling ? -1 : [3: 0, 5: 0, 7: 1, 9: 2][m.density] ?? 0
-        switch l.instrument {
+        switch l.role {
         case .kick, .claps: out.append(n)
         case .hats: n.pan = i % 4 == 2 ? 0.2 : -0.25; n.length = i % 4 == 2 && !rush ? n.length : 1; out.append(n)
         case .bass:
@@ -223,22 +227,22 @@ struct Composer: Sendable {
             }
         case .arpeggio, .melody:
             n.pitch = pitch(ch + Self.ladder[min(7, max(0, l.sheet.motif[i] + height))], l.sheet.octave)
-            n.pan = l.instrument == .melody ? -0.1 : i % 4 < 2 ? -0.6 : 0.6; out.append(n)
+            n.pan = l.role == .melody ? -0.1 : i % 4 < 2 ? -0.6 : 0.6; out.append(n)
         }
     }
 }
 
 /// Снимок для экрана: что бегун играет и что уже сыграл.
 public struct Jam: Sendable {
-    /// Столько метров после ворот темп бега пишет партию.
-    public static let zone = Composer.zone
+    /// Обычно темп бега пишет партию столько метров после ворот.
+    public static let zone = 40.0
     public struct Part: Equatable, Sendable { public let instrument: Instrument, genre: Genre }
     public struct Take: Sendable {
         public let part: Part
         /// Метров до конца записи.
         public let left: Double
         /// 0...1
-        public var progress: Double { 1 - left / Jam.zone }
+        public let progress: Double
     }
     /// `nil` - сейчас ничего не пишется.
     public let take: Take?
@@ -250,7 +254,7 @@ public struct Jam: Sendable {
     public let usual: Double
 
     init(_ c: Composer) {
-        take = c.live.map { Take(part: Part(instrument: $0.instrument, genre: $0.genre), left: max(0, Self.zone - c.metres)) }
+        take = c.live.map { Take(part: Part(instrument: $0.instrument, genre: $0.genre), left: max(0, c.zone - c.metres), progress: min(1, c.metres / c.zone)) }
         loops = c.loops.map { Part(instrument: $0.instrument, genre: $0.genre) }
         stride = c.pace.stride; trend = c.pace.trend; usual = c.pace.usual
     }
