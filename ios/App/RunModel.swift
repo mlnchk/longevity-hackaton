@@ -27,6 +27,8 @@ import UIKit
     private(set) var jam: Jam?
     /// Ближайшие ворота впереди: что они предлагают и сколько до них.
     private(set) var ahead: (gate: Gate, distance: Double)?
+    /// Развилка впереди, на которой пора выбирать дорогу.
+    @ObservationIgnored private(set) var fork: Fork?
     private(set) var level = 0
     private(set) var score = 0
     /// Жанр дорожки под ногами: в нём откроется следующий инструмент.
@@ -263,7 +265,7 @@ import UIKit
     private func begin() {
         aligner = Aligner(); drive = Drive(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; geoAt = -10; lastPing = 0
         target = nil; level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; camera = false; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
-        let rate = audio.sampleRate, s = Synth(sampleRate: rate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970), usual: isDemo ? beginnerPace : Self.usual); synth = s; jam = s.jam; ahead = nil
+        let rate = audio.sampleRate, s = Synth(sampleRate: rate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970), usual: isDemo ? beginnerPace : Self.usual); synth = s; jam = s.jam; ahead = nil; fork = nil
         recorder = Recorder(sampleRate: rate); audio.play(s, into: recorder, rate: rate)
         phase = .running; UIApplication.shared.isIdleTimerDisabled = true; lastStep = CACurrentMediaTime()
         timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
@@ -328,6 +330,7 @@ import UIKit
             let was = jam?.take; jam = synth?.jam
             // Партия дописана и закрепилась в треке.
             if was != nil, jam?.take == nil { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            fork = run?.fork(ahead: here, look: look)
             ahead = nearest().map { ($0, simd_distance($0.position, here)) }
             let lv = Stage.level(score) + Stage.lift(score); if lv != level { level = lv; if lv >= Stage.all.count - 1 { say(Stage.title(score)) } }
         }

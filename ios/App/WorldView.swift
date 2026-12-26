@@ -146,10 +146,10 @@ struct WorldView: UIViewRepresentable {
         }
         placeSigns(run, cam)
     }
-    /// Указатели на развилке впереди: за 35 м, у каждого ответвления, кроме того, откуда бежим.
+    /// Указатели на развилке впереди: за 45 м, у каждого ответвления, кроме того, откуда бежим.
     private func placeSigns(_ run: Run, _ cam: SIMD3<Float>) {
         var keep: Set<Int> = []
-        for f in run.forks where simd_distance(f.position, model.here) < 35 {
+        if let f = model.fork, simd_distance(f.position, model.here) < 45 {
             for (i, e) in f.exits.enumerated() {
                 let to = f.position - model.here
                 // Ответвление смотрит нам в лицо: по нему мы и пришли.

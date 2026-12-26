@@ -302,6 +302,14 @@ func follow(_ e: Fork.Exit, of f: Fork, in run: Run, _ n: PathNetwork) -> Gate? 
     }
     print("обещаний на развилках \(all), сдержано \(kept)"); #expect(all > 100); #expect(Double(kept) > Double(all) * 0.9)
 }
+@Test func signsShowTheForkOnMyRoadAndNotOnTheOneNextToIt() throws {
+    let n = try block(), run = Run(network: n, seed: 1, start: .zero); var right = 0, all = 0
+    for f in run.forks where simd_length(f.position) < 250 { for e in f.exits {
+        // Подбегаю к развилке по одной из её дорог, до неё 9 м.
+        all += 1; let to = f.position - e.at; if run.fork(ahead: e.at, look: atan2(to.y, to.x))?.id == f.id { right += 1 }
+    } }
+    print("развилка впереди найдена \(right) из \(all)"); #expect(Double(right) > Double(all) * 0.95)
+}
 @Test func anotherTurnAtTheForkMakesAnotherBand() throws {
     let n = try block(), start = P2(0, 0), base = Run(network: n, seed: 1, start: start); var checked = 0
     /// Добегаем до развилки, сворачиваем и бежим ещё 100 м. Музыка слышит только ворота и темп.

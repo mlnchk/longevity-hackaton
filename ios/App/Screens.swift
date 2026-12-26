@@ -55,8 +55,8 @@ struct HomeView: View {
                     Toggle(isOn: $m.testLayout) { Text("Тестовая раскладка").font(.system(size: 17, weight: .semibold)); Text("Все жанры и редкие ворота в двух минутах пешком").font(.system(size: 14)).foregroundStyle(.white.opacity(0.75)) }.tint(sun)
                     Button("Побежали") { m.start() }.buttonStyle(Big(fill: sun))
                     HStack {
-                        if m.lastRun != nil { Button { m.openLast() } label: { Label("Прошлая пробежка", systemImage: "play.circle.fill").frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect) } }
-                        Button { m.startDemo() } label: { Text("Симуляция").frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect) }
+                        if m.lastRun != nil { Button { m.openLast() } label: { Label("Прошлая пробежка", systemImage: "play.circle.fill").lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect) } }
+                        Button { m.startDemo() } label: { Text("Симуляция").lineLimit(1).frame(minWidth: 110, maxWidth: m.lastRun == nil ? .infinity : nil, minHeight: 44).contentShape(.rect) }
                     }.font(.system(size: 16, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
                 }
                 .padding(.horizontal, 20).padding(.top, 18).frame(maxWidth: .infinity, alignment: .leading)

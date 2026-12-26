@@ -281,6 +281,15 @@ public struct Run: Sendable {
         return best.s
     }
 
+    /// Ближайшая развилка впереди на дороге, по которой бегут. Соседние дороги не в счёт.
+    public func fork(ahead p: P2, look: Double, within reach: Double = 70) -> Fork? {
+        guard let way = network.nearest(p, in: playable, course: look, within: 20)?.way else { return nil }
+        return forks.filter { f in
+            let v = f.position - p, d = simd_length(v)
+            return d < reach && f.exits.contains { $0.way == way } && (d < 10 || simd_dot(v, P2(cos(look), sin(look))) > 0.4 * d)
+        }.min { simd_distance($0.position, p) < simd_distance($1.position, p) }
+    }
+
     // MARK: жанры
 
     /// Вдали от дорожек жанр меняется сам, чтобы трек не застрял в одном.

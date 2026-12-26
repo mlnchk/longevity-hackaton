@@ -250,7 +250,7 @@ struct GameMap: View {
         // Стрелки на развилках поверх ворот. Ближайшая развилка впереди подписана: что даёт каждая дорога.
         guard k > 1.6 else { return }
         let to = { (f: Fork) in f.position - m.here }, near = run.forks.filter { simd_distance($0.position, m.here) < 220 }
-        let next = m.phase == .running ? near.filter { let v = to($0), d = simd_length(v); return d < 70 && (d < 12 || simd_dot(v, P2(cos(m.look), sin(m.look))) > 0.5 * d) }.min { simd_length(to($0)) < simd_length(to($1)) } : nil
+        let next = m.phase == .running ? m.fork : nil
         for f in near.filter({ $0.id != next?.id }) + (next.map { [$0] } ?? []) {
             let close = f.id == next?.id, a = CGPoint(x: f.position.x, y: f.position.y).applying(t)
             for e in f.exits {
@@ -261,7 +261,9 @@ struct GameMap: View {
                 let arrow = p.applying(CGAffineTransform(scaleX: z, y: z)).applying(CGAffineTransform(rotationAngle: turn)).applying(CGAffineTransform(translationX: b.x, y: b.y))
                 g.stroke(arrow, with: .color(.white), style: StrokeStyle(lineWidth: 5, lineJoin: .round)); g.fill(arrow, with: .color(e.genre.color))
                 guard close, !back, let i = e.instrument else { continue }
-                let label = g.resolve(Text("\(Image(systemName: i.icon)) \(i.name)").font(.system(size: 17, weight: .heavy)).foregroundStyle(.white)), n = label.measure(in: CGSize(width: 220, height: 40)), c = CGPoint(x: b.x + cos(turn) * (n.width / 2 + 28), y: b.y + sin(turn) * 34)
+                let label = g.resolve(Text("\(Image(systemName: i.icon)) \(i.name)").font(.system(size: 17, weight: .heavy)).foregroundStyle(.white)), n = label.measure(in: CGSize(width: 220, height: 40)), edge = n.width / 2 + 18
+                // Подпись не уходит за край экрана.
+                let c = CGPoint(x: min(size.width - edge, max(edge, b.x + cos(turn) * (n.width / 2 + 28))), y: b.y + sin(turn) * 34)
                 let pill = Path(roundedRect: CGRect(x: c.x - n.width / 2 - 11, y: c.y - 17, width: n.width + 22, height: 34), cornerRadius: 17)
                 g.stroke(pill, with: .color(.white), lineWidth: 5); g.fill(pill, with: .color(e.genre.color)); g.draw(label, at: c)
             }
