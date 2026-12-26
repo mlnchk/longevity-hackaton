@@ -60,7 +60,7 @@ final class SamanthaEyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         #if canImport(FoundationModels)
         if #available(iOS 27.0, *), strikes < 2, Self.canThink {
             do {
-                let (thing, outdoors) = try await Self.think(f, topics); strikes = 0
+                let (thing, outdoors) = try await Self.soon { try await Self.think(f, topics) }; strikes = 0
                 if let thing { g.things = [thing] + g.things.filter { $0 != thing } }
                 if let outdoors { g.outdoors = outdoors }
             } catch { strikes += 1 }
@@ -107,7 +107,15 @@ final class SamanthaEyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     #if canImport(FoundationModels)
     @available(iOS 27.0, *) private static var canThink: Bool { let m = SystemLanguageModel.default; return m.isAvailable && m.capabilities.contains(.vision) }
     private static let hints = ["screen": "TV or computer monitor", "clothes": "clothes lying or hanging around, not worn", "mess": "clutter, untidy pile of things", "empty": "bare room or blank wall", "cup": "cup or mug", "desk": "desk or table"]
-    /// Спрашиваем по-английски: русского модель не знает, а готовая русская реплика подбирается по предмету.
+    private struct Late: Error {}
+    /// Модель думает не дольше шести секунд, иначе Саманта комментирует уже другую комнату.
+    private static func soon<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { g in
+            g.addTask { try await work() }; g.addTask { try await Task.sleep(for: .seconds(6)); throw Late() }
+            defer { g.cancelAll() }; return try await g.next()!
+        }
+    }
+    /// Модель только узнаёт предмет, готовая реплика подбирается по нему.
     @available(iOS 27.0, *) private static func think(_ f: CGImage, _ topics: [String]) async throws -> (String?, Bool?) {
         let list = topics.filter { $0 != "dark" }
         let schema = try GenerationSchema(root: DynamicGenerationSchema(name: "Glimpse", properties: [

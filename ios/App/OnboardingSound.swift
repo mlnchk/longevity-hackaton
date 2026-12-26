@@ -18,7 +18,7 @@ import Core
         Task {
             let all = await Task.detached(priority: .userInitiated) { () -> [String: Clip] in
                 var out: [String: Clip] = [:]
-                for (name, bpm) in [("beat", 160.0)] + Taste.allCases.map({ ($0.rawValue, $0.bpm) }) { out[name] = Self.read(name, bpm) }
+                for (name, bpm) in [("beat", 160.0)] + Genre.allCases.map({ ($0.clip, $0.clipBPM) }) { out[name] = Self.read(name, bpm) }
                 return out
             }.value
             clips = all

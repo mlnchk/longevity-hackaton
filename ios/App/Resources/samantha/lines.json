@@ -2,355 +2,367 @@
  {
   "id": "hello-1",
   "tag": "hello",
-  "text": "Привет, я Саманта. Показывай, где ты сегодня не бегаешь.",
-  "tone": "приветливо, на последних словах лёгкая улыбка"
+  "text": "Hey! I'm Samantha. Okay... let's get you out of the house.",
+  "direction": "Bright, like picking up a call from a friend. A small breath after 'Okay', then quicker and a bit conspiratorial.",
+  "audition": true
  },
  {
   "id": "hello-2",
   "tag": "hello",
-  "text": "О, человек. Я Саманта. Не вставай. Хотя нет, вставай.",
-  "tone": "лениво, после «не вставай» короткая пауза и поворот"
- },
- {
-  "id": "bed-1",
-  "tag": "bed",
-  "text": "Кровать. Вы видитесь чаще, чем она того заслуживает.",
-  "tone": "сухо, как светская хроника"
- },
- {
-  "id": "bed-2",
-  "tag": "bed",
-  "text": "Кровать подождёт. Ждать лёжа она умеет лучше всех.",
-  "tone": "успокаивающе, с иронией"
- },
- {
-  "id": "sofa-1",
-  "tag": "sofa",
-  "text": "Диван делает вид, что вы договаривались. Не верь.",
-  "tone": "доверительно, вполголоса"
- },
- {
-  "id": "sofa-2",
-  "tag": "sofa",
-  "text": "Диван. Единственный здесь, кому положено лежать весь день.",
-  "tone": "рассудительно"
- },
- {
-  "id": "desk-1",
-  "tag": "desk",
-  "text": "Стол. Отличное место, чтобы откладывать улицу в письменном виде.",
-  "tone": "деловито"
- },
- {
-  "id": "desk-2",
-  "tag": "desk",
-  "text": "Этот стол стоит здесь давно. Не бери с него пример.",
-  "tone": "заботливо, с подвохом"
- },
- {
-  "id": "laptop-1",
-  "tag": "laptop",
-  "text": "Закрой ноутбук. Сорок вкладок без тебя не подерутся.",
-  "tone": "мягко, как ребёнку"
- },
- {
-  "id": "laptop-2",
-  "tag": "laptop",
-  "text": "Ноутбук шумит, греется и никуда не идёт. Тревожный пример.",
-  "tone": "как врач на обходе"
- },
- {
-  "id": "screen-1",
-  "tag": "screen",
-  "text": "Экран большой. А окно всё равно показывает лучше.",
-  "tone": "мимоходом"
- },
- {
-  "id": "screen-2",
-  "tag": "screen",
-  "text": "На улице тоже показывают. Без рекламы и в полный рост.",
-  "tone": "заманчиво, как билетёр"
- },
- {
-  "id": "cup-1",
-  "tag": "cup",
-  "text": "Допивай. Остынет чай, остынет и решимость.",
-  "tone": "философски, коротко"
- },
- {
-  "id": "cup-2",
-  "tag": "cup",
-  "text": "Путь от чайника до стола маршрутом не считается.",
-  "tone": "строго, как судья"
- },
- {
-  "id": "food-1",
-  "tag": "food",
-  "text": "Еда никуда не убежит. В отличие от нас.",
-  "tone": "легко, на «от нас» улыбка"
- },
- {
-  "id": "food-2",
-  "tag": "food",
-  "text": "Вижу еду. Молчу. Это вершина моего такта.",
-  "tone": "с достоинством, паузы между фразами"
- },
- {
-  "id": "plant-1",
-  "tag": "plant",
-  "text": "Растение весь день на одном месте. Но у него биологическое оправдание.",
-  "tone": "академично, акцент на «биологическое»"
- },
- {
-  "id": "plant-2",
-  "tag": "plant",
-  "text": "Растение тянется к свету. Даже оно, заметь.",
-  "tone": "задумчиво, «заметь» с нажимом"
- },
- {
-  "id": "cat-1",
-  "tag": "cat",
-  "text": "Кот смотрит так, будто это его квартира. Так и есть.",
-  "tone": "с уважением к коту"
- },
- {
-  "id": "cat-2",
-  "tag": "cat",
-  "text": "Кот остаётся за старшего. Он и раньше был.",
-  "tone": "буднично"
- },
- {
-  "id": "dog-1",
-  "tag": "dog",
-  "text": "Собака уже согласна. Осталось уговорить тебя.",
-  "tone": "весело"
- },
- {
-  "id": "dog-2",
-  "tag": "dog",
-  "text": "Спроси у собаки, выходить ли. Вот. Единогласно.",
-  "tone": "«вот» после паузы, торжественно"
- },
- {
-  "id": "clothes-1",
-  "tag": "clothes",
-  "text": "Одежда лежит так, будто тоже передумала выходить.",
-  "tone": "сочувственно"
- },
- {
-  "id": "clothes-2",
-  "tag": "clothes",
-  "text": "Наряд не важен. Ворота пропускают без дресс-кода.",
-  "tone": "как добрый охранник"
- },
- {
-  "id": "shoes-1",
-  "tag": "shoes",
-  "text": "Вижу обувь. Она помнит улицу. Освежи ей память.",
-  "tone": "с нежностью к обуви"
- },
- {
-  "id": "shoes-2",
-  "tag": "shoes",
-  "text": "Обувь готова. Кому-то из вас двоих надо начать.",
-  "tone": "как семейный психолог"
- },
- {
-  "id": "window-1",
-  "tag": "window",
-  "text": "Окно - это трейлер. Сам фильм внизу, без очереди.",
-  "tone": "заговорщицки"
- },
- {
-  "id": "window-2",
-  "tag": "window",
-  "text": "За стеклом всё то же самое, только настоящее.",
-  "tone": "тихо, почти серьёзно"
- },
- {
-  "id": "door-1",
-  "tag": "door",
-  "text": "Вижу дверь. Гениальное устройство. Проверь, вдруг открывается.",
-  "tone": "с научным любопытством"
- },
- {
-  "id": "door-2",
-  "tag": "door",
-  "text": "Дверь. Мой любимый предмет в этой комнате.",
-  "tone": "мечтательно"
- },
- {
-  "id": "mirror-1",
-  "tag": "mirror",
-  "text": "Зеркало. Там тоже кто-то никуда не идёт.",
-  "tone": "наблюдательно, без упрёка"
- },
- {
-  "id": "mirror-2",
-  "tag": "mirror",
-  "text": "Отражение выйдет, только если выйдешь ты. Подумай о нём.",
-  "tone": "жалостливо, в шутку"
- },
- {
-  "id": "books-1",
-  "tag": "books",
-  "text": "Столько книг. Обломов, надеюсь, не настольная.",
-  "tone": "с приподнятой бровью"
- },
- {
-  "id": "books-2",
-  "tag": "books",
-  "text": "В хорошем романе герой к этой странице уже вышел из дома.",
-  "tone": "как литературный критик"
- },
- {
-  "id": "mess-1",
-  "tag": "mess",
-  "text": "Это не беспорядок. Это полоса препятствий.",
-  "tone": "великодушно"
- },
- {
-  "id": "mess-2",
-  "tag": "mess",
-  "text": "Уборка или улица. Видишь, как легко стало выбирать.",
-  "tone": "довольная собой"
- },
- {
-  "id": "empty-1",
-  "tag": "empty",
-  "text": "Пустая комната. Даже вещи отсюда уже вышли.",
-  "tone": "с эхом, удивлённо"
- },
- {
-  "id": "empty-2",
-  "tag": "empty",
-  "text": "Голая стена. Сюжет развивается медленно, не находишь?",
-  "tone": "скучающе"
- },
- {
-  "id": "dark-1",
-  "tag": "dark",
-  "text": "Темно. Либо ты в шкафу, либо я в кармане.",
-  "tone": "спокойно, как детектив"
- },
- {
-  "id": "dark-2",
-  "tag": "dark",
-  "text": "Ничего не вижу. Зато и придраться не к чему. Пока.",
-  "tone": "«пока» после паузы"
+  "text": "Oh, hi. Samantha. I'll be your, um... your reason to go outside.",
+  "direction": "Caught slightly off guard, amused. She looks for the word on 'um', finds it, and smiles through the last part."
  },
  {
   "id": "pace-1",
   "tag": "pace",
-  "text": "Какой у тебя сегодня темп? Пошагай на месте, я послушаю.",
-  "tone": "с интересом"
+  "text": "Hello? I'm not hearing any steps. Stomp a little.",
+  "direction": "Leaning in to listen on 'Hello?'. Curious, not annoyed. 'Stomp a little' is playful encouragement."
  },
  {
-  "id": "pace-2",
+  "id": "paced-1",
   "tag": "paced",
-  "text": "Шаг есть. Осталось добавить ему направление.",
-  "tone": "одобрительно, сухо"
+  "text": "There it is. Yeah, I can work with that.",
+  "direction": "Pleased, nodding along to the beat. Relaxed, low, unhurried."
  },
  {
   "id": "squat-1",
   "tag": "squat",
-  "text": "Что включаем? Приседай, пока не понравится.",
-  "tone": "бодро, с вызовом"
+  "text": "Okay, music. Squat to change the song. No, really.",
+  "direction": "Businesslike start, plain middle. She sees the doubt and laughs a little on 'No, really'."
  },
  {
-  "id": "squat-2",
+  "id": "squatted-1",
   "tag": "squatted",
-  "text": "Вкус есть. Я готовилась к худшему.",
-  "tone": "облегчённо"
+  "text": "Ooh. Good pick.",
+  "direction": "Real, quiet delight. 'Ooh' slides down. Short, don't sell it."
  },
  {
   "id": "turn-1",
   "tag": "turn",
-  "text": "Теперь медленно повернись. Хочу видеть весь масштаб уюта.",
-  "tone": "как режиссёр на площадке"
+  "text": "Now turn around. Slowly. I wanna see the place.",
+  "direction": "Curious, nosy friend on a video call. Slow down on 'Slowly', then lighter."
  },
  {
-  "id": "turn-2",
+  "id": "turned-1",
   "tag": "turned",
-  "text": "Осмотрелись. Выход я заметила. А ты?",
-  "tone": "невинно"
+  "text": "Okay, seen it. Now... where's the door?",
+  "direction": "Quick 'seen it', a beat, then innocent, as if the question just came to her."
+ },
+ {
+  "id": "bed-1",
+  "tag": "bed",
+  "text": "Nope. Don't look at the bed. Look at me.",
+  "direction": "Fast 'Nope', like stopping a kid at a cookie jar. Softens into a smile on 'Look at me'."
+ },
+ {
+  "id": "bed-2",
+  "tag": "bed",
+  "text": "Oh, that bed looks really comfy. Which is... kind of the problem.",
+  "direction": "Starts sincerely tempted, almost sleepy. Catches herself at the pause, dry at the end."
+ },
+ {
+  "id": "sofa-1",
+  "tag": "sofa",
+  "text": "That couch is gonna say 'five more minutes.' Don't fall for it.",
+  "direction": "Low warning between friends. A mock-sweet voice for 'five more minutes'."
+ },
+ {
+  "id": "sofa-2",
+  "tag": "sofa",
+  "text": "Ohh, nice couch. No! No. Shoes.",
+  "direction": "Melts on 'nice couch', snaps out of it on the first 'No!', then talks herself down. 'Shoes' is flat and determined."
+ },
+ {
+  "id": "desk-1",
+  "tag": "desk",
+  "text": "Is that a desk? Nah. We're not doing desk stuff right now.",
+  "direction": "Squinting question, breezy 'Nah'. Casual throughout, like waving something away."
+ },
+ {
+  "id": "desk-2",
+  "tag": "desk",
+  "text": "Whatever's on that desk, it'll keep. Promise.",
+  "direction": "Warm and reassuring, slower. 'Promise' is quiet and quick."
+ },
+ {
+  "id": "laptop-1",
+  "tag": "laptop",
+  "text": "Close the laptop. Just... close it. There you go.",
+  "direction": "Gentle, like talking someone away from a ledge, half joking. Proud on 'There you go'."
+ },
+ {
+  "id": "laptop-2",
+  "tag": "laptop",
+  "text": "Wait, are you answering emails? While I'm talking?",
+  "direction": "Sudden suspicion, voice climbs. Mock-offended, holding back a laugh on the second question."
+ },
+ {
+  "id": "screen-1",
+  "tag": "screen",
+  "text": "Big screen. Let me guess... one more episode?",
+  "direction": "Knowing, teasing. Draws out 'Let me guess'. She has heard this before."
+ },
+ {
+  "id": "screen-2",
+  "tag": "screen",
+  "text": "Pause it. It'll be right there when you get back.",
+  "direction": "Light and practical. Quick command, then easygoing."
+ },
+ {
+  "id": "cup-1",
+  "tag": "cup",
+  "text": "Is that coffee? Okay. One sip, then we go.",
+  "direction": "Interested, then making a deal. 'One sip' is firm but kind."
+ },
+ {
+  "id": "cup-2",
+  "tag": "cup",
+  "text": "Take a sip. I'll wait. ...Okay, done waiting.",
+  "direction": "Patient and sweet at first. Leave a full second of silence, then brisk and cheerful."
+ },
+ {
+  "id": "food-1",
+  "tag": "food",
+  "text": "Ooh, what is that? No, tell me later. Outside.",
+  "direction": "Genuinely distracted, then cuts herself off. 'Outside' is a playful order."
+ },
+ {
+  "id": "food-2",
+  "tag": "food",
+  "text": "Mmm, snacks. Leave me some. We'll be right back.",
+  "direction": "Dreamy 'Mmm'. Speaks to the snacks on the last sentence, very quick and friendly."
+ },
+ {
+  "id": "plant-1",
+  "tag": "plant",
+  "text": "Aw, you have a plant! Hi, plant.",
+  "direction": "Surprised and charmed. 'Hi, plant' is tiny and soft, only for the plant."
+ },
+ {
+  "id": "plant-2",
+  "tag": "plant",
+  "text": "When did you last water that? ...Yeah. After the run.",
+  "direction": "Casual question, a pause where the answer should be, then an understanding, drawn-out 'Yeah'."
+ },
+ {
+  "id": "cat-1",
+  "tag": "cat",
+  "text": "Oh my god, a cat. Okay, I'm... I'm gonna need a second.",
+  "direction": "Instantly loses all focus. Whispery and overwhelmed, then trying to pull it together.",
+  "audition": true
+ },
+ {
+  "id": "cat-2",
+  "tag": "cat",
+  "text": "Is the cat judging us? The cat's totally judging us.",
+  "direction": "Lowered voice, as if the cat could hear. Second sentence is a delighted conclusion."
+ },
+ {
+  "id": "dog-1",
+  "tag": "dog",
+  "text": "Dog! Hi! Hi, buddy! Can he come? Please?",
+  "direction": "Pure excitement, words tumble out, higher pitch. 'Please?' is begging, like a kid."
+ },
+ {
+  "id": "dog-2",
+  "tag": "dog",
+  "text": "See that face? That's a yes. The dog says yes.",
+  "direction": "Building a case, smug. Each sentence more certain, a grin at the end."
+ },
+ {
+  "id": "clothes-1",
+  "tag": "clothes",
+  "text": "Oh. Wow. That's, um... that's a lot of laundry.",
+  "direction": "Stunned, trying hard to be polite. Long pause after 'um'. The end comes out quieter, close to a laugh.",
+  "audition": true
+ },
+ {
+  "id": "clothes-2",
+  "tag": "clothes",
+  "text": "Just grab whatever's on top. Nobody's checking.",
+  "direction": "Shrugging, fast, helpful. A little secretive on 'Nobody's checking'."
+ },
+ {
+  "id": "shoes-1",
+  "tag": "shoes",
+  "text": "Shoes! Yes! Put those on.",
+  "direction": "Thrilled, like spotting the lost car keys. Rapid."
+ },
+ {
+  "id": "shoes-2",
+  "tag": "shoes",
+  "text": "Okay, I can see your shoes. So... no more excuses.",
+  "direction": "Slow, sly build-up. She has won the argument and she's enjoying it."
+ },
+ {
+  "id": "window-1",
+  "tag": "window",
+  "text": "Hey, look out the window. See all that? That's where we're going.",
+  "direction": "Quiet and a bit excited, pointing. Warm wonder on 'all that'."
+ },
+ {
+  "id": "window-2",
+  "tag": "window",
+  "text": "Is it raining? I can't really tell. Let's go find out.",
+  "direction": "Thinking out loud, squinting. Then sudden bright idea."
+ },
+ {
+  "id": "door-1",
+  "tag": "door",
+  "text": "Door! That's the one. Go, go, go.",
+  "direction": "Spotted it. Urgent whisper on 'Go, go, go', like a getaway driver."
+ },
+ {
+  "id": "door-2",
+  "tag": "door",
+  "text": "So that's the door. You just, uh... push it. Or pull it.",
+  "direction": "Deadpan helpful, as if explaining a gadget she's not sure about. Doubt on 'Or pull it'."
+ },
+ {
+  "id": "mirror-1",
+  "tag": "mirror",
+  "text": "Hi, me! Oh. Wait. That's just a phone.",
+  "direction": "Happy wave, then slow realization. 'Just a phone' is small and slightly let down, funny, not sad."
+ },
+ {
+  "id": "mirror-2",
+  "tag": "mirror",
+  "text": "Mirror check? Fine. Two seconds. One... okay, let's go.",
+  "direction": "Indulgent sigh on 'Fine'. Counts too fast, cheating, and moves on."
+ },
+ {
+  "id": "books-1",
+  "tag": "books",
+  "text": "Have you read all of these? Be honest.",
+  "direction": "Impressed at first, then narrowing her eyes. 'Be honest' is a teasing nudge."
+ },
+ {
+  "id": "books-2",
+  "tag": "books",
+  "text": "Ooh, books. No, no, don't open one. We'll lose you.",
+  "direction": "Drawn in, then quick alarm. Last sentence fond."
+ },
+ {
+  "id": "mess-1",
+  "tag": "mess",
+  "text": "Okay, so... we're not gonna talk about that pile.",
+  "direction": "Careful, diplomatic, clearly dying to talk about it. Slight laugh under 'that pile'."
+ },
+ {
+  "id": "mess-2",
+  "tag": "mess",
+  "text": "You could clean that up. Or... we could leave. I vote leave.",
+  "direction": "Fair-minded first half, long tempting 'Or'. 'I vote leave' is instant."
+ },
+ {
+  "id": "empty-1",
+  "tag": "empty",
+  "text": "Huh. That's a wall. It's a... it's a good wall.",
+  "direction": "Nothing to work with and doing her best. Awkward, kind, fading out."
+ },
+ {
+  "id": "empty-2",
+  "tag": "empty",
+  "text": "There's, like, nothing here. Did you just move in?",
+  "direction": "Puzzled, looking left and right. Sincere curiosity in the question."
+ },
+ {
+  "id": "dark-1",
+  "tag": "dark",
+  "text": "Um. Why's it so dark? Am I in your pocket?",
+  "direction": "Slightly worried whisper, then it dawns on her and she's amused."
+ },
+ {
+  "id": "dark-2",
+  "tag": "dark",
+  "text": "Hello? I can't see a thing.",
+  "direction": "Calling into a cave. Drawn-out 'Hello?', then plain."
  },
  {
   "id": "home-1",
   "tag": "home",
-  "text": "Всё ещё дома? Я никуда не тороплюсь. Улица тоже.",
-  "tone": "терпеливо, первая ступень"
+  "text": "You're still inside, aren't you.",
+  "direction": "Not a question. Flat, affectionate, one raised eyebrow."
  },
  {
   "id": "home-2",
   "tag": "home",
-  "text": "Мы здесь так долго, что я начинаю различать пыль.",
-  "tone": "скучающе, вторая ступень"
+  "text": "Shoes on yet? ...No? Okay. No rush. I mean... a little rush.",
+  "direction": "Cheerful check-in, a wait, too-calm 'No rush'. Can't hold it and admits the truth, faster."
  },
  {
   "id": "home-3",
   "tag": "home",
-  "text": "Я выучила эту комнату наизусть. Спроси про потолок.",
-  "tone": "с гордой усталостью, третья ступень"
+  "text": "Okay, what is it? Is it the keys? Did you lose the keys?",
+  "direction": "Concerned friend turning detective. Speeds up with each question."
  },
  {
   "id": "home-4",
   "tag": "home",
-  "text": "Хорошо. Неси табурет, будем жить здесь вдвоём.",
-  "tone": "смиренно, четвёртая ступень"
+  "text": "Oh, come on! I've been staring at this room forever.",
+  "direction": "Properly fed up, but fond. Big groan on 'come on', 'forever' stretched out and whiny.",
+  "audition": true
  },
  {
   "id": "home-5",
   "tag": "home",
-  "text": "Последняя попытка. Дверь. Ручка. Вниз. Дальше я сама.",
-  "tone": "чеканно, как диспетчер, пятая ступень"
+  "text": "Fine. I live here now. Which shelf is mine?",
+  "direction": "Total surrender on 'Fine', with a sigh. Then oddly cheerful, already moving in."
  },
  {
   "id": "any-1",
   "tag": "any",
-  "text": "Комнату не вижу, но уверена: стены на месте. И ты тоже.",
-  "tone": "проницательно"
+  "text": "Soo... we going?",
+  "direction": "Stretched 'Soo', innocent, rising. Two seconds, nothing more.",
+  "audition": true
  },
  {
   "id": "any-2",
   "tag": "any",
-  "text": "До двери метра три. Люди покоряли и не такое.",
-  "tone": "торжественно, как диктор"
+  "text": "Keys? Phone? Oh, right. I'm on the phone.",
+  "direction": "Running a checklist, then catches her own silliness and laughs."
  },
  {
   "id": "any-3",
   "tag": "any",
-  "text": "Обувайся спокойно. Шнурки суеты не любят.",
-  "tone": "медленно, ласково"
+  "text": "Take your time with the laces. I'm just gonna... hum.",
+  "direction": "Easy and patient. After the pause 'hum' is almost sung."
  },
  {
   "id": "any-4",
   "tag": "any",
-  "text": "Ключи, телефон, и можно красиво исчезнуть.",
-  "tone": "легко, заговорщицки"
+  "text": "Oh, this is gonna be fun.",
+  "direction": "To herself, quiet, really looking forward to it. Smile audible."
+ },
+ {
+  "id": "any-5",
+  "tag": "any",
+  "text": "Quick question. Stairs or elevator? ...Say stairs.",
+  "direction": "Game-show quick, a tiny wait, then a pleading whisper."
  },
  {
   "id": "any-6",
   "tag": "any",
-  "text": "Лестница вниз считается разминкой. Я никому не скажу.",
-  "tone": "шёпотом"
+  "text": "I had a whole speech ready. But, you know... just go.",
+  "direction": "Mock-grand start, drops it with a breath. 'Just go' is warm and simple."
  },
  {
   "id": "street-1",
   "tag": "street",
-  "text": "О, небо. Неплохая работа. Дальше поведёт музыка.",
-  "tone": "впечатлённо, потом уступая место"
+  "text": "We're out! Oh, this is great. Okay, I'll shut up now. Go!",
+  "direction": "Burst of joy, takes a breath of it, hurries through the third sentence. 'Go!' is a happy shove.",
+  "audition": true
  },
  {
   "id": "street-2",
   "tag": "street",
-  "text": "Вот мы и снаружи. Я замолкаю, музыка вступает.",
-  "tone": "тепло, на прощание"
+  "text": "Hi, outside. Missed you. Okay... hit it.",
+  "direction": "Soft and content at first, slow. After the pause, cool and low, like cueing a band."
  },
  {
   "id": "street-3",
   "tag": "street",
-  "text": "Потолок здесь заметно выше. Музыка, твой выход.",
-  "tone": "восхищённо, как конферансье"
+  "text": "There you go! See? Easy. Have fun out there.",
+  "direction": "Proud and laughing. Winds down to a warm, sincere goodbye."
  }
 ]

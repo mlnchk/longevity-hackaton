@@ -9,15 +9,28 @@ func remarks() throws -> [Remark] {
 }
 @Test func samanthaTalksAboutWhatSheSeesAndNeverRepeatsHerself() throws {
     var b = Banter(try remarks(), seed: 3), said: [Remark] = []
-    for i in 0..<200 { if let r = b.next(seen: i % 3 == 0 ? ["cat", "bed"] : ["bed", "window"], waiting: Double(i) * 8) { said.append(r) } }
+    for i in 0..<200 { b.notice(i % 3 == 0 ? ["cat", "bed"] : ["bed", "window"]); if let r = b.next(waiting: Double(i) * 8) { said.append(r) } }
     #expect(Set(said.map(\.id)).count == said.count); #expect(said.first?.tag == "cat")
-    // Один предмет дважды подряд не обсуждаем.
-    for (a, b) in zip(said, said.dropFirst()) { #expect(a.tag != b.tag || a.tag == "any") }
+    // Один предмет дважды подряд не обсуждаем. «Ты ещё дома?» звучит и тогда, когда остальные реплики кончились.
+    for (a, b) in zip(said, said.dropFirst()) { #expect(a.tag != b.tag || a.tag == "any" || a.tag == "home") }
     #expect(said.filter { $0.tag == "home" }.map(\.id) == (1...5).map { "home-\($0)" })
     #expect(said.allSatisfy { ["cat", "bed", "window", "any", "home"].contains($0.tag) })
 }
+@Test func atTheDoorSheRemembersTheRoomSheJustSaw() throws {
+    var b = Banter(try remarks(), seed: 5); b.notice(["sofa", "plant"]); b.notice(["cat"])
+    // Телефон опустили, в кадре пол.
+    b.notice([]); let said = (0..<3).compactMap { _ in b.next(waiting: 0)?.tag }
+    #expect(said.first == "cat"); #expect(Set(said) == ["cat", "sofa", "plant"])
+    // Через пару минут та комната уже не к месту.
+    var late = Banter(try remarks(), seed: 5); late.notice(["sofa"]); for _ in 0..<30 { late.notice([]) }
+    #expect(late.next(waiting: 0)?.tag == "any")
+}
+@Test func withPeopleInFrameSheLeavesTheRoomAlone() throws {
+    var b = Banter(try remarks(), seed: 2); b.notice(["cat", "clothes"]); b.notice(["clothes"], people: true)
+    #expect((0..<4).compactMap { _ in b.next(waiting: 0) }.allSatisfy { $0.tag == "any" })
+}
 @Test func withoutCameraSheStillHasSomethingToSay() throws {
-    var b = Banter(try remarks(), seed: 1); let said = (0..<8).compactMap { b.next(seen: [], waiting: Double($0) * 10) }
+    var b = Banter(try remarks(), seed: 1); let said = (0..<8).compactMap { b.next(waiting: Double($0) * 10) }
     #expect(said.count >= 6); #expect(said.allSatisfy { $0.tag == "any" || $0.tag == "home" })
 }
 @Test func everyThingAndEveryMomentHasALine() throws {

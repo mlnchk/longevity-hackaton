@@ -19,22 +19,21 @@ struct RingLook {
         return peak >= 1 ? pow(h, peak) : 1 - pow(1 - h, 1 / peak)
     }
 }
-extension Taste {
-    var look: RingLook {
+extension Genre {
+    var ringLook: RingLook {
         switch self {
         // Скрученный жгут из широких складок.
         case .funk: RingLook(folds: 7, depth: 0.62, peak: 0.6, thick: 0.25, slant: 0.42, drift: 0.35, strand: 1.3, groove: [0.62, 0.16, 0], main: [1, 0.58, 0.02], edge: [1, 0.96, 0.72])
         // Пузыри: круглые глянцевые дольки.
         case .hyperpop: RingLook(folds: 9, depth: 0.62, peak: 0.36, thick: 0.29, slant: 0, drift: 0.9, strand: 1.35, groove: [0.66, 0.04, 0.36], main: [1, 0.31, 0.66], edge: [1, 0.89, 0.945])
         // Шипы.
-        case .rock: RingLook(folds: 11, depth: 0.84, peak: 2.2, thick: 0.36, slant: -0.24, drift: 0.12, strand: 1.2, groove: [0.48, 0.03, 0], main: [0.96, 0.19, 0.11], edge: [1, 0.85, 0.79])
+        case .industrialRock: RingLook(folds: 11, depth: 0.84, peak: 2.2, thick: 0.36, slant: -0.24, drift: 0.12, strand: 1.2, groove: [0.48, 0.03, 0], main: [0.96, 0.19, 0.11], edge: [1, 0.85, 0.79])
         // Канат из длинных косых прядей.
         case .orchestral: RingLook(folds: 3, depth: 0.55, peak: 1.2, thick: 0.27, slant: 1.5, drift: 0.22, strand: 0.34, groove: [0.04, 0.17, 0.61], main: [0.18, 0.525, 1], edge: [0.87, 0.945, 1])
         // Протектор: частые крупные зубцы, катится быстрее всех.
-        case .garage: RingLook(folds: 20, depth: 0.4, peak: 0.5, thick: 0.27, slant: 0.2, drift: 2.4, strand: 1.3, groove: [0.25, 0.35, 0], main: [0.705, 0.9, 0.12], edge: [0.97, 1, 0.82])
+        case .garageRock: RingLook(folds: 20, depth: 0.4, peak: 0.5, thick: 0.27, slant: 0.2, drift: 2.4, strand: 1.3, groove: [0.25, 0.35, 0], main: [0.705, 0.9, 0.12], edge: [0.97, 1, 0.82])
         }
     }
-    var color: Color { let c = look.main; return Color(red: c.x, green: c.y, blue: c.z) }
 }
 
 /// Величина на пружине: новую цель принимает на ходу, без рывка.
@@ -51,11 +50,11 @@ struct Spring {
 /// Живое состояние кольца. Экран читает его каждый кадр, поэтому SwiftUI за ним не следит.
 @MainActor final class RingMotion {
     var pulse = Spring(0, response: 0.32, damping: 0.55), squash = Spring(0, response: 0.16), lit = Spring(1, response: 0.3), body = Spring(0, response: 0.5), radar = Spring(0, response: 0.6)
-    private var mix = [Spring](repeating: Spring(0, response: 0.42), count: Taste.allCases.count + 1), last = 0.0, tornAt = -10.0
+    private var mix = [Spring](repeating: Spring(0, response: 0.42), count: Genre.allCases.count + 1), last = 0.0, tornAt = -10.0
     private(set) var time = 0.0
     /// Яркость ещё не горящей части. На выборе жанра цвет должен быть виден сразу.
     var dim = 0.1
-    var taste: Taste? { didSet { for i in mix.indices { mix[i].goal = i == (taste.map { Taste.allCases.firstIndex(of: $0)! + 1 } ?? 0) ? 1 : 0 } } }
+    var taste: Genre? { didSet { for i in mix.indices { mix[i].goal = i == (taste.map { Genre.allCases.firstIndex(of: $0)! + 1 } ?? 0) ? 1 : 0 } } }
     init() { mix[0] = Spring(1, response: 0.42) }
 
     func step() { pulse.velocity += 7 }
@@ -68,7 +67,7 @@ struct Spring {
         pulse.advance(dt); squash.advance(dt); lit.advance(dt); body.advance(dt); radar.advance(dt); for i in mix.indices { mix[i].advance(dt) }
     }
     var looks: [(RingLook, Double)] {
-        let all = [RingLook.plain] + Taste.allCases.map(\.look), w = mix.map { max(0, $0.value) }, sum = max(0.001, w.reduce(0, +))
+        let all = [RingLook.plain] + Genre.allCases.map(\.ringLook), w = mix.map { max(0, $0.value) }, sum = max(0.001, w.reduce(0, +))
         return zip(all, w).compactMap { $1 / sum > 0.01 ? ($0, $1 / sum) : nil }
     }
 }

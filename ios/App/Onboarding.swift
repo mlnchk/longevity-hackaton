@@ -6,25 +6,32 @@ import Observation
 import simd
 import SwiftUI
 
-/// Музыка на выбор. К жанрам дорог подключится отдельно.
-enum Taste: String, Codable, CaseIterable, Identifiable {
-    case funk, hyperpop, rock, orchestral, garage
-    var id: String { rawValue }
-    var title: String { switch self { case .funk: "Funk"; case .hyperpop: "Hyperpop"; case .rock: "Industrial rock"; case .orchestral: "Orchestral"; case .garage: "Garage rock" } }
-    /// Удары в минуту в куске `<жанр>.m4a`.
-    var bpm: Double { switch self { case .funk, .rock: 160; case .hyperpop: 150; case .orchestral: 156; case .garage: 149.84 } }
+extension Genre {
+    /// Кусок жанра для онбординга, `Resources/onboarding/<clip>.m4a`, и его удары в минуту.
+    var clip: String { switch self { case .funk: "funk"; case .hyperpop: "hyperpop"; case .industrialRock: "rock"; case .orchestral: "orchestral"; case .garageRock: "garage" } }
+    var clipBPM: Double { switch self { case .funk, .industrialRock: 160; case .hyperpop: 150; case .orchestral: 156; case .garageRock: 149.84 } }
+
+    /// Выбранный жанр, один на всё приложение: приседы, главный экран и бег меняют его через `RunModel.choose(genre:)`.
+    /// `nil`, пока не выбирали.
+    static var favorite: Genre? {
+        get {
+            let d = UserDefaults.standard
+            if d.object(forKey: "genre") != nil { return Genre(rawValue: d.integer(forKey: "genre")) }
+            // Выбор из прежней версии лежал словом рядом с шагом.
+            let old = d.data(forKey: "tuning").flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["taste"] as? String
+            return old.flatMap { o in allCases.first { $0.clip == o } }
+        }
+        set { UserDefaults.standard.set(newValue?.rawValue, forKey: "genre") }
+    }
 }
 
 /// Что онбординг узнал о человеке. Пропущенное остаётся пустым.
 struct Tuning: Codable, Equatable {
     /// Шагов в минуту на месте.
     var cadence: Double?
-    var taste: Taste?
     /// Ошибка компаса в градусах после поворота.
     var compass: Double?
 
-    /// Любимый жанр для режима «Движение»: funk, hyperpop, rock, orchestral, garage. `nil`, если шаг пропустили.
-    static var favorite: Taste? { saved.taste }
     static var saved: Tuning {
         get { UserDefaults.standard.data(forKey: "tuning").flatMap { try? JSONDecoder().decode(Tuning.self, from: $0) } ?? Tuning() }
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "tuning") }
@@ -46,7 +53,7 @@ struct Tuning: Codable, Equatable {
     private(set) var step = Step.pace
     private(set) var stage = Stage.ready
     private(set) var cadence = 0
-    private(set) var taste: Taste?
+    private(set) var taste: Genre?
     /// Давно ничего не слышно: пора подсказать путь без движения.
     private(set) var stuck = false
     /// Первые ворота: метры и сторона относительно взгляда.
@@ -188,7 +195,7 @@ struct Tuning: Codable, Equatable {
     func skip() { diary.note("skip"); switch step { case .pace: sound.start(); listen(); enter(.taste); case .taste: enter(.around); case .around, .out: enter(.out) } }
     private func finishStep(after s: Double) {
         stage = .done; samantha.say(step == .pace ? "paced" : step == .taste ? "squatted" : "turned"); stuck = false; motion.lit.goal = 1; motion.squash.goal = 0; motion.tear(); UINotificationFeedbackGenerator().notificationOccurred(.success)
-        diary.note("done \(step) cadence \(tuning.cadence ?? 0) taste \(tuning.taste?.rawValue ?? "-") compass \(compassError ?? -1)"); diary.save()
+        diary.note("done \(step) cadence \(tuning.cadence ?? 0) genre \(taste?.clip ?? "-") compass \(compassError ?? -1)"); diary.save()
         // С VoiceOver листает только человек: ему нужно время дослушать.
         guard !Self.holding, !UIAccessibility.isVoiceOverRunning else { return }
         later = Task {
@@ -213,7 +220,8 @@ struct Tuning: Codable, Equatable {
         guard !closed else { return }
         samantha.leave(); compass?.stopUpdatingLocation(); later?.cancel(); timer?.invalidate(); timer = nil; sensors?.stopDeviceMotionUpdates(); sensors = nil; pedometer?.stopUpdates(); pedometer = nil; compass?.stopUpdatingHeading(); compass = nil
         sound.stop(); diary.save(); UIApplication.shared.isIdleTimerDisabled = false
-        var all = Tuning.saved; all.cadence = tuning.cadence ?? all.cadence; all.taste = tuning.taste ?? all.taste; all.compass = tuning.compass ?? all.compass
+        if Genre.favorite != nil { Genre.favorite = Genre.favorite }
+        var all = Tuning.saved; all.cadence = tuning.cadence ?? all.cadence; all.compass = tuning.compass ?? all.compass
         Tuning.saved = all; all.apply(); UserDefaults.standard.set(true, forKey: Self.done)
         closed = true
         guard running else { return }
@@ -248,15 +256,15 @@ struct Tuning: Codable, Equatable {
         if step == .pace, stage == .live, steps.count < 4, n > 8, let c, c > 60 { cadence = Int(c); tuning.cadence = c; sound.cadence = c; sound.play("beat"); finishStep(after: 2.8) }
     }
     private func next() {
-        let all = Taste.allCases; pick(taste.map { all[(all.firstIndex(of: $0)! + 1) % all.count] } ?? all[0])
+        let all = Genre.allCases; pick(taste.map { all[(all.firstIndex(of: $0)! + 1) % all.count] } ?? all[0])
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
-    func pick(_ t: Taste) {
+    func pick(_ t: Genre) {
         guard step == .taste, stage == .live else { return }
-        heard(); taste = t; motion.taste = t; motion.step(); motion.body.goal = 1; chosenAt = CACurrentMediaTime(); motion.lit = Spring(0, response: 0.12); sound.play(t.rawValue)
+        heard(); taste = t; motion.taste = t; motion.step(); motion.body.goal = 1; chosenAt = CACurrentMediaTime(); motion.lit = Spring(0, response: 0.12); sound.play(t.clip)
         AccessibilityNotification.Announcement(t.title).post()
     }
-    private func take(_ t: Taste) { tuning.taste = t; finishStep(after: 1.9) }
+    private func take(_ t: Genre) { game.choose(genre: t); finishStep(after: 1.9) }
 
     /// Касание кольца вместо движения.
     func tapRing() {
@@ -268,7 +276,7 @@ struct Tuning: Codable, Equatable {
 
     // MARK: вокруг
 
-    private func look() { game.boot(); samantha.say("turn"); samantha.look(); turn = TurnMeter(); clicks = 0; motion.radar.goal = 1; sound.start(); sound.play(taste?.rawValue ?? "beat"); sound.clear(0.12) }
+    private func look() { game.boot(); samantha.say("turn"); samantha.look(); turn = TurnMeter(); clicks = 0; motion.radar.goal = 1; sound.start(); sound.play(taste?.clip ?? "beat"); sound.clear(0.12) }
     /// Направление телефона на карте: плавное от гироскопа, верное от компаса.
     private var facing: Double { turn.angle + (north ?? .pi / 2) }
     var around: Around? {

@@ -76,7 +76,7 @@ struct OnboardingView: View {
             .accessibilityAction { o.step == .around ? o.dragRing(by: .pi / 2) : o.tapRing() }
             .accessibilityHidden(o.step == .out)
     }
-    private var ringLabel: String { switch o.step { case .pace: "Кольцо. Коснись вместо шага"; case .taste: "Кольцо. Коснись вместо приседа"; case .around: "Кольцо. Коснись, чтобы повернуться"; case .out: "" } }
+    private var ringLabel: String { switch o.step { case .pace: "Ring. Tap instead of a step"; case .taste: "Ring. Tap instead of a squat"; case .around: "Ring. Tap to turn"; case .out: "" } }
     /// В кольце то, что делать, а как только пошло - что вышло.
     @ViewBuilder private var center: some View {
         Group {
@@ -125,13 +125,13 @@ struct OnboardingView: View {
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity).id(textID).transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: calm ? 0 : 10)), removal: .opacity.animation(.easeOut(duration: 0.1))))
     }
     /// Живые метры и сторона меняются на месте, остальное сменяется целиком.
-    private var textID: String { "\(o.step)\(o.stage)\(o.taste?.rawValue ?? "")" }
+    private var textID: String { "\(o.step)\(o.stage)\(o.taste?.clip ?? "")" }
     private var titleColor: Color { o.step == .taste ? o.taste?.color ?? .white : .white }
 
     @ViewBuilder private var chips: some View {
         if o.step == .taste, o.stage == .live {
             Flow(gap: 8) {
-                ForEach(Taste.allCases) { t in
+                ForEach(Genre.allCases, id: \.self) { t in
                     let on = o.taste == t
                     Button { o.pick(t) } label: {
                         HStack(spacing: 8) { Circle().fill(on ? .black : t.color).frame(width: 10, height: 10); Text(t.title).font(.body.weight(.bold)) }
