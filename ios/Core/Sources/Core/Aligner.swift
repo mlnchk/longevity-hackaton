@@ -25,7 +25,10 @@ public struct Aligner: Sendable {
     public mutating func moved(to ar: P2, dt: Double) {
         if let l = lastAR {
             let d = simd_distance(ar, l)
-            if d > 3 { samples = []; ready = false } else { travelled += d }
+            if d > 3 {
+                // Место на карте остаётся прежним, ворота не пропадают, следующие точки GPS всё уточнят.
+                let keep = toMap(l); samples = []; goalAngle = angle; shift = keep - Self.rot(ar, angle); goalShift = shift
+            } else { travelled += d }
         }
         lastAR = ar
         guard ready else { return }
@@ -36,9 +39,15 @@ public struct Aligner: Sendable {
         shift = here + (target - here) * k - Self.rot(ar, angle)
     }
 
+    /// Первое грубое совмещение: бегун стоит в `map`, поворот берём с компаса ARKit.
+    public mutating func seed(at map: P2) {
+        guard !ready, let ar = lastAR else { return }
+        goalShift = map - Self.rot(ar, goalAngle); angle = goalAngle; shift = goalShift; ready = true
+    }
+
     /// Точка GPS в метрах карты.
     public mutating func fix(_ gps: P2, accuracy: Double, course: Double?, network: PathNetwork?) {
-        guard let ar = lastAR, accuracy < 30 else { return }
+        guard let ar = lastAR, accuracy < 65 else { return }
         var q = gps
         // Дорожку выбираем по уже сглаженной позиции: одиночный выброс GPS не перекинет на соседнюю.
         let guess = ready ? gps * 0.4 + (Self.rot(ar, goalAngle) + goalShift) * 0.6 : gps

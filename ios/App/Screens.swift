@@ -52,7 +52,7 @@ struct HomeView: View {
                     Legend()
                     Text(status).font(.system(size: 17, weight: .medium)).fixedSize(horizontal: false, vertical: true)
                     if let fix { Button(fix) { m.retry() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white)) }
-                    Toggle(isOn: $m.testLayout) { Text("Тестовая раскладка").font(.system(size: 17, weight: .semibold)); Text("Все жанры и редкие ноты в двух минутах пешком").font(.system(size: 14)).foregroundStyle(.white.opacity(0.75)) }.tint(sun)
+                    Toggle(isOn: $m.testLayout) { Text("Тестовая раскладка").font(.system(size: 17, weight: .semibold)); Text("Все жанры и редкие ворота в двух минутах пешком").font(.system(size: 14)).foregroundStyle(.white.opacity(0.75)) }.tint(sun)
                     Button("Побежали") { m.start() }.buttonStyle(Big(fill: sun))
                     Button("Симуляция: кампус CMU") { m.startDemo() }.font(.system(size: 16, weight: .semibold)).foregroundStyle(.white.opacity(0.85)).frame(maxWidth: .infinity, minHeight: 40)
                 }
@@ -64,15 +64,15 @@ struct HomeView: View {
     }
     /// Что происходит прямо сейчас. Бежать можно в любом случае.
     private var status: String {
-        let ahead = "Беги куда хочешь: ноты появятся впереди."
+        let ahead = "Беги куда хочешь: ворота появятся впереди."
         return switch m.status {
-        case .locating: "Ищу GPS" + (m.accuracy.map { ", пока с точностью \(Int($0)) м" } ?? "") + ". Можно уже бежать: ноты появятся впереди."
+        case .locating: "Ищу GPS" + (m.accuracy.map { ", пока с точностью \(Int($0)) м" } ?? "") + ". Можно уже бежать: ворота появятся впереди."
         case .imprecise: "Выключена «Точная геопозиция», дорожки не найти. \(ahead)"
         case .denied: "Нет доступа к геопозиции, считаю по шагам. \(ahead)"
         case .loading: "Загружаю дорожки рядом. Можно уже бежать."
         case .noPaths: "На карте здесь нет дорожек. \(ahead)"
         case .offline: "Дорожки не загрузились: сервер карт не отвечает. Пробую снова каждые 15 секунд. \(ahead)"
-        case .ready: "Собирай ноты: каждая ступень зазвучит в жанре дорожки, где ты её открыл."
+        case .ready: "Пробегай сквозь ворота: в каждых инструмент в жанре своей дорожки."
         }
     }
     private var fix: String? { switch m.status { case .imprecise, .denied: "Открыть Настройки"; case .offline: "Загрузить дорожки сейчас"; default: nil } }
@@ -99,13 +99,13 @@ struct TargetCard: View {
             }.foregroundStyle(.white).padding(.leading, 14).padding(.vertical, 12).background(night, in: .rect(cornerRadius: 24))
         }
     }
-    private func icon(_ t: RunModel.Target) -> String { switch t.pickup.kind { case .note: "music.note"; case .record: "opticaldisc.fill"; case .rare(let s): s.icon } }
-    private func tint(_ t: RunModel.Target) -> Color { if case .rare = t.pickup.kind { rareTint } else { t.pickup.genre.color } }
-    private func title(_ t: RunModel.Target) -> String { switch t.pickup.kind { case .note: "Нота, \(t.pickup.genre.title)"; case .record: "Пластинка, \(t.pickup.genre.title)"; case .rare(let s): "Редкая нота: \(s.name.lowercased())" } }
+    private func icon(_ t: RunModel.Target) -> String { if case .rare(let s) = t.gate.kind { s.icon } else { t.gate.instrument.icon } }
+    private func tint(_ t: RunModel.Target) -> Color { t.gate.isRare ? rareTint : t.gate.genre.color }
+    private func title(_ t: RunModel.Target) -> String { if case .rare(let s) = t.gate.kind { "Редкие ворота: \(s.name.lowercased())" } else { "\(t.gate.instrument.name), \(t.gate.genre.title)" } }
     private func gives(_ t: RunModel.Target) -> String {
-        if let r = m.targetRare { return "Новый голос до конца пробежки. Исчезнет через \(countdown(r.expires - (m.run?.elapsed ?? 0)))" }
-        let next = Stage.next(m.score).map { ". До «\($0.name)» ещё \($0.left)" } ?? ""
-        return "+\(t.pickup.value * (m.run?.gain ?? 1)) к треку\(next)"
+        if let r = m.targetRare { return "Новый голос до конца пробежки. Исчезнут через \(countdown(r.expires - (m.run?.elapsed ?? 0)))" }
+        guard let n = Stage.next(m.score) else { return "Пробеги насквозь" }
+        return m.run?.test == true || n.left == 1 ? "Пробеги насквозь, и зазвучит «\(n.name)»" : "Пробеги насквозь. До «\(n.name)» ещё \(n.left)"
     }
     private func minutes(_ d: Double) -> String { let s = d / beginnerPace; return s < 60 ? "меньше минуты" : "\(Int((s / 60).rounded())) мин" }
 }
@@ -123,6 +123,7 @@ struct RunView: View {
         @Bindable var m = m
         ZStack {
             if m.camera { WorldView(model: m).ignoresSafeArea() } else { GameMap(mode: .run, camera: map, bottom: panels.bottom + 34, top: panels.top + 62).ignoresSafeArea() }
+            Flash(count: m.flash.count, color: m.flash.genre.color).id(m.flash.count)
             VStack(spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -137,6 +138,7 @@ struct RunView: View {
                     }.buttonStyle(.plain)
                 }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panels.top = $0 }
                 if let t = m.toast { Text(t).font(.wide(21, .heavy)).multilineTextAlignment(.center).padding(.horizontal, 18).padding(.vertical, 12).background(night, in: .rect(cornerRadius: 20)).transition(.scale(scale: 0.9).combined(with: .opacity)) }
+                if let h = m.hint { Label(h, systemImage: "exclamationmark.triangle.fill").font(.system(size: 17, weight: .bold)).foregroundStyle(.black).padding(.horizontal, 16).padding(.vertical, 12).background(sun, in: .rect(cornerRadius: 18)) }
                 Spacer()
                 HStack(alignment: .bottom) {
                     if !m.camera { Credit() }
@@ -160,8 +162,17 @@ struct RunView: View {
         }.foregroundStyle(.white)
     }
     private var next: String {
-        guard let n = Stage.next(m.score) else { return "Собрано \(m.score)" }
+        guard let n = Stage.next(m.score) else { return "Пройдено ворот: \(m.run?.passed.count ?? 0)" }
         return "Ещё \(n.left) до «\(n.name)»"
+    }
+}
+/// Вспышка по краям экрана: ворота пройдены.
+struct Flash: View {
+    let count: Int, color: Color
+    @State private var glow = 1.0
+    var body: some View {
+        RoundedRectangle(cornerRadius: 56).stroke(color, lineWidth: 46).blur(radius: 14).opacity(count == 0 ? 0 : glow).ignoresSafeArea().allowsHitTesting(false)
+            .onAppear { withAnimation(.easeOut(duration: 0.7)) { glow = 0 } }
     }
 }
 struct Meter: View {
@@ -177,7 +188,7 @@ struct Meter: View {
 func km(_ d: Double) -> String { d < 1000 ? "\(Int(d)) м" : String(format: "%.2f км", d / 1000).replacingOccurrences(of: ".", with: ",") }
 func pace(_ v: Double) -> String { guard v > 0.7 else { return "–" }; let s = Int(1000 / v); return String(format: "%d:%02d /км", s / 60, s % 60) }
 
-/// Подсказка, куда бежать, когда ближайшей ноты нет в кадре.
+/// Подсказка, куда бежать, когда ближайших ворот нет в кадре.
 struct Pointer: View {
     @Environment(RunModel.self) private var m
     var body: some View {
@@ -186,7 +197,7 @@ struct Pointer: View {
             let a = m.bearing(to: t.position), d = simd_distance(t.position, m.here)
             if abs(a) > 0.4 || d > 45 {
                 HStack(spacing: 8) { Image(systemName: "arrow.up").rotationEffect(.radians(a)); Text("\(Int(d)) м").monospacedDigit() }
-                    .font(.system(size: 19, weight: .bold)).foregroundStyle(.black).padding(.horizontal, 18).padding(.vertical, 11).background(sun, in: .capsule).accessibilityLabel("Ближайшая нота")
+                    .font(.system(size: 19, weight: .bold)).foregroundStyle(.black).padding(.horizontal, 18).padding(.vertical, 11).background(sun, in: .capsule).accessibilityLabel("Ближайшие ворота")
             }
         }
     }
@@ -218,7 +229,7 @@ struct DoneView: View {
             GameMap(mode: .trail, camera: camera).overlay(alignment: .bottomLeading) { Credit().padding(10) }.clipShape(.rect(cornerRadius: 26))
             Text(Stage.title(m.score)).font(.wide(36, .black))
             Text(m.level == Stage.all.count - 1 ? "Ты разогнал трек до максимума." : "Досюда ты разогнал трек. Впереди ещё \(Stage.all.count - 1 - m.level) из \(Stage.all.count - 1) ступеней.").font(.system(size: 17)).fixedSize(horizontal: false, vertical: true)
-            HStack { stat(km(m.run?.distance ?? 0), "дистанция"); Spacer(); stat(time, "в движении"); Spacer(); stat("\(m.run?.notes ?? 0) + \(m.run?.records ?? 0) + \(m.run?.sounds.count ?? 0)", "ноты, пластинки, редкие") }
+            HStack { stat(km(m.run?.distance ?? 0), "дистанция"); Spacer(); stat(time, "в движении"); Spacer(); stat("\(m.run?.passed.count ?? 0)", "ворот пройдено") }
             TrackBar(score: m.score, beat: m.beat).frame(height: 64)
             Button(m.playingBack ? "Остановить" : "Слушать свой трек") { m.togglePlayback() }.buttonStyle(Big(fill: sun))
             Button("На карту") { m.home() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white))

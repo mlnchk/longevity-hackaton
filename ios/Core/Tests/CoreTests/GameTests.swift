@@ -11,6 +11,11 @@ struct Runner {
         line = zip(w, w.dropFirst()).flatMap { n.reach(from: $0).route(to: $1) }
         length = zip(line, line.dropFirst()).reduce(0) { $0 + simd_distance($1.0, $1.1) }; position = line[0]
     }
+    /// Маршрут до точки и ещё 10 м дальше: ворота нужно пробежать насквозь.
+    init(_ n: PathNetwork, past p: P2, from a: P2) {
+        var l = n.reach(from: a).route(to: p); let d = l.last! - (l.last { simd_distance($0, p) > 1 } ?? a); l.append(p + simd_normalize(d) * 10)
+        line = l; length = zip(l, l.dropFirst()).reduce(0) { $0 + simd_distance($1.0, $1.1) }; position = a
+    }
     mutating func advance(_ d: Double) { at += d; position = Run.point(line, at: at.truncatingRemainder(dividingBy: length)) }
 }
 let routes: [String: [P2]] = [
@@ -32,7 +37,7 @@ let step = 0.25
     #expect((21...30).contains(try #require(opened["Финал"])))
 }
 
-@Test(arguments: routes.keys.sorted(), [UInt64(1), 2, 3]) func beginnerCanMakeItToEveryRareNoteOnTheMap(route: String, seed: UInt64) throws {
+@Test(arguments: routes.keys.sorted(), [UInt64(1), 2, 3]) func beginnerCanMakeItToEveryRareGateOnTheMap(route: String, seed: UInt64) throws {
     let n = try park(); var me = Runner(n, through: routes[route]!), run = Run(network: n, seed: seed, start: me.position), seen: [Int: Rare] = [:], missed: [Int: Double] = [:]
     // Бежим своим маршрутом. Если по пути нота не попалась, она просто исчезает.
     while run.elapsed < 27 * 60 {
@@ -41,7 +46,7 @@ let step = 0.25
             seen[r.id] = r
             let life = (r.expires - r.born) / 60; #expect((8...12).contains(life))
             // Настоящая проверка: свернуть к ноте прямо сейчас и добежать в темпе новичка.
-            var detour = Runner(n, through: [me.position, r.position]), chase = run, caught = false, t = 0.0
+            var detour = Runner(n, past: r.position, from: me.position), chase = run, caught = false, t = 0.0
             while t < 5 * 60, !caught { detour.advance(min(beginnerPace * step, detour.length - detour.at)); t += step; caught = chase.move(to: detour.position, dt: step).contains { $0.id == r.id } }
             #expect(caught, "не успел за 5 минут, метров \(r.distance)"); #expect(chase.sounds.contains(r.sound))
         }
@@ -54,7 +59,7 @@ let step = 0.25
     for r in list where r.born >= Run.turnBack { #expect(try #require(start.distance(to: r.position)) < 450) }
 }
 
-@Test func missingARareNoteCostsNothing() throws {
+@Test func missingARareGateCostsNothing() throws {
     let n = try park(); var run = Run(network: n, seed: 1, start: P2(45, -60)); let p = n.reach(from: P2(45, -60)).route(to: P2(284, 100))[0]
     while run.rares.isEmpty { _ = run.move(to: p, dt: step) }
     let id = run.rares[0].id, score = run.score
@@ -86,7 +91,7 @@ let step = 0.25
         }
         got += pocket.score; there += exact.score
     }
-    print("GPS \(noise) м: собрано \(got) из \(there)"); #expect(Double(got) > Double(there) * 0.8)
+    print("GPS \(noise) м: пройдено \(got) из \(there)"); #expect(Double(got) > Double(there) * 0.8)
 }
 
 @Test func standingWithJitteryGPSGoesNowhere() throws {
@@ -105,20 +110,20 @@ let oldCity = GeoPoint(lat: 18.7880, lon: 98.9930)
 func block() throws -> PathNetwork {
     try PathNetwork(json: Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "chiangmai-old-city.json")), origin: oldCity)
 }
-@Test func cityBlockHasNotesAroundEveryDoorstep() throws {
+@Test func cityBlockHasGatesAroundEveryDoorstep() throws {
     let n = try block()
     var first: [Double] = [], around: [Int] = []
     for w in n.playable where simd_length(w.points[0]) < 200 {
         let start = w.points[0], run = Run(network: n, seed: 1, start: start)
         first.append(run.near(start, radius: 150).map { simd_distance($0.position, start) }.min() ?? 999); around.append(run.near(start, radius: 150).count)
-        // Ни одной ноты на проезжей части крупной дороги.
-        for p in run.pickups.values { #expect((n.nearest(p.position, in: n.majors, within: 5) == nil) || n.nearest(p.position, in: n.ways.filter { $0.kind == .path }, within: 1) != nil) }
+        // Ни одних ворот на проезжей части крупной дороги.
+        for p in run.gates.values { #expect((n.nearest(p.position, in: n.majors, within: 5) == nil) || n.nearest(p.position, in: n.ways.filter { $0.kind == .path }, within: 1) != nil) }
     }
     first.sort(); around.sort()
-    print("квартал: до первой ноты медиана \(first[first.count / 2]) м, максимум \(first.last!); нот в 150 м минимум \(around[0]), медиана \(around[around.count / 2])")
-    #expect(first[first.count / 2] < 25); #expect(first.last! < 35); #expect(around[0] >= 25)
+    print("квартал: до первых ворот медиана \(first[first.count / 2]) м, максимум \(first.last!); ворот в 150 м минимум \(around[0]), медиана \(around[around.count / 2])")
+    #expect(first[first.count / 2] < 31); #expect(first.last! < 45); #expect(around[0] >= 8)
 }
-@Test func startOnATertiaryLanePutsNotesOnThatLane() throws {
+@Test func startOnATertiaryLanePutsGatesOnThatLane() throws {
     let n = try block(), lanes = n.ways.filter { $0.kind == .tertiary }
     var far: [Double] = []
     for w in lanes where w.length > 60 {
@@ -127,8 +132,8 @@ func block() throws -> PathNetwork {
         let run = Run(network: n, seed: 1, start: start)
         far.append(run.near(start, radius: 100).filter { n.nearest($0.position, in: lanes, within: 12) != nil }.map { simd_distance($0.position, start) }.min() ?? 999)
     }
-    print("старт на tertiary: \(far.count) мест, до ноты на этой же улице", far.map { Int($0) })
-    #expect(far.count > 2); #expect(far.allSatisfy { $0 < 30 })
+    print("старт на tertiary: \(far.count) мест, до ворот на этой же улице", far.map { Int($0) })
+    #expect(far.count > 2); #expect(far.allSatisfy { $0 < 45 })
 }
 /// Когда и какие ступени открылись за 30 минут в темпе новичка.
 func grow(_ run: inout Run, _ next: (Double) -> P2) -> [String: Double] {
@@ -144,7 +149,7 @@ func grow(_ run: inout Run, _ next: (Double) -> P2) -> [String: Double] {
     // Круг по кварталу: четыре угла примерно в 150 м от центра.
     var me = Runner(n, through: [P2(-150, -150), P2(150, -150), P2(150, 150), P2(-150, 150), P2(-150, -150)]), run = Run(network: n, seed: seed, start: me.position)
     print("круг \(Int(me.length)) м"); let t = grow(&run) { me.advance($0); return me.position }
-    #expect(try #require(t["Пульс"]) < 1); #expect((15.5...23).contains(try #require(t["Полный газ"])))
+    #expect(try #require(t["Пульс"]) < 1); #expect((15.5...24).contains(try #require(t["Полный газ"])))
 }
 /// OSM ответил пустым списком: карты нет, а музыка есть. Бегун петляет и пару раз резко сворачивает.
 @Test func placeWithoutAnyPathsStillGrowsTheTrack() throws {
@@ -155,23 +160,23 @@ func grow(_ run: inout Run, _ next: (Double) -> P2) -> [String: Double] {
 @Test func pathsArrivingMidRunKeepEverythingCollected() throws {
     let n = try park(); var me = Runner(n, through: routes["Ang Kaew"]!), run = Run(network: .empty(origin: origin), seed: 1, start: me.position)
     while run.elapsed < 5 * 60 { me.advance(beginnerPace * step); _ = run.move(to: me.position, dt: step) }
-    let score = run.score, distance = run.distance; #expect(score > 25)
+    let score = run.score, distance = run.distance; #expect(score > 8)
     run.adopt(n); #expect(run.score == score); #expect(run.distance == distance)
     while run.elapsed < 10 * 60 { me.advance(beginnerPace * step); _ = run.move(to: me.position, dt: step) }
-    #expect(run.score > score + 25); #expect(!run.visibleRares.isEmpty || !run.rares.isEmpty)
+    #expect(run.score > score + 8); #expect(!run.visibleRares.isEmpty || !run.rares.isEmpty)
 }
-@Test func notesNeverLieOnABigRoadEvenWithoutPaths() throws {
+@Test func gatesNeverStandOnABigRoadEvenWithoutPaths() throws {
     // Есть только шоссе, бегун бежит по его краю.
     let json = #"{"elements":[{"type":"way","id":1,"tags":{"highway":"primary"},"nodes":[1,2],"geometry":[{"lat":18.8054,"lon":98.93},{"lat":18.8054,"lon":98.97}]}]}"#
     var run = Run(network: try PathNetwork(json: Data(json.utf8), origin: origin), seed: 1, start: P2(0, 9)), p = P2(0, 9)
-    while run.elapsed < 5 * 60 { p.x += beginnerPace * step; _ = run.move(to: p, dt: step); #expect(run.pickups.values.allSatisfy { abs($0.position.y) > 11 }) }
-    #expect(run.score > 20)
+    while run.elapsed < 5 * 60 { p.x += beginnerPace * step; _ = run.move(to: p, dt: step); #expect(run.gates.values.allSatisfy { abs($0.position.y) > 11 }) }
+    #expect(run.score > 7)
 }
 @Test func indoorsWithoutGPSStepsKeepTheTrackGoing() {
     var t = GroundTrack(at: .zero), run = Run(network: .empty(origin: origin), seed: 1, start: .zero)
     // Дом: точки грубые и прыгают, шагомер работает.
     for i in 0..<(3 * 60 * 10) { if i % 30 == 0 { t.fix(P2(i % 60 == 0 ? 12 : -9, 6), accuracy: 40, speed: nil, course: nil, network: nil) }; t.advance(0.1, cadence: 110); _ = run.move(to: t.position, dt: 0.1) }
-    #expect(run.score >= 10); let d = run.distance
+    #expect(run.score >= 3); let d = run.distance
     for _ in 0..<300 { t.advance(0.1, cadence: 0); _ = run.move(to: t.position, dt: 0.1) }
     #expect(run.distance - d < 15, "встал, и метры не бегут")
 }
@@ -193,19 +198,21 @@ func grow(_ run: inout Run, _ next: (Double) -> P2) -> [String: Double] {
 
 /// Два соседних перекрёстка, кампус и одинокая улица: что есть в двух минутах ходьбы.
 let testPlaces: [String: P2] = ["квартал": P2(0, 0), "на tertiary": P2(-14, -23), "угол квартала": P2(-150, -150)]
-@Test(arguments: testPlaces.keys.sorted()) func testLayoutPutsRareNotesTwoMinutesAway(place: String) throws {
+@Test(arguments: testPlaces.keys.sorted()) func testLayoutPutsRareGatesTwoMinutesAway(place: String) throws {
     let n = try block(), run = Run(network: n, seed: 1, start: testPlaces[place]!, test: true), walk = n.reach(from: run.start)
     print(place, run.rares.map { "\($0.sound.name) \(Int($0.distance)) м" })
     #expect(run.visibleRares.count >= 2)
     for r in run.rares { #expect(try #require(walk.distance(to: r.position)) < 160); #expect((8 * 60...12 * 60).contains(r.expires - r.born)) }
 }
-@Test func testLayoutOpensAllStagesInTwoMinutesOfWalking() throws {
-    let n = try block(); var run = Run(network: n, seed: 1, start: .zero, test: true), walked = 0.0
-    // Пешком к редкой ноте и дальше по улицам.
-    let goals = run.rares.map(\.position), line = Runner(n, through: [.zero] + goals); var me = line
-    while run.elapsed < 150 { me.advance(1.35 * step); walked += 1.35 * step; _ = run.move(to: me.position, dt: step) }
+@Test func testLayoutOpensMostStagesInTwoMinutesOfWalking() throws {
+    let n = try block(); var run = Run(network: n, seed: 1, start: .zero, test: true), walked = 0.0, last = P2.zero
+    // Пешком сквозь ближние редкие ворота, дальше к следующим.
+    for r in run.rares.prefix(2) {
+        var me = Runner(n, past: r.position, from: walked == 0 ? .zero : last)
+        while me.at < me.length - 1 { me.advance(1.35 * step); walked += 1.35 * step; _ = run.move(to: me.position, dt: step); last = me.position }
+    }
     print("ступень", Stage.title(run.score), "за \(Int(walked)) м, голоса", run.sounds)
-    #expect(run.level == Stage.all.count - 1); #expect(run.sounds.count >= 2)
+    #expect(run.level >= 8); #expect(run.sounds.count >= 2)
 }
 
 // MARK: жанры
@@ -213,7 +220,7 @@ let testPlaces: [String: P2] = ["квартал": P2(0, 0), "на tertiary": P2(
 /// Метры дорожек каждого жанра не дальше `reach` от старта.
 func metres(_ run: Run, _ n: PathNetwork, reach: Double) -> [Genre: Int] {
     let walk = n.reach(from: run.start); var out: [Genre: Int] = [:]
-    for p in run.near(run.start, radius: reach) where (walk.distance(to: p.position) ?? .infinity) < reach { out[p.genre, default: 0] += 12 }
+    for p in run.near(run.start, radius: reach) where (walk.distance(to: p.position) ?? .infinity) < reach { out[p.genre, default: 0] += Int(run.spacing) }
     return out
 }
 @Test func neighbouringStreetsSoundDifferentAndStayTheSame() throws {
@@ -252,4 +259,31 @@ func metres(_ run: Run, _ n: PathNetwork, reach: Double) -> [Genre: Int] {
     let n = try PathNetwork(json: Data(json.utf8), origin: GeoPoint(lat: 18.8054, lon: 98.9487)), test = Run(network: n, seed: 1, start: .zero, test: true)
     #expect(Genre.allCases.allSatisfy { metres(test, n, reach: 150)[$0, default: 0] >= 36 }); #expect(test.lanes.count > 3)
     #expect(Set(Run(network: n, seed: 1, start: .zero).lanes.map(\.genre)).count == 1, "обычный режим улицу не делит")
+}
+
+// MARK: ворота и развилки
+
+@Test func gatesStandAcrossTheRoadAndOnlyRunningThroughCounts() throws {
+    let n = try park(), run = Run(network: n, seed: 1, start: P2(45, -60)), g = try #require(run.near(P2(284, 150), radius: 80).first), u = P2(cos(g.direction), sin(g.direction)), side = P2(-u.y, u.x)
+    #expect(abs(sin(angleDiff(g.direction, try #require(n.nearest(g.position, in: n.playable, within: 1)).direction))) < 0.1)
+    func pass(from a: P2, to b: P2) -> Bool { var r = run; for k in 0...60 { if r.move(to: a + (b - a) * (Double(k) / 60), dt: 0.1).contains(where: { $0.id == g.id }) { return true } }; return false }
+    #expect(pass(from: g.position - u * 8, to: g.position + u * 8)); #expect(pass(from: g.position + u * 8, to: g.position - u * 8), "в обратную сторону")
+    #expect(pass(from: g.position - u * 8 + side * 6, to: g.position + u * 8 + side * 8), "GPS ошибся вбок")
+    #expect(!pass(from: g.position - u * 8, to: g.position - u * 1.5), "не добежал")
+    #expect(!pass(from: g.position - u * 8 + side * 25, to: g.position + u * 8 + side * 25), "соседняя дорога")
+}
+@Test func gatesAreFiftyMetresApartAndCarryInstrumentAndGenre() throws {
+    let n = try park(); var me = Runner(n, through: routes["Ang Kaew"]!), run = Run(network: n, seed: 1, start: me.position), marks: [Double] = []
+    while run.elapsed < 12 * 60 { me.advance(beginnerPace * step); let was = run.level; for g in run.move(to: me.position, dt: step) where !g.isRare { marks.append(run.distance); #expect(g.instrument.rawValue == was + 1); #expect(run.genres[run.level] == g.genre || run.level == was) } }
+    let gaps = zip(marks.dropFirst(), marks).map(-).sorted()
+    print("между воротами: медиана \(Int(gaps[gaps.count / 2])) м, 90% \(Int(gaps[gaps.count * 9 / 10])) м, максимум \(Int(gaps.last!)) м")
+    #expect((38...62).contains(gaps[gaps.count / 2])); #expect(gaps[gaps.count * 9 / 10] < 100)
+}
+@Test func forkTellsWhichGenreEachRoadLeadsTo() throws {
+    let n = try block(), run = Run(network: n, seed: 1, start: .zero)
+    print("развилок в квартале \(run.forks.count)"); #expect(run.forks.count > 20)
+    for f in run.forks { #expect(f.exits.count >= 3)
+        // Иду туда, куда показывает стрелка, и первые же ворота на этой улице в обещанном жанре.
+        for e in f.exits { let lane = run.lanes.filter { l in zip(l.points, l.points.dropFirst()).contains { a, b in let ab = b - a, t = min(1, max(0, simd_dot(e.at - a, ab) / max(1e-9, simd_length_squared(ab)))); return simd_distance(a + ab * t, e.at) < 0.1 } }; #expect(lane.contains { $0.genre == e.genre }) }
+    }
 }

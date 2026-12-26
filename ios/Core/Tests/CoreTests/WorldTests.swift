@@ -16,21 +16,12 @@ func park() throws -> PathNetwork {
     #expect(km > 5)
 }
 
-@Test func pickupsLieOnPathsAndNotOnCrossings() throws {
+@Test func gatesStandOnPathsAndNotOnCrossings() throws {
     let n = try park(), run = Run(network: n, seed: 1, start: .zero)
-    print("нот и пластинок: \(run.pickups.count)")
-    #expect(run.pickups.count > 200)
-    for p in run.pickups.values {
-        #expect(n.playable.contains { w in (n.nearest(p.position, in: [w], within: 1)?.distance ?? 1) < 0.05 })
-    }
+    print("ворот: \(run.gates.count)")
+    #expect(run.gates.count > 200)
+    for g in run.gates.values { #expect(n.playable.contains { w in (n.nearest(g.position, in: [w], within: 1)?.distance ?? 1) < 0.05 }) }
     #expect(n.playable.allSatisfy { [.path, .street, .road].contains($0.kind) })
-}
-
-@Test func collectingWorksOffCentre() throws {
-    let n = try park(); var run = Run(network: n, seed: 1, start: .zero)
-    let t = try #require(run.pickups.values.first { $0.kind == .note })
-    #expect(run.move(to: t.position + P2(5, 3), dt: 0.1).contains { $0.id == t.id })
-    #expect(run.score >= 1)
 }
 
 /// Полная цепочка: шумный GPS + повёрнутый и дрейфующий ARKit. Меряем, где нота видна относительно дорожки.
@@ -64,4 +55,13 @@ func park() throws -> PathNetwork {
     #expect(errs[errs.count / 2] < raw[raw.count / 2])
     // Между домами GPS ошибается на 8 м и больше: там точность заметно хуже, чем в парке, а рядом бывает чужая улица.
     #expect(errs[errs.count / 2] < (noise > 5 ? 4 : 2.5))
+}
+
+/// Во дворе GPS даёт 35-45 м, а иногда ARKit теряет мир. Ворота в камере обязаны быть всё равно.
+@Test func cameraShowsTheWorldEvenWithPoorGPSAndAfterLosingTracking() throws {
+    let n = try park(); var al = Aligner()
+    al.moved(to: .zero, dt: 1 / 30); al.fix(P2(45, -60), accuracy: 40, course: nil, network: n)
+    #expect(al.ready, "грубый GPS")
+    al.moved(to: P2(50, 0), dt: 1 / 30) // ARKit начал мир заново
+    #expect(al.ready, "после потери трекинга")
 }

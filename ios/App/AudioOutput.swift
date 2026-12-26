@@ -3,6 +3,15 @@ import Core
 import UIKit
 
 final class AudioOutput {
+    /// Глушит только динамики: синтез и запись идут как обычно. Симулятор молчит, пока не попросят `-sound YES`,
+    /// на телефоне то же делает `-mute YES`.
+    static let silent: Bool = {
+        #if targetEnvironment(simulator)
+        !UserDefaults.standard.bool(forKey: "sound")
+        #else
+        UserDefaults.standard.bool(forKey: "mute")
+        #endif
+    }()
     private let engine = AVAudioEngine()
     private var node: AVAudioSourceNode?, observers: [NSObjectProtocol] = []
     var sampleRate: Double { let r = AVAudioSession.sharedInstance().sampleRate; return r > 8000 ? r : 48000 }
@@ -24,7 +33,8 @@ final class AudioOutput {
             let b = UnsafeMutableAudioBufferListPointer(list)
             synth.render(left: b[0].mData!.assumingMemoryBound(to: Float.self), right: b[1].mData!.assumingMemoryBound(to: Float.self), frames: Int(count)); return noErr
         }
-        node = n; engine.attach(n); engine.connect(n, to: engine.mainMixerNode, format: f); resume()
+        node = n; engine.attach(n); engine.connect(n, to: engine.mainMixerNode, format: f)
+        engine.mainMixerNode.outputVolume = Self.silent ? 0 : 1; resume()
     }
     private func resume() { guard node != nil, !engine.isRunning else { return }; try? AVAudioSession.sharedInstance().setActive(true); try? engine.start() }
     func stop() { engine.stop(); if let n = node { engine.detach(n); node = nil } }

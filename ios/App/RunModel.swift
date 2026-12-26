@@ -6,7 +6,7 @@ import Observation
 import simd
 import UIKit
 
-/// Состояние приложения: где бегун, какие ноты рядом, что звучит.
+/// Состояние приложения: где бегун, какие ворота рядом, что звучит.
 @MainActor @Observable final class RunModel: NSObject {
     enum Phase { case home, running, done }
     /// Что происходит с местом и дорожками. Бежать можно в любом состоянии.
@@ -30,17 +30,25 @@ import UIKit
     private(set) var toast: String?
     /// Растёт, когда меняется загруженный участок карты.
     private(set) var mapVersion = 0
-    /// Нота, на которую нажали: путь к ней нарисован на карте.
-    struct Target { let pickup: Pickup; var route: [P2], distance: Double }
+    /// Ворота, на которые нажали: путь к ним нарисован на карте.
+    struct Target { let gate: Gate; var route: [P2], distance: Double }
     private(set) var target: Target?
-    /// Секунды пробежки: часы на экране и таймеры редких нот идут и на стоянке.
+    /// Только что пройденные ворота: экран вспыхивает их цветом.
+    private(set) var flash: (count: Int, genre: Genre) = (0, .lofi)
+    /// Почему ворот не видно или они стоят неточно, и что с этим делать.
+    private(set) var hint: String?
+    /// Что мешает ARKit, приходит от камеры.
+    @ObservationIgnored var trackingIssue: String?
+    /// Apple узнала место по камере: ворота стоят с точностью около метра.
+    @ObservationIgnored private(set) var geoAt = -10.0
+    /// Секунды пробежки: часы на экране и таймеры редких ворот идут и на стоянке.
     private(set) var seconds = 0
     /// Ошибка GPS в метрах, `nil`, пока точек нет.
     private(set) var accuracy: Double?
     private(set) var bySteps = false
     /// Камера с AR вместо карты.
     private(set) var camera = false
-    /// Тестовая раскладка: редкие ноты рядом, ступени открываются быстро.
+    /// Тестовая раскладка: редкие ворота рядом, ступени открываются быстро.
     var testLayout = UserDefaults.standard.bool(forKey: "testLayout") { didSet { UserDefaults.standard.set(testLayout, forKey: "testLayout"); rebuild(at: here) } }
     /// Скорость симуляции, км/ч.
     var demoSpeed = 8.0
@@ -50,7 +58,7 @@ import UIKit
     @ObservationIgnored var aligner = Aligner()
     @ObservationIgnored private(set) var here = P2.zero
     @ObservationIgnored private(set) var demo: Demo?
-    @ObservationIgnored var onCollect: ((Pickup) -> Void)?
+    @ObservationIgnored var onPass: ((Gate) -> Void)?
     @ObservationIgnored var arPosition: P2?
     @ObservationIgnored private var synth: Synth?
     @ObservationIgnored private let audio = AudioOutput()
@@ -84,7 +92,7 @@ import UIKit
 
     /// Вшитый участок: озёра Ang Kaew и Tad Chompoo, кампус Chiang Mai University.
     static let campus = GeoPoint(lat: 18.8054, lon: 98.9487)
-    /// Раскладка меняется каждый день: на том же маршруте ноты лежат иначе.
+    /// Раскладка меняется каждый день: на том же маршруте ворота стоят иначе.
     private static var today: UInt64 { UInt64(Date.now.timeIntervalSince1970 / 86400) }
 
     func boot() {
@@ -226,7 +234,7 @@ import UIKit
         network = net; status = .ready; demo = d; isDemo = true; rebuild(at: d.position); begin()
     }
     private func begin() {
-        aligner = Aligner(); drive = Drive(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; lastPing = 0
+        aligner = Aligner(); drive = Drive(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; geoAt = -10; lastPing = 0
         target = nil; level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; camera = false; playingBack = false; warp = 1
         let s = Synth(sampleRate: audio.sampleRate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970)); synth = s; audio.play(s)
         phase = .running; UIApplication.shared.isIdleTimerDisabled = true; lastStep = CACurrentMediaTime()
@@ -238,11 +246,11 @@ import UIKit
                 if idle > (self.camera ? 0.1 : UIApplication.shared.applicationState == .active ? 0.01 : 0.06) { self.step() }
             }
         }
-        say(network.playable.isEmpty ? "Беги, ноты появятся впереди" : "Беги к ближайшей ноте")
+        say(network.playable.isEmpty ? "Беги, ворота появятся впереди" : "Беги к ближайшим воротам")
     }
     func finish() {
         timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
-        demo = nil; onCollect = nil; audio.stop(); toast = nil; camera = false; phase = .done; UIApplication.shared.isIdleTimerDisabled = false
+        demo = nil; onPass = nil; audio.stop(); toast = nil; camera = false; phase = .done; UIApplication.shared.isIdleTimerDisabled = false
     }
     func togglePlayback() {
         guard let s = synth else { return }
@@ -257,14 +265,21 @@ import UIKit
     func toggleCamera() {
         if camera { camera = false; return }
         if !isDemo, [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)) { say("Камера выключена в Настройках"); return }
-        aligner = Aligner(); arPosition = nil; lastAR = -10; camera = true
+        aligner = Aligner(); arPosition = nil; lastAR = -10; geoAt = -10; trackingIssue = nil; camera = true
     }
 
     /// Поза камеры из ARKit (или симуляции) в метрах мира AR.
     func arMoved(to p: P2, heading: Double, tracking: Bool, dt: Double) {
-        if tracking { aligner.moved(to: p, dt: dt); arPosition = p; lastAR = clock }
+        if tracking {
+            // Камера долго молчала (экран был погашен): старое совмещение уже ни о чём, начинаем с места на карте.
+            if clock - lastAR > 2 { aligner = Aligner() }
+            aligner.moved(to: p, dt: dt); aligner.seed(at: track.position); arPosition = p; lastAR = clock
+        }
         look = heading + aligner.angle
     }
+
+    /// Точная точка от визуальной привязки Apple.
+    func geoFix(_ g: GeoPoint) { geoAt = clock; aligner.fix(network.projection.meters(g), accuracy: 1, course: nil, network: nil) }
 
     /// Один шаг игры.
     func step() {
@@ -274,7 +289,8 @@ import UIKit
         if clock - lastUI > 0.1 * Double(warp) {
             lastUI = clock; place = here; score = run?.score ?? 0; speed = track.speed; accuracy = track.accuracy; bySteps = track.bySteps
             if let g = run?.genre, g != genre { genre = g }
-            if let t = target, clock - routedAt > 1.5 { select(t.pickup) }
+            if let t = target, clock - routedAt > 1.5 { select(t.gate) }
+            let h = findHint(); if h != hint { hint = h }
             if seconds != Int(run?.elapsed ?? 0) { seconds = Int(run?.elapsed ?? 0) }
             let lv = Stage.level(score); if lv != level { level = lv; say("\(Stage.all[lv].name): \(genre.title)"); UINotificationFeedbackGenerator().notificationOccurred(.success) }
         }
@@ -293,40 +309,51 @@ import UIKit
         let v = track.speed
         // Нет данных о шагах - оцениваем каденс по скорости.
         drive.update(speed: v, cadence: cadence > 0 ? cadence : v < 0.5 ? 0 : min(186, max(90, 60 + v * 46)), dt: dt)
-        for p in run?.move(to: here, dt: dt) ?? [] { collected(p) }
+        for g in run?.move(to: here, dt: dt) ?? [] { passed(g) }
         let sc = run?.score ?? 0
         synth?.update { c in
             c.level = Stage.level(sc); c.fraction = Stage.fraction(sc); c.lift = Stage.lift(sc); c.rares = Set(run?.sounds ?? []); c.genres = run?.genres ?? []
             c.bpm = drive.bpm; c.effort = drive.effort
         }
-        for r in run?.visibleRares ?? [] where !knownRares.contains(r.id) { knownRares.insert(r.id); say("Рядом редкая нота: \(r.sound.name)") }
+        for r in run?.visibleRares ?? [] where !knownRares.contains(r.id) { knownRares.insert(r.id); say("Рядом редкие ворота: \(r.sound.name)") }
         if clock - lastPing > 1.6, v > 0.4, let t = nearest() { lastPing = clock; synth?.ping(pan: pan(to: t.position), near: max(0, 1 - simd_distance(t.position, here) / 60)) }
     }
-    /// Нажали на ноту: строим к ней путь по дорожкам. `nil` снимает выбор.
-    func select(_ p: Pickup?) {
-        guard let p, let run, run.pickups[p.id] != nil || run.visibleRares.contains(where: { $0.id == p.id }) else { target = nil; return }
-        let way = network.reach(from: here), straight = simd_distance(here, p.position)
-        // Нота свободного режима лежит вне дорожек, к ней ведём напрямик.
-        if let d = way.distance(to: p.position), d < straight * 4 + 60 { target = Target(pickup: p, route: way.route(to: p.position), distance: d) }
-        else { target = Target(pickup: p, route: [here, p.position], distance: straight) }
+    /// Нажали на ворота: строим к ним путь по дорожкам. `nil` снимает выбор.
+    func select(_ g: Gate?) {
+        guard let g, let run, run.gates[g.id] != nil || run.visibleRares.contains(where: { $0.id == g.id }) else { target = nil; return }
+        let way = network.reach(from: here), straight = simd_distance(here, g.position)
+        // Ворота свободного режима стоят вне дорожек, к ним ведём напрямик.
+        if let d = way.distance(to: g.position), d < straight * 4 + 60 { target = Target(gate: g, route: way.route(to: g.position), distance: d) }
+        else { target = Target(gate: g, route: [here, g.position], distance: straight) }
         routedAt = clock
     }
-    /// Редкая нота, если выбрана она.
-    var targetRare: Rare? { run?.visibleRares.first { $0.id == target?.pickup.id } }
+    private func findHint() -> String? {
+        let near = nearest(), d = near.map { simd_distance($0.position, here) }
+        if camera {
+            if clock - lastAR > 1 { return trackingIssue ?? "Включаю камеру. Наведи её на дорогу впереди" }
+            guard let d else { return "Рядом нет дорожек. Беги, ворота появятся впереди" }
+            if d > WorldScene.sight { return "Ворот в кадре нет: ближайшие в \(Int(d)) м, стрелка внизу" }
+            if clock - geoAt > 5, let a = accuracy, a > 25 { return "GPS врёт на \(Int(a)) м: ворота могут стоять мимо дороги" }
+            return nil
+        }
+        return near == nil ? "Рядом нет дорожек. Беги, ворота появятся впереди" : nil
+    }
+    /// Редкие ворота, если выбраны они.
+    var targetRare: Rare? { run?.visibleRares.first { $0.id == target?.gate.id } }
     /// Фаза доли 0...1 для анимации.
     func beat() -> Double { phase == .running || playingBack ? synth?.beat.phase ?? 1 : 1 }
-    private func collected(_ p: Pickup) {
-        if case .rare(let s) = p.kind { synth?.collect(rare: s); say("Редкая нота: \(s.name)") }
-        else { synth?.collect(index: caught, pan: pan(to: p.position), record: p.kind == .record); caught += 1 }
-        UIImpactFeedbackGenerator(style: p.kind == .note ? .light : .heavy).impactOccurred(); onCollect?(p)
-        if p.kind == .record { say("Пластинка: +\(p.value)") }
+    private func passed(_ g: Gate) {
+        if case .rare(let s) = g.kind { synth?.collect(rare: s); say("Новый голос: \(s.name)") }
+        else { synth?.collect(index: caught, pan: 0, record: true); caught += 1 }
+        flash = (flash.count + 1, g.genre)
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred(); onPass?(g)
     }
     /// Угол до точки относительно взгляда, вправо положительный.
     func bearing(to p: P2) -> Double { let d = p - here; return angleDiff(look, atan2(d.y, d.x)) }
     private func pan(to p: P2) -> Double { max(-0.9, min(0.9, sin(bearing(to: p)) * 1.2)) }
-    /// Ближайшая нота, с предпочтением тех, что впереди.
-    func nearest() -> Pickup? { run?.near(here, radius: 120).min { a, b in cost(a) < cost(b) } }
-    private func cost(_ p: Pickup) -> Double { simd_distance(p.position, here) * (1.4 - 0.6 * cos(bearing(to: p.position))) }
+    /// Ближайшие ворота, с предпочтением тех, что впереди.
+    func nearest() -> Gate? { run?.near(here, radius: 600).min { a, b in cost(a) < cost(b) } }
+    private func cost(_ p: Gate) -> Double { simd_distance(p.position, here) * (1.4 - 0.6 * cos(bearing(to: p.position))) }
     private func say(_ t: String) {
         toast = t; toastTask?.cancel()
         toastTask = Task { try? await Task.sleep(for: .seconds(2.5)); if !Task.isCancelled { toast = nil } }
@@ -335,7 +362,7 @@ import UIKit
     /// Точка GPS в метрах карты.
     private func gpsFix(_ p: P2, accuracy a: Double, speed v: Double?, course: Double?) {
         track.fix(p, accuracy: a, speed: v, course: course, network: network)
-        if camera, clock - lastAR < 0.6 { aligner.fix(p, accuracy: a, course: course, network: network) }
+        if camera, clock - lastAR < 0.6, clock - geoAt > 5 { aligner.fix(p, accuracy: a, course: course, network: network) }
     }
 }
 

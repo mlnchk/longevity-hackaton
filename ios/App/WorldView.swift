@@ -1,10 +1,11 @@
 import ARKit
 import Combine
 import Core
+import CoreLocation
 import RealityKit
 import SwiftUI
 
-/// Камера с нотами на реальных дорожках. В симуляции вместо камеры рисуется тот же парк по данным карты.
+/// Камера с воротами на реальных дорожках. В симуляции вместо камеры рисуется тот же парк по данным карты.
 struct WorldView: UIViewRepresentable {
     let model: RunModel
     func makeCoordinator() -> WorldScene { WorldScene(model) }
@@ -25,7 +26,10 @@ struct WorldView: UIViewRepresentable {
     private weak var view: ARView?
     private var sub: (any Cancellable)?
     private let root = AnchorEntity(world: .zero), camera = PerspectiveCamera()
-    private var shown: [Int: Entity] = [:], flying: [(e: Entity, t: Double, from: SIMD3<Float>)] = []
+    /// Дальше этого ворота не рисуем: их уже не разглядеть.
+    static let sight = 110.0
+    private var shown: [Int: (e: Entity, instrument: Instrument)] = [:], signs: [Int: (e: Entity, arrow: Entity)] = [:], bursting: [(e: Entity, t: Double)] = []
+    private var geo = false, lastGeo = 0.0
     private var ground: Float = -1.35, time = 0.0, lastRay = 0.0
     private var scenery: Scenery?
     init(_ m: RunModel) { model = m }
@@ -37,10 +41,10 @@ struct WorldView: UIViewRepresentable {
             if let d = model.demo { let s = Scenery(model.network, truth: d.truth); scenery = s; root.addChild(s.root); s.light(v) }
         } else { startAR(v) }
         sub = v.scene.subscribe(to: SceneEvents.Update.self) { [weak self] e in self?.frame(e.deltaTime) }
-        model.onCollect = { [weak self] p in self?.collect(p) }
+        model.onPass = { [weak self] g in self?.burst(g) }
     }
     func detach(_ v: ARView) {
-        sub?.cancel(); model.onCollect = nil
+        sub?.cancel(); model.onPass = nil
         #if !targetEnvironment(simulator)
         v.session.pause()
         #endif
@@ -51,12 +55,24 @@ struct WorldView: UIViewRepresentable {
         let c = ARWorldTrackingConfiguration()
         c.worldAlignment = .gravityAndHeading
         c.planeDetection = [.horizontal]; c.environmentTexturing = .automatic
-        // Прохожие закрывают собой ноты, которые висят за ними.
+        // Прохожие закрывают собой ворота, которые стоят за ними.
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentationWithDepth) { c.frameSemantics.insert(.personSegmentationWithDepth) }
-        // На iPhone с LiDAR ноты прячутся ещё и за деревьями и столбами.
+        // На iPhone с LiDAR ворота прячутся ещё и за деревьями и столбами.
         if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) { c.sceneReconstruction = .mesh; v.environment.sceneUnderstanding.options.insert(.occlusion) }
         v.renderOptions.insert(.disableMotionBlur)
         v.session.run(c, options: [.resetTracking, .removeExistingAnchors])
+        // Где Apple умеет узнавать улицу по камере, точность около метра. Где не умеет, остаётся GPS.
+        guard ARGeoTrackingConfiguration.isSupported else { return }
+        let g = model.network.projection.geo(model.here)
+        ARGeoTrackingConfiguration.checkAvailability(at: CLLocationCoordinate2D(latitude: g.lat, longitude: g.lon)) { [weak self, weak v] ok, error in
+            print("Привязка Apple по камере здесь:", ok ? "доступна" : "недоступна", error?.localizedDescription ?? "")
+            Task { @MainActor in
+                guard ok, let self, let v, self.view === v, self.model.camera else { return }
+                let c = ARGeoTrackingConfiguration(); c.planeDetection = [.horizontal]; c.environmentTexturing = .automatic
+                if ARGeoTrackingConfiguration.supportsFrameSemantics(.personSegmentationWithDepth) { c.frameSemantics.insert(.personSegmentationWithDepth) }
+                self.geo = true; v.session.run(c)
+            }
+        }
         #endif
     }
 
@@ -75,7 +91,20 @@ struct WorldView: UIViewRepresentable {
             #if !targetEnvironment(simulator)
             guard let f = v.session.currentFrame else { return }
             let m = f.camera.transform, z = m.columns.2; cam = SIMD3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
-            var ok = false; if case .normal = f.camera.trackingState { ok = true }
+            var ok = false
+            switch f.camera.trackingState {
+            case .normal: ok = true; model.trackingIssue = nil
+            case .limited(.excessiveMotion): ok = true; model.trackingIssue = "Телефон сильно трясёт. Держи камеру ровнее"
+            case .limited(.insufficientFeatures): model.trackingIssue = "Камере не за что зацепиться. Направь её на дорогу впереди"
+            case .limited(.relocalizing): model.trackingIssue = "Вспоминаю место. Направь камеру туда же, куда раньше"
+            case .limited: model.trackingIssue = "Осматриваюсь. Наведи камеру на дорогу и сделай пару шагов"
+            case .notAvailable: model.trackingIssue = "Камера ещё не готова"
+            @unknown default: break
+            }
+            if geo, f.geoTrackingStatus?.state == .localized, time - lastGeo > 1 {
+                lastGeo = time
+                v.session.getGeoLocation(forPoint: cam) { [weak self] at, _, error in if error == nil { Task { @MainActor in self?.model.geoFix(GeoPoint(lat: at.latitude, lon: at.longitude)) } } }
+            }
             let p = P2(Double(cam.x), Double(-cam.z))
             model.arMoved(to: p, heading: atan2(Double(z.z), Double(-z.x)), tracking: ok, dt: dt)
             if time - lastRay > 0.4 {
@@ -87,83 +116,131 @@ struct WorldView: UIViewRepresentable {
             #endif
         }
         place(cam)
-        flying = flying.filter { f in
-            let t = time - f.t; if t > 0.55 { f.e.removeFromParent(); return false }
-            let k = Float(t / 0.55), to = cam + [0, 0.5, 0]
-            f.e.position = f.from + (to - f.from) * k * k; f.e.orientation = simd_quatf(angle: k * 9, axis: [0, 1, 0]); f.e.scale = .one * (1.25 - k)
-            return true
+        // Пройденные ворота разлетаются вокруг бегуна.
+        bursting = bursting.filter { b in
+            let k = Float((time - b.t) / 0.5); if k > 1 { b.e.removeFromParent(); return false }
+            b.e.scale = .one * (1 + k * 0.9); b.e.components.set(OpacityComponent(opacity: 1 - k)); return true
         }
     }
 
-    /// Ставит ближайшие ноты в мир AR по текущему совмещению с картой.
+    /// Точка карты на земле мира AR и поворот для предмета, который смотрит вдоль `direction`.
+    private func spot(_ p: P2) -> SIMD3<Float> { let a = model.aligner.toAR(p); return SIMD3(Float(a.x), ground, Float(-a.y)) }
+    private func facing(_ direction: Double) -> simd_quatf { let a = direction - model.aligner.angle; return simd_quatf(angle: Float(atan2(cos(a), -sin(a))), axis: [0, 1, 0]) }
+
+    /// Ставит ближайшие ворота и указатели в мир AR по текущему совмещению с картой.
     private func place(_ cam: SIMD3<Float>) {
         guard model.aligner.ready, let run = model.run else { return }
-        let near = run.near(model.here, radius: 85).sorted { simd_distance_squared($0.position, model.here) < simd_distance_squared($1.position, model.here) }.prefix(26)
+        let near = run.near(model.here, radius: Self.sight).sorted { simd_distance_squared($0.position, model.here) < simd_distance_squared($1.position, model.here) }.prefix(12)
         let ids = Set(near.map(\.id))
-        for (id, e) in shown where !ids.contains(id) { e.removeFromParent(); shown[id] = nil }
-        for p in near {
-            let e = shown[p.id] ?? { let n = Props.pickup(p.kind, p.genre); root.addChild(n); shown[p.id] = n; return n }()
-            let a = model.aligner.toAR(p.position), pos = SIMD3<Float>(Float(a.x), ground, Float(-a.y)), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z))
-            e.position = pos
-            let phase = Float(time) + Float(p.id), body = e.children[0]
-            // Выше голов: толпа их не перекрывает, и целиться в людей не нужно.
-            body.position.y = 2.35 + sin(phase * 1.8) * 0.06
-            body.orientation = simd_quatf(angle: p.kind == .note ? atan2(cam.x - pos.x, cam.z - pos.z) + sin(phase * 1.1) * 0.6 : phase * 1.6, axis: [0, 1, 0])
-            body.scale = .one * (1 + max(0, d - 20) * 0.022)
-            e.components.set(OpacityComponent(opacity: min(1, max(0, (85 - d) / 25))))
+        for (id, x) in shown where !ids.contains(id) { x.e.removeFromParent(); shown[id] = nil }
+        for g in near {
+            if let x = shown[g.id], x.instrument != g.instrument, !g.isRare { x.e.removeFromParent(); shown[g.id] = nil }
+            let e = shown[g.id]?.e ?? { let n = Props.gate(g); root.addChild(n); shown[g.id] = (n, g.instrument); return n }()
+            let pos = spot(g.position), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z))
+            e.position = pos; e.orientation = facing(g.direction)
+            // Издали арка чуть больше настоящей, чтобы её было видно с 50 м на солнце.
+            e.scale = .one * (1 + min(0.7, max(0, d - 25) * 0.012))
+            let emblem = e.children[0]; emblem.position.y = 2.7 + sin(Float(time) * 2 + Float(g.id % 7)) * 0.1; emblem.scale = .one * (1 + 0.12 * Float(pow(1 - model.beat(), 2)))
+            e.components.set(OpacityComponent(opacity: min(1, max(0, (Float(Self.sight) - d) / 30))))
         }
+        placeSigns(run, cam)
     }
-    private func collect(_ p: Pickup) {
-        guard let e = shown.removeValue(forKey: p.id) else { return }
-        Array(e.children).dropFirst().forEach { $0.removeFromParent() }
-        let from = e.position + [0, 2.35, 0]; e.position = from; e.children[0].position = .zero; flying.append((e, time, from))
+    /// Указатели на развилке впереди: за 35 м, у каждого ответвления, кроме того, откуда бежим.
+    private func placeSigns(_ run: Run, _ cam: SIMD3<Float>) {
+        var keep: Set<Int> = []
+        for f in run.forks where simd_distance(f.position, model.here) < 35 {
+            for (i, e) in f.exits.enumerated() {
+                let to = f.position - model.here
+                // Ответвление смотрит нам в лицо: по нему мы и пришли.
+                if simd_length(to) > 6, abs(angleDiff(e.direction, atan2(-to.y, -to.x))) < 0.7 { continue }
+                let id = f.id &* 8 &+ i; keep.insert(id)
+                let s = signs[id] ?? { let n = Props.sign(e.genre); root.addChild(n.e); signs[id] = n; return n }()
+                let pos = spot(e.at + P2(cos(e.direction), sin(e.direction)) * 3), look = atan2(cam.x - pos.x, cam.z - pos.z)
+                s.e.position = pos + [0, 2.5, 0]; s.e.orientation = simd_quatf(angle: look, axis: [0, 1, 0])
+                // Поворот стрелки: вверх - прямо от нас, вбок - в сторону улицы.
+                let away = atan2(Double(cam.z - pos.z), Double(pos.x - cam.x)), turn = angleDiff(e.direction - model.aligner.angle, away)
+                s.arrow.orientation = simd_quatf(angle: Float(turn), axis: [0, 0, 1])
+                s.e.scale = .one * (1 + min(0.6, max(0, simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z)) - 12) * 0.03))
+            }
+        }
+        for (id, s) in signs where !keep.contains(id) { s.e.removeFromParent(); signs[id] = nil }
     }
+    private func burst(_ g: Gate) { if let x = shown.removeValue(forKey: g.id) { bursting.append((x.e, time)) } }
 }
 
-/// Предметы. Металл отражает настоящее окружение, поэтому нота выглядит стоящей на улице.
+/// Предметы мира. Цвета не зависят от освещения: на солнце они остаются яркими.
 @MainActor enum Props {
-    private static let notePath: Path = {
-        var head = Path(), stem = Path(), p = Path()
-        head.addEllipse(in: CGRect(x: -0.2, y: -0.13, width: 0.4, height: 0.27), transform: CGAffineTransform(rotationAngle: 0.38))
-        stem.addRoundedRect(in: CGRect(x: 0.125, y: 0.02, width: 0.065, height: 0.74), cornerSize: CGSize(width: 0.02, height: 0.02))
-        p.move(to: CGPoint(x: 0.15, y: 0.76))
-        p.addCurve(to: CGPoint(x: 0.4, y: 0.28), control1: CGPoint(x: 0.2, y: 0.55), control2: CGPoint(x: 0.5, y: 0.52))
-        p.addCurve(to: CGPoint(x: 0.15, y: 0.5), control1: CGPoint(x: 0.4, y: 0.4), control2: CGPoint(x: 0.3, y: 0.48))
-        p.closeSubpath(); return head.union(stem).union(p) // без объединения перекрытия становятся дырками
-    }()
-    private static func extrude(_ p: Path, depth: Float, chamfer: Float) -> MeshResource {
-        var o = MeshResource.ShapeExtrusionOptions(); o.extrusionMethod = .linear(depth: depth); o.chamferRadius = chamfer
+    private static func plain(_ c: UIColor, _ a: Float = 1) -> any RealityKit.Material { var m = UnlitMaterial(color: c); if a < 1 { m.blending = .transparent(opacity: .init(floatLiteral: a)) }; return m }
+    private static func extrude(_ p: Path, depth: Float) -> MeshResource {
+        var o = MeshResource.ShapeExtrusionOptions(); o.extrusionMethod = .linear(depth: depth); o.chamferRadius = 0
         return (try? MeshResource(extruding: p, extrusionOptions: o)) ?? .generateSphere(radius: 0.2)
     }
-    private static let noteMesh = extrude(notePath, depth: 0.12, chamfer: 0.02)
-    /// Редкая нота: крупная звезда, её не спутать с обычными даже издалека.
-    private static let starMesh: MeshResource = {
-        var p = Path(); for i in 0..<10 { let a = Double(i) * .pi / 5 + .pi / 2, q = i % 2 == 0 ? 0.75 : 0.34, c = CGPoint(x: cos(a) * q, y: sin(a) * q); if i == 0 { p.move(to: c) } else { p.addLine(to: c) } }
-        p.closeSubpath(); return extrude(p, depth: 0.22, chamfer: 0.04)
-    }()
-    private static let ring: MeshResource = { var p = Path(); p.addEllipse(in: CGRect(x: -0.55, y: -0.55, width: 1.1, height: 1.1)); p = p.strokedPath(StrokeStyle(lineWidth: 0.07)); return extrude(p, depth: 0.004, chamfer: 0) }()
-    private static let gold: any RealityKit.Material = {
-        var m = PhysicallyBasedMaterial(); m.baseColor = .init(tint: UIColor(red: 1, green: 0.74, blue: 0.06, alpha: 1)); m.metallic = 0.65; m.roughness = 0.22
-        m.emissiveColor = .init(color: UIColor(red: 1, green: 0.55, blue: 0, alpha: 1)); m.emissiveIntensity = 0.35; return m
-    }()
-    private static func plain(_ c: UIColor, _ a: Float = 1) -> any RealityKit.Material { var m = UnlitMaterial(color: c); if a < 1 { m.blending = .transparent(opacity: .init(floatLiteral: a)) }; return m }
+    private static var meshes: [String: MeshResource] = [:], pictures: [String: any RealityKit.Material] = [:]
+    private static func mesh(_ key: String, _ make: () -> MeshResource) -> MeshResource { meshes[key] ?? { let m = make(); meshes[key] = m; return m }() }
 
-    static func pickup(_ k: Pickup.Kind, _ genre: Genre) -> Entity {
-        var rare = false; if case .rare = k { rare = true }
-        let e = Entity(), body = Entity(), tint = rare ? UIColor(red: 0.56, green: 0.2, blue: 0.95, alpha: 1) : genre.uiColor
-        if k == .note { let n = ModelEntity(mesh: noteMesh, materials: [gold]); n.position = [-0.08, -0.3, 0]; body.addChild(n) }
-        else if rare {
-            var g = PhysicallyBasedMaterial(); g.baseColor = .init(tint: tint); g.metallic = 0.4; g.roughness = 0.12; g.clearcoat = .init(floatLiteral: 1); g.emissiveColor = .init(color: tint); g.emissiveIntensity = 0.9
-            let star = ModelEntity(mesh: starMesh, materials: [g]); body.addChild(star)
-        }
-        else {
-            var v = PhysicallyBasedMaterial(); v.baseColor = .init(tint: UIColor(white: 0.03, alpha: 1)); v.roughness = 0.18; v.clearcoat = .init(floatLiteral: 1); v.metallic = 0.2
-            let disc = ModelEntity(mesh: .generateCylinder(height: 0.03, radius: 0.55), materials: [v]), label = ModelEntity(mesh: .generateCylinder(height: 0.04, radius: 0.2), materials: [plain(tint)]), hole = ModelEntity(mesh: .generateCylinder(height: 0.045, radius: 0.03), materials: [plain(.white)])
-            for x in [disc, label, hole] { x.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0]); body.addChild(x) }
-        }
-        // Кольцо и нить связывают предмет с дорожкой: сразу видно, где он стоит.
-        let r = ModelEntity(mesh: ring, materials: [plain(tint, 0.85)]); r.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0]); r.position.y = 0.03
-        let line = ModelEntity(mesh: .generateBox(width: 0.018, height: 1.85, depth: 0.018), materials: [plain(tint, 0.45)]); line.position.y = 0.95
-        e.addChild(body); e.addChild(r); e.addChild(line); return e
+    /// Дуга на всю дорогу: столбы стоят по краям, проход между ними свободен.
+    private static func arch(_ width: Double, post: Double, height: Double) -> Path {
+        let a = width / 2, b = a + post, h = height, t = height + post, c = 0.9, d = c + post * 0.6
+        var p = Path()
+        p.addLines([CGPoint(x: -b, y: 0), CGPoint(x: -b, y: t - d), CGPoint(x: -b + d, y: t), CGPoint(x: b - d, y: t), CGPoint(x: b, y: t - d), CGPoint(x: b, y: 0),
+                    CGPoint(x: a, y: 0), CGPoint(x: a, y: h - c), CGPoint(x: a - c, y: h), CGPoint(x: -a + c, y: h), CGPoint(x: -a, y: h - c), CGPoint(x: -a, y: 0)])
+        p.closeSubpath(); return p
+    }
+    /// Картинка на табличке: значок и подпись.
+    private static func picture(_ key: String, size: CGSize, _ draw: @escaping (CGRect) -> Void) -> any RealityKit.Material {
+        if let m = pictures[key] { return m }
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: f).image { _ in draw(CGRect(origin: .zero, size: size)) }
+        var m = UnlitMaterial(color: .white)
+        if let c = image.cgImage, let t = try? TextureResource(image: c, options: .init(semantic: .color)) { m = UnlitMaterial(); m.color = .init(tint: .white, texture: .init(t)); m.blending = .transparent(opacity: .init(floatLiteral: 1)); m.opacityThreshold = 0.05 }
+        pictures[key] = m; return m
+    }
+    private static func icon(_ name: String, in r: CGRect) {
+        guard let i = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 200, weight: .bold))?.withTintColor(.white, renderingMode: .alwaysOriginal) else { return }
+        let k = min(r.width / i.size.width, r.height / i.size.height), s = CGSize(width: i.size.width * k, height: i.size.height * k); i.draw(in: CGRect(x: r.midX - s.width / 2, y: r.midY - s.height / 2, width: s.width, height: s.height))
+    }
+    private static func text(_ t: String, in r: CGRect) {
+        var size = r.height; var a: [NSAttributedString.Key: Any] = [:]
+        repeat { a = [.font: UIFont.systemFont(ofSize: size, weight: .heavy), .foregroundColor: UIColor.white]; size *= 0.94 } while (t as NSString).size(withAttributes: a).width > r.width
+        let s = (t as NSString).size(withAttributes: a); (t as NSString).draw(at: CGPoint(x: r.midX - s.width / 2, y: r.midY - s.height / 2), withAttributes: a)
+    }
+    /// Табличка видна с обеих сторон.
+    private static func board(_ w: Float, _ h: Float, _ m: any RealityKit.Material) -> Entity {
+        let e = Entity(), plane = mesh("board \(w) \(h)") { .generatePlane(width: w, height: h) }
+        for (z, a) in [(Float(0.32), Float(0)), (-0.32, .pi)] { let p = ModelEntity(mesh: plane, materials: [m]); p.position.z = z; p.orientation = simd_quatf(angle: a, axis: [0, 1, 0]); e.addChild(p) }
+        return e
+    }
+
+    /// Ворота. Первый ребёнок - эмблема инструмента, сквозь которую и пробегает бегун.
+    static func gate(_ g: Gate) -> Entity {
+        let e = Entity(), tint = g.isRare ? UIColor(red: 0.56, green: 0.2, blue: 0.95, alpha: 1) : g.genre.uiColor, w = g.width, rare: RareSound? = if case .rare(let s) = g.kind { s } else { nil }
+        let symbol = rare?.icon ?? g.instrument.icon, name = rare?.name ?? g.instrument.name
+        let emblem = board(2.1, 2.1, picture("emblem \(symbol) \(tint)", size: CGSize(width: 512, height: 512)) { r in
+            tint.setFill(); UIBezierPath(ovalIn: r.insetBy(dx: 14, dy: 14)).fill(); UIColor.white.setStroke(); let ring = UIBezierPath(ovalIn: r.insetBy(dx: 24, dy: 24)); ring.lineWidth = 26; ring.stroke()
+            icon(symbol, in: r.insetBy(dx: 125, dy: 125))
+        })
+        for c in emblem.children { c.position.z *= 0.1 }
+        e.addChild(emblem)
+        e.addChild(ModelEntity(mesh: mesh("rim \(w)") { extrude(arch(w - 0.24, post: 0.98, height: 4.3), depth: 0.3) }, materials: [plain(.white)]))
+        e.addChild(ModelEntity(mesh: mesh("arch \(w)") { extrude(arch(w, post: 0.72, height: 4.4), depth: 0.6) }, materials: [plain(tint)]))
+        let veil = ModelEntity(mesh: mesh("veil \(w)") { .generatePlane(width: Float(w), height: 4.4) }, materials: [plain(tint, 0.2)]), back = veil.clone(recursive: false); back.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0])
+        for v in [veil, back] { v.position.y = 2.2; e.addChild(v) }
+        let line = ModelEntity(mesh: mesh("line \(w)") { .generateBox(width: Float(w), height: 0.03, depth: 0.6) }, materials: [plain(tint)]); line.position.y = 0.03; e.addChild(line)
+        let title = board(5.2, 1.3, picture("title \(name) \(tint)", size: CGSize(width: 1024, height: 256)) { r in
+            UIColor(red: 0.07, green: 0.08, blue: 0.11, alpha: 1).setFill(); UIBezierPath(roundedRect: r.insetBy(dx: 6, dy: 6), cornerRadius: 90).fill(); tint.setStroke(); let b = UIBezierPath(roundedRect: r.insetBy(dx: 14, dy: 14), cornerRadius: 84); b.lineWidth = 16; b.stroke()
+            text(name, in: r.insetBy(dx: 70, dy: 45))
+        }); title.position.y = 5.55; for c in title.children { c.position.z *= 1.1 }; e.addChild(title)
+        return e
+    }
+    /// Указатель развилки: стрелка и жанр улицы.
+    static func sign(_ g: Genre) -> (e: Entity, arrow: Entity) {
+        let e = Entity(), arrow = Entity()
+        func shape(_ k: Double) -> Path { var p = Path(); p.addLines([CGPoint(x: 0, y: 0.78 + k), CGPoint(x: 0.66 + k * 1.3, y: 0.05 - k * 0.4), CGPoint(x: 0.25 + k, y: 0.05 - k * 0.4), CGPoint(x: 0.25 + k, y: -0.7 - k), CGPoint(x: -0.25 - k, y: -0.7 - k), CGPoint(x: -0.25 - k, y: 0.05 - k * 0.4), CGPoint(x: -0.66 - k * 1.3, y: 0.05 - k * 0.4)]); p.closeSubpath(); return p }
+        arrow.addChild(ModelEntity(mesh: mesh("arrow rim") { extrude(shape(0.13), depth: 0.1) }, materials: [plain(.white)])); arrow.addChild(ModelEntity(mesh: mesh("arrow") { extrude(shape(0), depth: 0.2) }, materials: [plain(g.uiColor)]))
+        arrow.position.y = 1.3; e.addChild(arrow)
+        let label = board(2.9, 0.75, picture("sign \(g)", size: CGSize(width: 928, height: 240)) { r in
+            UIColor.white.setFill(); UIBezierPath(roundedRect: r, cornerRadius: 80).fill(); g.uiColor.setFill(); UIBezierPath(roundedRect: r.insetBy(dx: 14, dy: 14), cornerRadius: 68).fill(); text(g.title, in: r.insetBy(dx: 60, dy: 42))
+        }); for c in label.children { c.position.z *= 0.1 }; e.addChild(label)
+        return (e, arrow)
     }
 }
