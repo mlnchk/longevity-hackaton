@@ -236,7 +236,10 @@ struct Composer: Sendable {
 public struct Jam: Sendable {
     /// Обычно темп бега пишет партию столько метров после ворот.
     public static let zone = 40.0
-    public struct Part: Equatable, Sendable { public let instrument: Instrument, genre: Genre }
+    public struct Part: Equatable, Sendable {
+        public let instrument: Instrument, genre: Genre
+        public init(instrument: Instrument, genre: Genre) { self.instrument = instrument; self.genre = genre }
+    }
     public struct Take: Sendable {
         public let part: Part
         /// Метров до конца записи.

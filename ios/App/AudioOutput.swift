@@ -12,30 +12,39 @@ final class AudioOutput {
         UserDefaults.standard.bool(forKey: "mute")
         #endif
     }()
-    private let engine = AVAudioEngine()
-    private var node: AVAudioSourceNode?, observers: [NSObjectProtocol] = []
+    private var engine = AVAudioEngine()
+    private var live: (synth: Synth, recorder: Recorder?, rate: Double)?, observers: [NSObjectProtocol] = []
+    /// Звук забрал звонок или другое приложение. Не отбираем, пока нам его не вернут.
+    private var interrupted = false
     var sampleRate: Double { let r = AVAudioSession.sharedInstance().sampleRate; return r > 8000 ? r : 48000 }
 
     init() {
         let nc = NotificationCenter.default
         observers = [AVAudioSession.interruptionNotification, .AVAudioEngineConfigurationChange, AVAudioSession.mediaServicesWereResetNotification, UIApplication.willEnterForegroundNotification].map { name in
             nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
-                if name == AVAudioSession.interruptionNotification, n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt != 0 { return }
-                self?.resume()
+                guard let self else { return }
+                if name == AVAudioSession.interruptionNotification, n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt != 0 { interrupted = true; return }
+                if name != .AVAudioEngineConfigurationChange { interrupted = false }
+                // После сброса звуковой службы старый движок мёртв.
+                if name == AVAudioSession.mediaServicesWereResetNotification, live != nil { engine = AVAudioEngine(); build() } else { keep() }
             }
         }
     }
-    func play(_ synth: Synth) {
-        stop()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default); try? AVAudioSession.sharedInstance().setActive(true)
-        let f = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
+    /// `recorder` получает готовый звук до регулятора громкости: запись идёт и в беззвучном режиме.
+    func play(_ synth: Synth, into recorder: Recorder?, rate: Double) { stop(); interrupted = false; live = (synth, recorder, rate); build() }
+    private func build() {
+        guard let (synth, recorder, rate) = live else { return }
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!, bus = AVAudioMixerNode()
         let n = AVAudioSourceNode(format: f) { _, _, count, list in
             let b = UnsafeMutableAudioBufferListPointer(list)
             synth.render(left: b[0].mData!.assumingMemoryBound(to: Float.self), right: b[1].mData!.assumingMemoryBound(to: Float.self), frames: Int(count)); return noErr
         }
-        node = n; engine.attach(n); engine.connect(n, to: engine.mainMixerNode, format: f)
-        engine.mainMixerNode.outputVolume = Self.silent ? 0 : 1; resume()
+        engine.attach(n); engine.attach(bus); engine.connect(n, to: bus, format: f); engine.connect(bus, to: engine.mainMixerNode, format: f)
+        if let recorder { bus.installTap(onBus: 0, bufferSize: 4096, format: f) { b, _ in recorder.write(b) } }
+        engine.mainMixerNode.outputVolume = Self.silent ? 0 : 1; keep()
     }
-    private func resume() { guard node != nil, !engine.isRunning else { return }; try? AVAudioSession.sharedInstance().setActive(true); try? engine.start() }
-    func stop() { engine.stop(); if let n = node { engine.detach(n); node = nil } }
+    /// Возвращает звук, если он остановился. После звонка первая попытка иногда не удаётся, поэтому игра зовёт это каждые 3 секунды.
+    func keep() { guard live != nil, !interrupted, !engine.isRunning else { return }; try? AVAudioSession.sharedInstance().setActive(true); try? engine.start() }
+    func stop() { live = nil; engine.stop(); engine = AVAudioEngine() }
 }

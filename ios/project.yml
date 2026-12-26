@@ -25,8 +25,8 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio, location]
-        NSCameraUsageDescription: Камера показывает дорожку, а приложение рисует на ней ноты. Видео не сохраняется.
-        NSLocationWhenInUseUsageDescription: По месту мы находим дорожки рядом и считаем, где лежат ноты.
-        NSLocationTemporaryUsageDescriptionDictionary: { Run: Без точного места нельзя понять, на какой ты дорожке и где лежат ноты. }
+        NSCameraUsageDescription: Камера показывает дорожку, а приложение рисует на ней ворота. Видео не сохраняется.
+        NSLocationWhenInUseUsageDescription: По месту мы находим дорожки рядом и считаем, где стоят ворота.
+        NSLocationTemporaryUsageDescriptionDictionary: { Run: Без точного места нельзя понять, на какой ты дорожке и где стоят ворота. }
         NSMotionUsageDescription: Темп музыки подстраивается под твои шаги.
         ITSAppUsesNonExemptEncryption: false

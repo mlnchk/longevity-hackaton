@@ -14,6 +14,7 @@ import SwiftUI
     @ObservationIgnored var focus = CGPoint.zero
     @ObservationIgnored var size = CGSize.zero
     @ObservationIgnored var art: MapArt?
+    @ObservationIgnored var trail: (count: Int, box: CGRect)?
     @ObservationIgnored private var glide = P2.zero
     @ObservationIgnored private var time = 0.0
     @ObservationIgnored private var placed = false
@@ -139,10 +140,15 @@ struct GameMap: View {
     private var size: CGSize { camera.size }
     private func advance(_ now: Double, _ s: CGSize) {
         camera.size = s; if camera.art?.version != m.mapVersion { camera.art = MapArt(m.network, version: m.mapVersion) }
-        if mode == .trail, let run = m.run {
-            let xs = run.trail.map(\.p.x), ys = run.trail.map(\.p.y), a = P2(xs.min() ?? 0, ys.min() ?? 0), b = P2(xs.max() ?? 0, ys.max() ?? 0), d = b - a
-            camera.center = (a + b) / 2; camera.up = .pi / 2; camera.focus = CGPoint(x: size.width / 2, y: size.height / 2)
-            camera.scale = min(5, 0.82 * min(size.width / max(30, d.x), size.height / max(30, d.y * MapCamera.tilt))); return
+        if mode == .trail {
+            let pts = m.finished.points
+            if camera.trail?.count != pts.count {
+                let xs = pts.map(\.position.x), ys = pts.map(\.position.y), a = P2(xs.min() ?? 0, ys.min() ?? 0), b = P2(xs.max() ?? 0, ys.max() ?? 0)
+                camera.trail = (pts.count, CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y))
+            }
+            let box = camera.trail!.box, d = P2(box.width, box.height)
+            camera.center = P2(box.midX, box.midY) + shift; camera.up = .pi / 2; camera.focus = CGPoint(x: size.width / 2, y: size.height / 2)
+            camera.scale = min(5, 0.8 * min(size.width / max(30, d.x), size.height / max(30, d.y * MapCamera.tilt))); return
         }
         let moving = m.phase == .running && m.speed > 0.7, clear = size.height - top - bottom
         camera.tick(now, target: m.here, course: moving ? m.look : nil, focus: CGPoint(x: size.width / 2, y: top + clear * (mode == .home ? 0.5 : 0.66)), scale: mode == .home ? 1.7 : 3)
@@ -186,6 +192,7 @@ struct GameMap: View {
         land.stroke(roads, with: .color(Self.roadEdge), style: line(max(5.5, 4 / k))); land.stroke(roads, with: .color(.white), style: line(max(4.4, 2.6 / k)))
         for q in Genre.allCases { land.stroke(gather(art.lanes.filter { $0.genre == q }.map(\.shape)), with: .color(q.color.opacity(0.62)), style: line(max(3, 2.6 / k))) }
 
+        if mode == .trail { finished(&g, land, t, k); return }
         // Пройденное и путь к выбранным воротам.
         var parts: [(level: Int, path: Path)] = [], prev: P2?
         for p in run.trail {
@@ -195,7 +202,6 @@ struct GameMap: View {
         }
         for p in parts { land.stroke(p.path, with: .color(Self.ink), style: line(max(3.4, 7 / k))) }
         for p in parts { land.stroke(p.path, with: .color(heat(p.level)), style: line(max(2, 4 / k))) }
-        if mode == .trail { return }
         if let target = m.target {
             var p = Path(); p.addLines(target.route.map { CGPoint(x: $0.x, y: $0.y) }); let w = max(2.6, 7 / k)
             land.stroke(p, with: .color(.white), style: line(w * 1.7))
@@ -219,7 +225,7 @@ struct GameMap: View {
         }
         items(&g, run, t, time)
         for r in run.visibleRares { rare(&g, r, run.elapsed, t, time) }
-        player(&g, t, time)
+        player(&g, t, time, at: m.here, look: m.look)
     }
 
     private func items(_ g: inout GraphicsContext, _ run: Run, _ t: CGAffineTransform, _ time: Double) {
@@ -241,30 +247,57 @@ struct GameMap: View {
             }
             if chosen { g.stroke(Path(ellipseIn: box.insetBy(dx: -5, dy: -5)), with: .color(Self.ink), lineWidth: 3.5) }
         }
-        // Стрелки на развилках: у ближних ещё и подпись жанра. Поверх ворот, иначе её не прочесть.
-        if k > 1.6 {
-            for f in run.forks where simd_distance(f.position, m.here) < 220 {
-                let close = m.phase == .running && simd_distance(f.position, m.here) < 45 && Set(f.exits.map(\.genre)).count > 1
-                for e in f.exits {
-                    let a = CGPoint(x: f.position.x, y: f.position.y).applying(t), b = CGPoint(x: e.at.x, y: e.at.y).applying(t), turn = atan2(b.y - a.y, b.x - a.x), z = close ? 1.35 : 0.8
-                    var p = Path(); p.addLines([CGPoint(x: 11, y: 0), CGPoint(x: -7, y: 9), CGPoint(x: -3, y: 0), CGPoint(x: -7, y: -9)]); p.closeSubpath()
-                    let arrow = p.applying(CGAffineTransform(scaleX: z, y: z)).applying(CGAffineTransform(rotationAngle: turn)).applying(CGAffineTransform(translationX: b.x, y: b.y))
-                    g.stroke(arrow, with: .color(.white), style: StrokeStyle(lineWidth: 5, lineJoin: .round)); g.fill(arrow, with: .color(e.genre.color))
-                    if close {
-                        let label = g.resolve(Text(e.genre.title).font(.system(size: 15, weight: .heavy)).foregroundStyle(.white)), n = label.measure(in: CGSize(width: 200, height: 40)), c = CGPoint(x: b.x + cos(turn) * (n.width / 2 + 24), y: b.y + sin(turn) * 26)
-                        g.fill(Path(roundedRect: CGRect(x: c.x - n.width / 2 - 8, y: c.y - 13, width: n.width + 16, height: 26), cornerRadius: 13), with: .color(e.genre.color)); g.draw(label, at: c)
-                    }
-                }
+        // Стрелки на развилках поверх ворот. Ближайшая развилка впереди подписана: что даёт каждая дорога.
+        guard k > 1.6 else { return }
+        let to = { (f: Fork) in f.position - m.here }, near = run.forks.filter { simd_distance($0.position, m.here) < 220 }
+        let next = m.phase == .running ? near.filter { let v = to($0), d = simd_length(v); return d < 70 && (d < 12 || simd_dot(v, P2(cos(m.look), sin(m.look))) > 0.5 * d) }.min { simd_length(to($0)) < simd_length(to($1)) } : nil
+        for f in near.filter({ $0.id != next?.id }) + (next.map { [$0] } ?? []) {
+            let close = f.id == next?.id, a = CGPoint(x: f.position.x, y: f.position.y).applying(t)
+            for e in f.exits {
+                // Дорога, по которой прибежали, подписи не требует.
+                let back = simd_length(to(f)) > 6 && abs(angleDiff(e.direction, atan2(-to(f).y, -to(f).x))) < 0.7
+                let b = CGPoint(x: e.at.x, y: e.at.y).applying(t), turn = atan2(b.y - a.y, b.x - a.x), z = close && !back ? 1.35 : 0.8
+                var p = Path(); p.addLines([CGPoint(x: 11, y: 0), CGPoint(x: -7, y: 9), CGPoint(x: -3, y: 0), CGPoint(x: -7, y: -9)]); p.closeSubpath()
+                let arrow = p.applying(CGAffineTransform(scaleX: z, y: z)).applying(CGAffineTransform(rotationAngle: turn)).applying(CGAffineTransform(translationX: b.x, y: b.y))
+                g.stroke(arrow, with: .color(.white), style: StrokeStyle(lineWidth: 5, lineJoin: .round)); g.fill(arrow, with: .color(e.genre.color))
+                guard close, !back, let i = e.instrument else { continue }
+                let label = g.resolve(Text("\(Image(systemName: i.icon)) \(i.name)").font(.system(size: 17, weight: .heavy)).foregroundStyle(.white)), n = label.measure(in: CGSize(width: 220, height: 40)), c = CGPoint(x: b.x + cos(turn) * (n.width / 2 + 28), y: b.y + sin(turn) * 34)
+                let pill = Path(roundedRect: CGRect(x: c.x - n.width / 2 - 11, y: c.y - 17, width: n.width + 22, height: 34), cornerRadius: 17)
+                g.stroke(pill, with: .color(.white), lineWidth: 5); g.fill(pill, with: .color(e.genre.color)); g.draw(label, at: c)
             }
         }
     }
-    private func player(_ g: inout GraphicsContext, _ t: CGAffineTransform, _ time: Double) {
-        let q = CGPoint(x: m.here.x, y: m.here.y).applying(t), pulse = (time * 0.8).truncatingRemainder(dividingBy: 1), r = 8 * camera.scale * (0.3 + 0.7 * pulse)
+    /// Прошлая пробежка могла начаться от другой нулевой точки карты.
+    private var shift: P2 { m.network.projection.meters(m.finished.origin) }
+    /// Итог: весь путь бледный, прослушанная часть яркая, бегун стоит там, где звучала эта секунда.
+    private func finished(_ g: inout GraphicsContext, _ land: GraphicsContext, _ t: CGAffineTransform, _ k: Double) {
+        let log = m.finished, now = m.playback?.now ?? 0, move = shift
+        guard let here = log.position(at: now), let i = log.index(at: now) else { return }
+        // Пока запись не трогали, виден весь путь в цвет.
+        let upTo = m.playback == nil || now == 0 ? log.points.count : i + 1
+        func line(_ w: Double) -> StrokeStyle { StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round) }
+        var all = Path(), parts: [(genre: Genre, path: Path)] = [], prev: P2?
+        for (n, p) in log.points.enumerated() {
+            let q = CGPoint(x: p.position.x + move.x, y: p.position.y + move.y), last = prev.map { CGPoint(x: $0.x + move.x, y: $0.y + move.y) }, jump = prev.map { simd_distance($0, p.position) > 40 } ?? true
+            if jump { all.move(to: q) } else { all.addLine(to: q) }
+            if n < upTo {
+                if parts.last?.genre != p.genre || jump { var x = Path(); x.move(to: jump ? q : last!); parts.append((p.genre, x)) }
+                parts[parts.count - 1].path.addLine(to: q)
+            }
+            prev = p.position
+        }
+        land.stroke(all, with: .color(Self.ink), style: line(9 / k)); land.stroke(all, with: .color(.white), style: line(5 / k))
+        for p in parts { land.stroke(p.path, with: .color(p.genre.color), style: line(6 / k)) }
+        let next = log.position(at: now + 2) ?? here, d = next - here
+        player(&g, t, now, at: here + move, look: simd_length(d) > 0.3 ? atan2(d.y, d.x) : .pi / 2)
+    }
+    private func player(_ g: inout GraphicsContext, _ t: CGAffineTransform, _ time: Double, at p: P2, look: Double) {
+        let q = CGPoint(x: p.x, y: p.y).applying(t), pulse = (time * 0.8).truncatingRemainder(dividingBy: 1), r = 8 * camera.scale * (0.3 + 0.7 * pulse)
         g.stroke(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r * MapCamera.tilt, width: r * 2, height: r * 2 * MapCamera.tilt)), with: .color(Self.ink.opacity(1 - pulse)), lineWidth: 3)
-        let up = CGPoint(x: m.here.x + cos(m.look), y: m.here.y + sin(m.look)).applying(t), a = atan2(up.y - q.y, up.x - q.x)
+        let up = CGPoint(x: p.x + cos(look), y: p.y + sin(look)).applying(t), a = atan2(up.y - q.y, up.x - q.x)
         var arrow = Path(); arrow.move(to: CGPoint(x: 23, y: 0)); arrow.addLine(to: CGPoint(x: -15, y: 16)); arrow.addLine(to: CGPoint(x: -7, y: 0)); arrow.addLine(to: CGPoint(x: -15, y: -16)); arrow.closeSubpath()
-        let p = arrow.applying(CGAffineTransform(rotationAngle: a)).applying(CGAffineTransform(translationX: q.x, y: q.y))
-        g.stroke(p, with: .color(.white), style: StrokeStyle(lineWidth: 8, lineJoin: .round)); g.fill(p, with: .color(Self.ink)); g.stroke(p, with: .color(Self.ink), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+        let shape = arrow.applying(CGAffineTransform(rotationAngle: a)).applying(CGAffineTransform(translationX: q.x, y: q.y))
+        g.stroke(shape, with: .color(.white), style: StrokeStyle(lineWidth: 8, lineJoin: .round)); g.fill(shape, with: .color(Self.ink)); g.stroke(shape, with: .color(Self.ink), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
     }
     private func rare(_ g: inout GraphicsContext, _ r: Rare, _ elapsed: Double, _ t: CGAffineTransform, _ time: Double) {
         let spot = rareSpot(r.position, t), q = spot.at, ground = CGPoint(x: r.position.x, y: r.position.y).applying(t), left = r.expires - elapsed, urgent = left < 120

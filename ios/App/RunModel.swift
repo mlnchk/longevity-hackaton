@@ -23,6 +23,10 @@ import UIKit
     /// Направление взгляда или бега.
     @ObservationIgnored private(set) var look = Double.pi / 2
     private(set) var speed = 0.0
+    /// Что бегун играет: какая партия пишется, что уже в составе, как темп меняет музыку.
+    private(set) var jam: Jam?
+    /// Ближайшие ворота впереди: что они предлагают и сколько до них.
+    private(set) var ahead: (gate: Gate, distance: Double)?
     private(set) var level = 0
     private(set) var score = 0
     /// Жанр дорожки под ногами: в нём откроется следующий инструмент.
@@ -52,7 +56,11 @@ import UIKit
     var testLayout = UserDefaults.standard.bool(forKey: "testLayout") { didSet { UserDefaults.standard.set(testLayout, forKey: "testLayout"); rebuild(at: here) } }
     /// Скорость симуляции, км/ч.
     var demoSpeed = 8.0
-    private(set) var playingBack = false
+    /// Законченная пробежка: след и цифры. Запись звука может не получиться, след остаётся.
+    private(set) var finished = RunLog()
+    private(set) var playback: Playback?
+    /// Есть что послушать с прошлого раза, даже если приложение тогда упало.
+    private(set) var lastRun: URL?
 
     // Горячие данные кадра, интерфейс за ними не следит.
     @ObservationIgnored var aligner = Aligner()
@@ -61,6 +69,9 @@ import UIKit
     @ObservationIgnored var onPass: ((Gate) -> Void)?
     @ObservationIgnored var arPosition: P2?
     @ObservationIgnored private var synth: Synth?
+    @ObservationIgnored private var recorder: Recorder?
+    @ObservationIgnored private var lastMark = 0.0
+    @ObservationIgnored private var lastKeep = 0.0
     @ObservationIgnored private let audio = AudioOutput()
     @ObservationIgnored private let location = CLLocationManager()
     @ObservationIgnored private let pedometer = CMPedometer()
@@ -82,6 +93,7 @@ import UIKit
     @ObservationIgnored private var located = false
     @ObservationIgnored private var bootAt = Date.now
     @ObservationIgnored private var loaded: (center: P2, radius: Double)?
+    @ObservationIgnored private var loading = P2.zero
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var seed = RunModel.today
     #if DEBUG
@@ -92,6 +104,8 @@ import UIKit
 
     /// Вшитый участок: озёра Ang Kaew и Tad Chompoo, кампус Chiang Mai University.
     static let campus = GeoPoint(lat: 18.8054, lon: 98.9487)
+    /// Обычная скорость бегуна с прошлых пробежек.
+    private static var usual: Double { get { let v = UserDefaults.standard.double(forKey: "usual"); return (1.2...5).contains(v) ? v : beginnerPace } set { UserDefaults.standard.set(newValue, forKey: "usual") } }
     /// Раскладка меняется каждый день: на том же маршруте ворота стоят иначе.
     private static var today: UInt64 { UInt64(Date.now.timeIntervalSince1970 / 86400) }
 
@@ -100,15 +114,22 @@ import UIKit
         location.delegate = self
         location.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         location.activityType = .fitness
-        rebuild(at: .zero); bootAt = .now
+        rebuild(at: .zero); bootAt = .now; lastRun = Recorder.last()
         #if DEBUG
         // Для проверки из терминала: simctl launch ... -demo YES -kmh 16 -camera YES -warp 10 -finish 20
-        let d = UserDefaults.standard
+        let d = UserDefaults.standard, end = d.integer(forKey: "finish")
+        // -finish 20 -play YES -seek 60 открывает итог и играет запись, -again YES возвращается на карту и стартует снова.
+        if end > 0 { Task {
+            try? await Task.sleep(for: .seconds(end)); finish()
+            if d.integer(forKey: "seek") > 0 { playback?.seek(to: Double(d.integer(forKey: "seek"))) }
+            if d.bool(forKey: "play") { playback?.play() }
+            if d.bool(forKey: "again") { try? await Task.sleep(for: .seconds(2)); home(); try? await Task.sleep(for: .seconds(3)); start() }
+        } }
+        if d.bool(forKey: "last") { openLast(); return }
         if d.bool(forKey: "demo") {
             startDemo(); warp = max(1, d.integer(forKey: "warp"))
             if d.bool(forKey: "camera") { toggleCamera() }
             if d.integer(forKey: "kmh") > 0 { demoSpeed = Double(d.integer(forKey: "kmh")) }
-            let end = d.integer(forKey: "finish"); if end > 0 { Task { try? await Task.sleep(for: .seconds(end)); finish() } }
             return
         }
         if d.bool(forKey: "run") { Task { try? await Task.sleep(for: .seconds(3)); start() } }
@@ -158,11 +179,17 @@ import UIKit
         }
         loadIfNeeded()
     }
+    /// Загруженные дорожки есть рядом с бегуном, а не только в прошлом месте.
+    private var covered: Bool { network.snap(here, within: 300) != nil }
     private func loadIfNeeded() {
-        guard located, loadTask == nil else { return }
+        guard located else { return }
+        // Бегун уехал, пока грузилось прежнее место: оно больше не нужно.
+        if loadTask != nil, simd_distance(loading, here) > 300 { loadTask?.cancel(); loadTask = nil }
+        guard loadTask == nil else { return }
         if let l = loaded, simd_distance(l.center, here) < l.radius - 350 { return }
+        loading = here
         let c = here, origin = network.projection.origin, geo = network.projection.geo(c)
-        if network.playable.isEmpty { status = .loading }
+        if !covered { status = .loading }
         loadTask = Task { await load(around: geo, center: c, origin: origin) }
     }
     /// Сначала ближние дорожки, потом дальние. При ошибке пробуем снова, а бег в это время идёт в свободном режиме.
@@ -183,7 +210,7 @@ import UIKit
                 done = r
             }
             if done == 900 { loaded = (center, 900); return }
-            if done == 0, network.playable.isEmpty { status = .offline }
+            if done == 0, !covered { status = .offline }
             try? await Task.sleep(for: .seconds(15))
         }
     }
@@ -205,7 +232,7 @@ import UIKit
     private func show(_ data: Data, _ origin: GeoPoint) async -> Bool {
         guard let net = try? await Task.detached(operation: { try PathNetwork(json: data, origin: origin) }).value, !Task.isCancelled else { return false }
         // Новый участок пуст, а старый ещё под ногами: оставляем старый.
-        guard !net.playable.isEmpty || network.playable.isEmpty else { return true }
+        guard !net.playable.isEmpty || !covered else { return true }
         network = net; status = net.playable.isEmpty ? .noPaths : .ready
         if phase == .running { run?.adopt(net) } else { rebuild(at: here) }
         return true
@@ -235,8 +262,9 @@ import UIKit
     }
     private func begin() {
         aligner = Aligner(); drive = Drive(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; geoAt = -10; lastPing = 0
-        target = nil; level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; camera = false; playingBack = false; warp = 1
-        let s = Synth(sampleRate: audio.sampleRate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970)); synth = s; audio.play(s)
+        target = nil; level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; camera = false; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
+        let rate = audio.sampleRate, s = Synth(sampleRate: rate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970), usual: isDemo ? beginnerPace : Self.usual); synth = s; jam = s.jam; ahead = nil
+        recorder = Recorder(sampleRate: rate); audio.play(s, into: recorder, rate: rate)
         phase = .running; UIApplication.shared.isIdleTimerDisabled = true; lastStep = CACurrentMediaTime()
         timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -250,15 +278,18 @@ import UIKit
     }
     func finish() {
         timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
-        demo = nil; onPass = nil; audio.stop(); toast = nil; camera = false; phase = .done; UIApplication.shared.isIdleTimerDisabled = false
+        if !isDemo, let v = synth?.jam.usual { Self.usual = v }
+        demo = nil; onPass = nil; mark(); audio.stop(); recorder?.close(); toast = nil; camera = false; UIApplication.shared.isIdleTimerDisabled = false
+        playback = recorder.flatMap { Playback($0.folder) }; finished = recorder?.log ?? RunLog(); recorder = nil; phase = .done
     }
-    func togglePlayback() {
-        guard let s = synth else { return }
-        playingBack.toggle()
-        if playingBack { s.update { $0.effort = 1; $0.bpm = max(150, $0.bpm) }; audio.play(s) } else { audio.stop() }
+    /// Прошлая пробежка из файла.
+    func openLast() {
+        guard let u = lastRun, let p = Playback(u) else { say("Запись не открылась"); lastRun = nil; return }
+        playback = p; finished = p.log; phase = .done
     }
+    private func mark() { if let run { recorder?.mark(run, origin: network.projection.origin) } }
     func home() {
-        audio.stop(); synth = nil; playingBack = false; phase = .home; toast = nil
+        playback?.close(); playback = nil; synth = nil; phase = .home; toast = nil; lastRun = Recorder.last()
         if isDemo { isDemo = false; located = false; loaded = nil; loadTask?.cancel(); loadTask = nil; network = .empty(origin: Self.campus); status = .locating; here = .zero }
         rebuild(at: here); bootAt = .now; findPlace()
     }
@@ -290,9 +321,15 @@ import UIKit
             lastUI = clock; place = here; score = run?.score ?? 0; speed = track.speed; accuracy = track.accuracy; bySteps = track.bySteps
             if let g = run?.genre, g != genre { genre = g }
             if let t = target, clock - routedAt > 1.5 { select(t.gate) }
+            if clock - lastMark >= 0.5 { lastMark = clock; mark() }
+            if clock - lastKeep > 3 { lastKeep = clock; audio.keep() }
             let h = findHint(); if h != hint { hint = h }
             if seconds != Int(run?.elapsed ?? 0) { seconds = Int(run?.elapsed ?? 0) }
-            let lv = Stage.level(score); if lv != level { level = lv; say("\(Stage.all[lv].name): \(genre.title)"); UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            let was = jam?.take; jam = synth?.jam
+            // Партия дописана и закрепилась в треке.
+            if was != nil, jam?.take == nil { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            ahead = nearest().map { ($0, simd_distance($0.position, here)) }
+            let lv = Stage.level(score) + Stage.lift(score); if lv != level { level = lv; if lv >= Stage.all.count - 1 { say(Stage.title(score)) } }
         }
     }
     private func tick(_ dt: Double) {
@@ -309,6 +346,7 @@ import UIKit
         let v = track.speed
         // Нет данных о шагах - оцениваем каденс по скорости.
         drive.update(speed: v, cadence: cadence > 0 ? cadence : v < 0.5 ? 0 : min(186, max(90, 60 + v * 46)), dt: dt)
+        synth?.run(speed: v, cadence: cadence, dt: dt)
         for g in run?.move(to: here, dt: dt) ?? [] { passed(g) }
         let sc = run?.score ?? 0
         synth?.update { c in
@@ -331,20 +369,35 @@ import UIKit
         let near = nearest(), d = near.map { simd_distance($0.position, here) }
         if camera {
             if clock - lastAR > 1 { return trackingIssue ?? "Включаю камеру. Наведи её на дорогу впереди" }
-            guard let d else { return "Рядом нет дорожек. Беги, ворота появятся впереди" }
+            guard let d else { return empty }
             if d > WorldScene.sight { return "Ворот в кадре нет: ближайшие в \(Int(d)) м, стрелка внизу" }
             if clock - geoAt > 5, let a = accuracy, a > 25 { return "GPS врёт на \(Int(a)) м: ворота могут стоять мимо дороги" }
             return nil
         }
-        return near == nil ? "Рядом нет дорожек. Беги, ворота появятся впереди" : nil
+        return near == nil ? empty : nil
+    }
+    /// Ворот вокруг нет совсем: причина и что делать.
+    private var empty: String {
+        let why = switch status {
+        case .locating: "GPS ещё не нашёл тебя"
+        case .imprecise: "Выключена «Точная геопозиция»"
+        case .denied: "Нет доступа к геопозиции"
+        case .loading: "Загружаю дорожки"
+        case .offline: "Карта не загрузилась, пробую снова"
+        case .ready, .noPaths: "Рядом нет дорожек"
+        }
+        return why + ". Беги вперёд, ворота появятся перед тобой"
     }
     /// Редкие ворота, если выбраны они.
     var targetRare: Rare? { run?.visibleRares.first { $0.id == target?.gate.id } }
     /// Фаза доли 0...1 для анимации.
-    func beat() -> Double { phase == .running || playingBack ? synth?.beat.phase ?? 1 : 1 }
+    func beat() -> Double { phase == .running ? synth?.beat.phase ?? 1 : 1 }
     private func passed(_ g: Gate) {
         if case .rare(let s) = g.kind { synth?.collect(rare: s); say("Новый голос: \(s.name)") }
-        else { synth?.collect(index: caught, pan: 0, record: true); caught += 1 }
+        else {
+            synth?.collect(index: caught, pan: 0, record: false); caught += 1
+            synth?.gate(g.instrument, g.genre, zone: run?.test == true ? 12 : Jam.zone); recorder?.mark(Jam.Part(instrument: g.instrument, genre: g.genre))
+        }
         flash = (flash.count + 1, g.genre)
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred(); onPass?(g)
     }

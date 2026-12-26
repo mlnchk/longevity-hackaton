@@ -1,10 +1,17 @@
 import Foundation
 import simd
 
-/// Что лежит в воротах. Номер совпадает со ступенью трека, которую этот инструмент открывает.
+/// Инструмент в воротах. Темп бега после ворот пишет его партию.
 public enum Instrument: Int, CaseIterable, Sendable {
     case pulse = 1, clicks, bass, claps, chords, kick, arp, rave, lead, full
-    public var name: String { Stage.all[rawValue].name }
+    public var name: String {
+        switch self {
+        case .pulse, .kick: "Бочка"; case .clicks: "Тарелки"; case .claps: "Хлопки"; case .bass, .rave: "Бас"
+        case .chords: "Аккорды"; case .arp: "Арпеджио"; case .lead: "Мелодия"; case .full: "Полный газ"
+        }
+    }
+    /// Что ворота предлагают: по одному инструменту на каждое место в составе трека.
+    public static let band: [Instrument] = [.kick, .clicks, .claps, .bass, .chords, .arp, .lead]
 }
 
 /// Ворота поперёк дороги. Бегун собирает то, что внутри, когда пробегает сквозь них.
@@ -39,8 +46,10 @@ public struct Rare: Identifiable, Sendable {
 
 /// Развилка: куда ведут ответвления и какой там жанр.
 public struct Fork: Identifiable, Sendable {
-    public struct Exit: Sendable { public let at: P2, direction: Double, genre: Genre }
-    public let id: Int, position: P2, exits: [Exit]
+    /// `instrument` и `genre` - из первых ворот на этой дороге. Инструмента нет, если ворот на ней не нашлось.
+    public struct Exit: Sendable { public let at: P2, direction: Double; public internal(set) var genre: Genre, instrument: Instrument?, gate: Int?; let way: Int, forward: Bool }
+    public let id: Int, position: P2
+    public internal(set) var exits: [Exit]
 }
 
 /// Темп новичка: 8 минут на километр.
@@ -118,8 +127,6 @@ public struct Run: Sendable {
     public private(set) var distance = 0.0, moving = 0.0, elapsed = 0.0
     public private(set) var trail: [(p: P2, level: Int)] = []
     public var level: Int { Stage.level(score) }
-    /// Что лежит в следующих обычных воротах.
-    public var nextInstrument: Instrument { Instrument(rawValue: min(level + 1, Instrument.full.rawValue))! }
 
     private var network: PathNetwork, fromStart: Reach, playable: [Way] = []
     private let seed: UInt64
@@ -169,12 +176,13 @@ public struct Run: Sendable {
                 if simd_distance(p, start) > first * 0.7, calm(p, w), free(p, w, gap * 0.95), !corners.contains(where: { simd_distance_squared($0, p) < (test ? 25 : 81) }) { stand(w, p); s += gap } else { s += 4 }
             }
         }
+        handOut(keeping: Set(seen.map(\.id)))
     }
     /// Тихая улица упирается в крупную: на самом перекрёстке ворот нет.
     private func calm(_ p: P2, _ w: Way) -> Bool { w.kind == .path || network.nearest(p, in: network.majors, within: 12) == nil }
     private mutating func stand(_ w: Way, _ p: P2) {
         // Номер зависит от места, а не от порядка: при догрузке карты те же ворота остаются теми же.
-        put(Gate(id: w.id * 4096 + Int(abs(p.x * 3 + p.y * 7)) % 4096, kind: .plain, position: p, direction: heading(w, p), width: Self.width(w), genre: paint(w, p), instrument: nextInstrument))
+        put(Gate(id: w.id * 4096 + Int(abs(p.x * 3 + p.y * 7)) % 4096, kind: .plain, position: p, direction: heading(w, p), width: Self.width(w), genre: paint(w, p), instrument: Instrument.band[0]))
     }
     private func heading(_ w: Way, _ p: P2) -> Double { network.nearest(p, in: [w], within: 5)?.direction ?? 0 }
     private static func width(_ w: Way) -> Double { switch w.kind { case .path: 7; case .tertiary: 11; default: 9 } }
@@ -198,7 +206,7 @@ public struct Run: Sendable {
                 let n = w.nodes[k], p = w.points[k]
                 for s in [walked + 9, walked - 9] where s > 0 && s < w.length {
                     let q = Self.point(w.points, at: s), d = q - p
-                    at[n, default: []].append(.init(at: q, direction: atan2(d.y, d.x), genre: paint(w, q))); place[n] = p
+                    at[n, default: []].append(.init(at: q, direction: atan2(d.y, d.x), genre: paint(w, q), instrument: nil, gate: nil, way: w.id, forward: s > walked)); place[n] = p
                 }
             }
         }
@@ -210,6 +218,67 @@ public struct Run: Sendable {
             if exits.count > 2 { out.append(Fork(id: n, position: p, exits: exits)) }
         }
         return out
+    }
+
+    // MARK: инструменты
+
+    /// Раздаёт инструменты так, чтобы соседние ворота и дороги одной развилки предлагали разное. Одинаковая карта и день дают одинаковую раздачу.
+    private mutating func handOut(keeping fixed: Set<Int>) {
+        let ways = Dictionary(playable.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var along: [Int: [(s: Double, id: Int)]] = [:], links: [Int: Set<Int>] = [:]
+        for g in gates.values where g.id > 0 { if let w = ways[g.id / 4096] { along[w.id, default: []].append((Self.along(w.points, g.position), g.id)) } }
+        for k in along.keys { along[k]!.sort { ($0.s, $0.id) < ($1.s, $1.id) } }
+        func join(_ a: Int, _ b: Int) { if a != b { links[a, default: []].insert(b); links[b, default: []].insert(a) } }
+        for l in along.values { for (a, b) in zip(l, l.dropFirst()) { join(a.id, b.id) } }
+        // Первые ворота в обе стороны от каждого узла и на каждой дороге развилки.
+        var links2: [Int: [(way: Way, index: Int)]] = [:]
+        for w in playable { for (i, n) in w.nodes.enumerated() { links2[n, default: []].append((w, i)) } }
+        func first(_ w: Way, from s: Double, forward: Bool) -> Int? {
+            var w = w, s = s, forward = forward, left = 160.0
+            for _ in 0..<4 {
+                let l = along[w.id] ?? []
+                if let g = forward ? l.first(where: { $0.s > s }) : l.last(where: { $0.s < s }) { return abs(g.s - s) < left ? g.id : nil }
+                left -= forward ? w.length - s : s; guard left > 0 else { return nil }
+                // Дорога кончилась: смотрим туда, где продолжение прямее всего.
+                let p = w.points, end = forward ? p.count - 1 : 0, u = simd_normalize(p[end] - p[forward ? end - 1 : 1] + P2(1e-9, 0))
+                var best: (way: Way, index: Int, forward: Bool, straight: Double)?
+                for l in links2[w.nodes[end]] ?? [] { for f in [true, false] {
+                    let n = l.index + (f ? 1 : -1); guard l.way.points.indices.contains(n), l.way.id != w.id else { continue }
+                    let k = simd_dot(simd_normalize(l.way.points[n] - l.way.points[l.index] + P2(1e-9, 0)), u); if k > (best?.straight ?? 0.3) { best = (l.way, l.index, f, k) }
+                } }
+                guard let b = best else { return nil }
+                w = b.way; forward = b.forward; s = Self.along(w.points, w.points[b.index]) + (forward ? -0.01 : 0.01)
+            }
+            return nil
+        }
+        for i in forks.indices {
+            for k in forks[i].exits.indices { let e = forks[i].exits[k]; if let w = ways[e.way] { forks[i].exits[k].gate = first(w, from: Self.along(w.points, forks[i].position), forward: e.forward) } }
+            let ids = forks[i].exits.compactMap(\.gate); for a in ids { for b in ids { join(a, b) } }
+        }
+        for w in playable { for forward in [true, false] { if let l = along[w.id], let a = forward ? l.last : l.first, let b = first(w, from: a.s, forward: forward) { join(a.id, b) } } }
+
+        let order = gates.keys.filter { $0 > 0 }.sorted { (links[$0]?.count ?? 0, $1) > (links[$1]?.count ?? 0, $0) }
+        var given: [Int: Instrument] = [:]; for id in fixed { given[id] = gates[id]?.instrument }
+        for _ in 0..<3 { for id in order where !fixed.contains(id) {
+            let g = gates[id]!, near = near(g.position, radius: spacing * 2.5).filter { $0.id != id && !$0.isRare }, next = links[id] ?? []
+            var cost = [Double](repeating: 0, count: Instrument.band.count), r = SeededRandom(seed ^ UInt64(bitPattern: Int64(id)))
+            for k in cost.indices { cost[k] = r.unit() * 0.3 }
+            func add(_ x: Int, _ c: Double) { if let i = given[x], let k = Instrument.band.firstIndex(of: i) { cost[k] += c } }
+            for x in next { add(x, 100); for y in links[x] ?? [] where y != id && !next.contains(y) { add(y, 1) } }
+            for x in near { add(x.id, 0.5 * spacing / max(5, simd_distance(x.position, g.position))) }
+            given[id] = Instrument.band[cost.indices.min { cost[$0] < cost[$1] }!]
+        } }
+        for (id, i) in given { gates[id]?.instrument = i }
+        for i in forks.indices { for k in forks[i].exits.indices { if let g = forks[i].exits[k].gate.flatMap({ gates[$0] }) { forks[i].exits[k].instrument = g.instrument; forks[i].exits[k].genre = g.genre } } }
+    }
+    /// Метры от начала линии до ближайшей к `p` точки на ней.
+    private static func along(_ pts: [P2], _ p: P2) -> Double {
+        var best = (d: Double.infinity, s: 0.0), walked = 0.0
+        for (a, b) in zip(pts, pts.dropFirst()) {
+            let ab = b - a, l = simd_length(ab); guard l > 1e-9 else { continue }
+            let t = min(1, max(0, simd_dot(p - a, ab) / (l * l))), d = simd_distance(p, a + ab * t); if d < best.d { best = (d, walked + l * t) }; walked += l
+        }
+        return best.s
     }
 
     // MARK: жанры
@@ -253,7 +322,7 @@ public struct Run: Sendable {
         if last != nil, jump < 12 * max(dt, 0.03) { distance += jump; if jump / max(dt, 0.001) > 0.6 { moving += dt } }
         last = p
         if trail.last.map({ simd_distance($0.p, p) > 3 }) ?? true { trail.append((p, level)) }
-        while let g = gone.first, elapsed - g.at > regrow { var x = g.gate; x.instrument = nextInstrument; put(x); gone.removeFirst() }
+        while let g = gone.first, elapsed - g.at > regrow { put(g.gate); gone.removeFirst() }
         if elapsed - checked > 2 { checked = elapsed; updateRares(at: p) }
         roam(at: p)
         guard jump > 0, jump < 25 else { return [] }
@@ -270,10 +339,9 @@ public struct Run: Sendable {
             passed.append((g, elapsed)); genre = g.genre
             if case .rare(let s) = g.kind { sounds.append(s); rares.removeAll { $0.id == g.id }; if !test { continue } }
             if loose[g.id] == nil, !g.isRare { gone.append((g, elapsed)) }
-            take(g.id); let was = level
+            take(g.id)
             score = test ? score + max(1, Stage.next(score)?.left ?? 1) : score + 1
             while stageGenres.count <= level { stageGenres.append(g.genre) }
-            if level != was { let next = nextInstrument; for id in gates.keys { gates[id]!.instrument = next } }
         }
         return got
     }
@@ -303,7 +371,7 @@ public struct Run: Sendable {
             q = road.point + side * 14
         }
         guard near(q, radius: 10).isEmpty else { return }
-        looseCount += 1; put(Gate(id: -looseCount, kind: .plain, position: q, direction: atan2(dir.y, dir.x), width: 10, genre: looseGenre, instrument: nextInstrument)); loose[-looseCount] = elapsed
+        looseCount += 1; put(Gate(id: -looseCount, kind: .plain, position: q, direction: atan2(dir.y, dir.x), width: 10, genre: looseGenre, instrument: Instrument.band[(looseCount * 3 + Int(seed % 7)) % Instrument.band.count])); loose[-looseCount] = elapsed
     }
 
     // MARK: редкие ворота
@@ -313,7 +381,7 @@ public struct Run: Sendable {
         let sound = RareSound.allCases[spawned % RareSound.allCases.count]
         // Обычные ворота вплотную к редким мешали бы их разглядеть.
         for g in near(p, radius: test ? 8 : 18) where !g.isRare { take(g.id) }
-        let gate = Gate(id: Int.max / 2 + spawned, kind: .rare(sound), position: p, direction: heading(w, p), width: Self.width(w), genre: paint(w, p), instrument: nextInstrument)
+        let gate = Gate(id: Int.max / 2 + spawned, kind: .rare(sound), position: p, direction: heading(w, p), width: Self.width(w), genre: paint(w, p), instrument: .full)
         rares.append(Rare(gate: gate, sound: sound, born: elapsed, expires: elapsed + 480 + random.unit() * 240, distance: distance))
         spawned += 1
     }

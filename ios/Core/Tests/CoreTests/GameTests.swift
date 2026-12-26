@@ -272,18 +272,69 @@ func metres(_ run: Run, _ n: PathNetwork, reach: Double) -> [Genre: Int] {
     #expect(!pass(from: g.position - u * 8, to: g.position - u * 1.5), "не добежал")
     #expect(!pass(from: g.position - u * 8 + side * 25, to: g.position + u * 8 + side * 25), "соседняя дорога")
 }
-@Test func gatesAreFiftyMetresApartAndCarryInstrumentAndGenre() throws {
-    let n = try park(); var me = Runner(n, through: routes["Ang Kaew"]!), run = Run(network: n, seed: 1, start: me.position), marks: [Double] = []
-    while run.elapsed < 12 * 60 { me.advance(beginnerPace * step); let was = run.level; for g in run.move(to: me.position, dt: step) where !g.isRare { marks.append(run.distance); #expect(g.instrument.rawValue == was + 1); #expect(run.genres[run.level] == g.genre || run.level == was) } }
-    let gaps = zip(marks.dropFirst(), marks).map(-).sorted()
-    print("между воротами: медиана \(Int(gaps[gaps.count / 2])) м, 90% \(Int(gaps[gaps.count * 9 / 10])) м, максимум \(Int(gaps.last!)) м")
+@Test func gatesAreFiftyMetresApartAndNeighboursOfferDifferentInstruments() throws {
+    let n = try park(); var me = Runner(n, through: routes["Ang Kaew"]!), run = Run(network: n, seed: 1, start: me.position), marks: [(at: Double, i: Instrument)] = []
+    while run.elapsed < 12 * 60 { me.advance(beginnerPace * step); for g in run.move(to: me.position, dt: step) where !g.isRare { marks.append((run.distance, g.instrument)) } }
+    let gaps = zip(marks.dropFirst(), marks).map { $0.at - $1.at }.sorted()
+    print("между воротами: медиана \(Int(gaps[gaps.count / 2])) м, 90% \(Int(gaps[gaps.count * 9 / 10])) м, максимум \(Int(gaps.last!)) м;", marks.map(\.i.name).joined(separator: ", "))
     #expect((38...62).contains(gaps[gaps.count / 2])); #expect(gaps[gaps.count * 9 / 10] < 100)
+    #expect(zip(marks, marks.dropFirst()).allSatisfy { $0.i != $1.i }); #expect(Set(marks.map(\.i)).count == Instrument.band.count, "за круг можно собрать весь состав")
 }
-@Test func forkTellsWhichGenreEachRoadLeadsTo() throws {
-    let n = try block(), run = Run(network: n, seed: 1, start: .zero)
-    print("развилок в квартале \(run.forks.count)"); #expect(run.forks.count > 20)
-    for f in run.forks { #expect(f.exits.count >= 3)
-        // Иду туда, куда показывает стрелка, и первые же ворота на этой улице в обещанном жанре.
-        for e in f.exits { let lane = run.lanes.filter { l in zip(l.points, l.points.dropFirst()).contains { a, b in let ab = b - a, t = min(1, max(0, simd_dot(e.at - a, ab) / max(1e-9, simd_length_squared(ab)))); return simd_distance(a + ab * t, e.at) < 0.1 } }; #expect(lane.contains { $0.genre == e.genre }) }
+/// Куда приведёт дорога развилки: идём от неё прямо до первых ворот.
+func follow(_ e: Fork.Exit, of f: Fork, in run: Run, _ n: PathNetwork) -> Gate? {
+    guard let g = e.gate.flatMap({ run.gates[$0] }) else { return nil }
+    // Стрелка смотрит на эту дорогу: до ворот через неё не дальше, чем напрямик от развилки.
+    let whole = n.reach(from: f.position).distance(to: g.position) ?? .infinity, past = n.reach(from: e.at).distance(to: g.position) ?? .infinity
+    var r = run, me = Runner(n, past: g.position, from: e.at), got: Gate?
+    while got == nil, me.at < me.length - 0.5 { me.advance(0.5); got = r.move(to: me.position, dt: step).first { !$0.isRare } }
+    return past < whole ? got : nil
+}
+@Test func everyRoadOfAForkOffersItsOwnInstrumentAndKeepsThePromise() throws {
+    var kept = 0, all = 0
+    for (n, start) in [(try block(), P2.zero), (try park(), P2(45, -60))] {
+        let run = Run(network: n, seed: 1, start: start); #expect(run.forks.count > 20)
+        for f in run.forks where simd_distance(f.position, start) < 400 {
+            #expect(f.exits.count >= 3)
+            var gates: [Int: Instrument] = [:]; for e in f.exits { if let g = e.gate { gates[g] = e.instrument } }
+            #expect(Set(gates.values).count == gates.count, "две дороги предлагают одно и то же")
+            for e in f.exits where e.instrument != nil { all += 1; if let g = follow(e, of: f, in: run, n), g.instrument == e.instrument, g.genre == e.genre { kept += 1 } }
+        }
     }
+    print("обещаний на развилках \(all), сдержано \(kept)"); #expect(all > 100); #expect(Double(kept) > Double(all) * 0.9)
+}
+@Test func anotherTurnAtTheForkMakesAnotherBand() throws {
+    let n = try block(), start = P2(0, 0), base = Run(network: n, seed: 1, start: start); var checked = 0
+    /// Добегаем до развилки, сворачиваем и бежим ещё 100 м. Музыка слышит только ворота и темп.
+    func band(_ f: Fork, _ e: Fork.Exit) -> [Jam.Part] {
+        var run = base, music = Composer(seed: 1, key: 24), p = start, me = Runner(n, through: [start, f.position]), beat = 0
+        func go(_ q: P2) { for g in run.move(to: q, dt: step) where !g.isRare { music.gate(g.instrument, g.genre) }; music.run(speed: beginnerPace, cadence: 160, dt: step); _ = music.step(beat % 16, bar: beat / 16); beat += 1; p = q }
+        while me.at < me.length - 0.6 { me.advance(beginnerPace * step); go(me.position) }
+        var on = Runner(n, past: run.gates[e.gate!]?.position ?? e.at, from: f.position); while on.at < on.length - 0.6 { on.advance(beginnerPace * step); go(on.position) }
+        return music.parts.map { Jam.Part(instrument: $0.instrument, genre: $0.genre) }
+    }
+    for f in base.forks where (60...250).contains(simd_distance(f.position, start)) {
+        let roads = f.exits.filter { $0.gate != nil }.prefix(2); guard roads.count == 2, roads[0].gate != roads[1].gate else { continue }
+        checked += 1; let a = band(f, roads[0]), b = band(f, roads[1])
+        #expect(band(f, roads[0]) == a, "тот же выбор - тот же состав"); #expect(!a.isEmpty); #expect(a != b)
+        if checked == 1 { print("налево", a.map { "\($0.instrument.name) \($0.genre)" }, "направо", b.map { "\($0.instrument.name) \($0.genre)" }) }
+        if checked == 12 { break }
+    }
+    #expect(checked > 5)
+}
+
+@Test("Запись после звонка: пока звук стоял, бегун ушёл дальше, и перемотка ставит его туда, где звучала эта секунда. Оборванная сбоем строка не мешает")
+func replayFollowsTheSound() {
+    var log = RunLog(), text = ""
+    let origin = GeoPoint(lat: 18.8, lon: 98.95)
+    // 10 секунд звука на 30 метрах, звонок на 60 метров без звука, ещё 10 секунд звука.
+    let steps: [(t: Double, x: Double)] = (0...10).map { (Double($0), Double($0) * 3) } + [(10, 60), (10, 90)] + (1...10).map { (10 + Double($0), 90 + Double($0) * 3) }
+    for s in steps { text += log.add(.init(time: s.t, position: P2(s.x, 0), score: s.t > 12 ? 4 : 1, genre: .techno, distance: s.x, moving: s.t, gates: 1), origin: origin) }
+    for (t, i, g) in [(2.0, Instrument.bass, Genre.dnb), (6, .kick, .lofi), (14, .bass, .techno)] { text += log.add(Jam.Part(instrument: i, genre: g), time: t) }
+    let back = RunLog(text: text + "p 21 12")
+    #expect(back.origin.lat == origin.lat && back.points.count == steps.count)
+    #expect(back.position(at: 4.5)!.x == 13.5)
+    #expect(back.position(at: 15.5)!.x == 106.5)
+    #expect(back.position(at: 99)!.x == 120)
+    #expect(back.points[back.index(at: 15.5)!].level == 2)
+    #expect(back.lineup(at: 10) == [.init(instrument: .bass, genre: .dnb), .init(instrument: .kick, genre: .lofi)]); #expect(back.lineup(at: 20) == [.init(instrument: .kick, genre: .lofi), .init(instrument: .bass, genre: .techno)])
 }

@@ -28,7 +28,7 @@ struct WorldView: UIViewRepresentable {
     private let root = AnchorEntity(world: .zero), camera = PerspectiveCamera()
     /// Дальше этого ворота не рисуем: их уже не разглядеть.
     static let sight = 110.0
-    private var shown: [Int: (e: Entity, instrument: Instrument)] = [:], signs: [Int: (e: Entity, arrow: Entity)] = [:], bursting: [(e: Entity, t: Double)] = []
+    private var shown: [Int: Entity] = [:], signs: [Int: (e: Entity, arrow: Entity)] = [:], bursting: [(e: Entity, t: Double)] = []
     private var geo = false, lastGeo = 0.0
     private var ground: Float = -1.35, time = 0.0, lastRay = 0.0
     private var scenery: Scenery?
@@ -132,10 +132,9 @@ struct WorldView: UIViewRepresentable {
         guard model.aligner.ready, let run = model.run else { return }
         let near = run.near(model.here, radius: Self.sight).sorted { simd_distance_squared($0.position, model.here) < simd_distance_squared($1.position, model.here) }.prefix(12)
         let ids = Set(near.map(\.id))
-        for (id, x) in shown where !ids.contains(id) { x.e.removeFromParent(); shown[id] = nil }
+        for (id, x) in shown where !ids.contains(id) { x.removeFromParent(); shown[id] = nil }
         for g in near {
-            if let x = shown[g.id], x.instrument != g.instrument, !g.isRare { x.e.removeFromParent(); shown[g.id] = nil }
-            let e = shown[g.id]?.e ?? { let n = Props.gate(g); root.addChild(n); shown[g.id] = (n, g.instrument); return n }()
+            let e = shown[g.id] ?? { let n = Props.gate(g); root.addChild(n); shown[g.id] = n; return n }()
             let pos = spot(g.position), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z))
             e.position = pos; e.orientation = facing(g.direction)
             // Издали арка чуть больше настоящей, чтобы её было видно с 50 м на солнце.
@@ -154,7 +153,7 @@ struct WorldView: UIViewRepresentable {
                 // Ответвление смотрит нам в лицо: по нему мы и пришли.
                 if simd_length(to) > 6, abs(angleDiff(e.direction, atan2(-to.y, -to.x))) < 0.7 { continue }
                 let id = f.id &* 8 &+ i; keep.insert(id)
-                let s = signs[id] ?? { let n = Props.sign(e.genre); root.addChild(n.e); signs[id] = n; return n }()
+                let s = signs[id] ?? { let n = Props.sign(e); root.addChild(n.e); signs[id] = n; return n }()
                 let pos = spot(e.at + P2(cos(e.direction), sin(e.direction)) * 3), look = atan2(cam.x - pos.x, cam.z - pos.z)
                 s.e.position = pos + [0, 2.5, 0]; s.e.orientation = simd_quatf(angle: look, axis: [0, 1, 0])
                 // Поворот стрелки: вверх - прямо от нас, вбок - в сторону улицы.
@@ -165,7 +164,7 @@ struct WorldView: UIViewRepresentable {
         }
         for (id, s) in signs where !keep.contains(id) { s.e.removeFromParent(); signs[id] = nil }
     }
-    private func burst(_ g: Gate) { if let x = shown.removeValue(forKey: g.id) { bursting.append((x.e, time)) } }
+    private func burst(_ g: Gate) { if let x = shown.removeValue(forKey: g.id) { bursting.append((x, time)) } }
 }
 
 /// Предметы мира. Цвета не зависят от освещения: на солнце они остаются яркими.
@@ -232,14 +231,16 @@ struct WorldView: UIViewRepresentable {
         }); title.position.y = 5.55; for c in title.children { c.position.z *= 1.1 }; e.addChild(title)
         return e
     }
-    /// Указатель развилки: стрелка и жанр улицы.
-    static func sign(_ g: Genre) -> (e: Entity, arrow: Entity) {
-        let e = Entity(), arrow = Entity()
+    /// Указатель развилки: стрелка, инструмент первых ворот на этой дороге и её жанр.
+    static func sign(_ to: Fork.Exit) -> (e: Entity, arrow: Entity) {
+        let e = Entity(), arrow = Entity(), g = to.genre
         func shape(_ k: Double) -> Path { var p = Path(); p.addLines([CGPoint(x: 0, y: 0.78 + k), CGPoint(x: 0.66 + k * 1.3, y: 0.05 - k * 0.4), CGPoint(x: 0.25 + k, y: 0.05 - k * 0.4), CGPoint(x: 0.25 + k, y: -0.7 - k), CGPoint(x: -0.25 - k, y: -0.7 - k), CGPoint(x: -0.25 - k, y: 0.05 - k * 0.4), CGPoint(x: -0.66 - k * 1.3, y: 0.05 - k * 0.4)]); p.closeSubpath(); return p }
         arrow.addChild(ModelEntity(mesh: mesh("arrow rim") { extrude(shape(0.13), depth: 0.1) }, materials: [plain(.white)])); arrow.addChild(ModelEntity(mesh: mesh("arrow") { extrude(shape(0), depth: 0.2) }, materials: [plain(g.uiColor)]))
-        arrow.position.y = 1.3; e.addChild(arrow)
-        let label = board(2.9, 0.75, picture("sign \(g)", size: CGSize(width: 928, height: 240)) { r in
-            UIColor.white.setFill(); UIBezierPath(roundedRect: r, cornerRadius: 80).fill(); g.uiColor.setFill(); UIBezierPath(roundedRect: r.insetBy(dx: 14, dy: 14), cornerRadius: 68).fill(); text(g.title, in: r.insetBy(dx: 60, dy: 42))
+        arrow.position.y = 1.65; e.addChild(arrow)
+        let label = board(3.2, 1.3, picture("sign \(g) \(to.instrument?.name ?? "")", size: CGSize(width: 960, height: 390)) { r in
+            UIColor.white.setFill(); UIBezierPath(roundedRect: r, cornerRadius: 80).fill(); g.uiColor.setFill(); UIBezierPath(roundedRect: r.insetBy(dx: 14, dy: 14), cornerRadius: 68).fill(); 
+            guard let i = to.instrument else { text(g.title, in: r.insetBy(dx: 70, dy: 110)); return }
+            icon(i.icon, in: CGRect(x: 50, y: 60, width: 170, height: 170)); text(i.name, in: CGRect(x: 245, y: 45, width: 660, height: 170)); text(g.title, in: CGRect(x: 60, y: 235, width: 840, height: 105))
         }); for c in label.children { c.position.z *= 0.1 }; e.addChild(label)
         return (e, arrow)
     }
