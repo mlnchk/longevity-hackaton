@@ -11,7 +11,7 @@ public struct RunTalk: Sendable {
         public let id: Int, distance: Double, closing: Bool, surprise: Bool
         public init(id: Int, distance: Double, closing: Bool = true, surprise: Bool = false) { self.id = id; self.distance = distance; self.closing = closing; self.surprise = surprise }
     }
-    /// Одна или две записи подряд: «Left, funk.» «Right, garage rock.»
+    /// Одна или две записи подряд: «Left, funk.» «Right, garage.»
     public struct Line: Sendable, Equatable { public let kind: Kind, remarks: [Remark]; public var ids: [String] { remarks.map(\.id) } }
     public enum Act: Sendable, Equatable {
         case say(Line)

@@ -4,7 +4,7 @@ public struct GenreSet: Equatable, Sendable {
     public private(set) var list: [Genre]
     public var first: Genre { list[0] }
 
-    /// Пока человек сам не выбирал: его жанр и ещё два. Funk и industrial rock почти одного цвета, вместе их не предлагаем.
+    /// Пока человек сам не выбирал: его жанр и ещё два. Funk и industrial почти одного цвета, вместе их не предлагаем.
     public init(around g: Genre) {
         let rest: [Genre] = switch g {
         case .funk: [.hyperpop, .orchestral]

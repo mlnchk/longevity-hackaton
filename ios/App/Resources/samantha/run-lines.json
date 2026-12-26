@@ -248,7 +248,7 @@
  {
   "id": "fork-left-garage",
   "tag": "fork",
-  "text": "Left, garage rock.",
+  "text": "Left, garage.",
   "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
  },
  {
@@ -284,7 +284,7 @@
  {
   "id": "fork-right-garage",
   "tag": "fork",
-  "text": "Right, garage rock.",
+  "text": "Right, garage.",
   "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
  },
  {
@@ -320,7 +320,7 @@
  {
   "id": "fork-straight-garage",
   "tag": "fork",
-  "text": "Straight ahead, garage rock.",
+  "text": "Straight ahead, garage.",
   "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
  },
  {

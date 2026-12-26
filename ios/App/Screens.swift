@@ -42,7 +42,7 @@ struct HomeView: View {
                     // Чуть шире остального, иначе три коротких имени не встают в ряд.
                     Flow(gap: Gap.tight) { ForEach([Genre.funk, .hyperpop, .garageRock, .industrialRock, .orchestral], id: \.self) { g in
                         let on = m.genres.contains(g)
-                        GenreChip(genre: g, title: g.short, on: on, ink: on ? night : quiet, fill: on ? g.color : key, refused: m.refused[g] ?? 0) { m.toggle(g) }
+                        GenreChip(genre: g, title: g.title, on: on, ink: on ? night : quiet, fill: on ? g.color : key, refused: m.refused[g] ?? 0) { m.toggle(g) }
                     } }.padding(.horizontal, -8)
                     Button("Run") { m.start() }.buttonStyle(Big(fill: .white))
                 }

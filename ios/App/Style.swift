@@ -23,7 +23,7 @@ struct Look {
     static let garage = Look(tint: hex(0xB4E61E), bed: hex(0x3F5A00), shape: .teeth(20))
 }
 extension Genre {
-    var title: String { switch self { case .funk: "Funk"; case .hyperpop: "Hyperpop"; case .industrialRock: "Industrial rock"; case .orchestral: "Orchestral"; case .garageRock: "Garage rock" } }
+    var title: String { switch self { case .funk: "Funk"; case .hyperpop: "Hyperpop"; case .industrialRock: "Industrial"; case .orchestral: "Orchestral"; case .garageRock: "Garage" } }
     var color: Color { Color(uiColor: uiColor) }
     var uiColor: UIColor { look.tint }
     var look: Look { switch self { case .funk: .funk; case .hyperpop: .hyperpop; case .industrialRock: .industrial; case .orchestral: .orchestral; case .garageRock: .garage } }
@@ -37,7 +37,6 @@ extension Font {
 }
 enum Gap { static let side: CGFloat = 24, tight: CGFloat = 6, small: CGFloat = 10, edge: CGFloat = 12, wide: CGFloat = 16 }
 /// Имя для тесного места.
-extension Genre { var short: String { self == .industrialRock ? "Industrial" : self == .garageRock ? "Garage" : title } }
 enum Corner { static let slot: CGFloat = 12, button: CGFloat = 18, card: CGFloat = 24, panel: CGFloat = 32 }
 /// Кнопка на чёрной панели.
 let key = Color(uiColor: hex(0x2A2B31))
