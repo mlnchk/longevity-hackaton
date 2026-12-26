@@ -37,7 +37,7 @@ struct RingPaint {
 /// Ворота-кольцо. Стоит началом координат на дороге, проход вдоль Z.
 @MainActor final class Ring: Entity {
     private let form: RingForm, half: Float, height: Float, model = ModelEntity(), sign: Entity
-    private var fine: Skin?, coarse: Skin?, near = false, skip = false, seed: Float = 0, side: Float = 1
+    private var fine: Skin?, coarse: Skin?, near = false, skip = true, seed: Float = 0, side: Float = 1
 
     /// `nil`, если жанр ещё без кольца или видеочип не принял шейдер: тогда остаются прежние ворота.
     static func gate(_ g: Gate) -> Ring? {
@@ -66,14 +66,14 @@ struct RingPaint {
         let calm = UIAccessibility.isReduceMotionEnabled, eye = convert(position: camera, from: nil), d = simd_length(eye), want = d < (near ? 34 : 30)
         if want != near { near = want; show(near ? fine : coarse) }
         // Раскрываясь, кольцо улетает вперёд, иначе бегун, стоящий прямо в нём, ничего не увидит.
-        if burst == 0 { if abs(eye.z) > 1 { side = eye.z > 0 ? 1 : -1 } } else if !calm { model.position.z = -side * 7 * burst * (2 - burst) }
+        if burst == 0 { if abs(eye.z) > 1 { side = eye.z > 0 ? 1 : -1 } } else if !calm { model.position.z = -side * 12 * burst * (2 - burst) }
         // Вдали хватает половины кадров: движение там меньше точки экрана.
         skip.toggle(); if !near, burst == 0, skip { return }
-        var u = RingFrame(half: half, height: height, time: Float(time.truncatingRemainder(dividingBy: 3600)), seed: seed, burst: calm ? 0 : burst, calm: calm ? 1 : 0, bold: min(1, max(0, (d - 12) / 40)), delay: sound.delay, eye: (eye.x, eye.y, eye.z))
+        var u = RingFrame(half: half, height: height, time: Float(time.truncatingRemainder(dividingBy: 3600)), seed: seed, burst: calm ? 0 : burst, calm: calm ? 1 : 0, bold: min(1, max(0, (d - 12) / 40)), delay: sound.delay, eye: (eye.x, eye.y, eye.z - model.position.z))
         (near ? fine : coarse)?.draw(form, &u, sound.history)
         // Табличка сидит на кольце и подпрыгивает, когда удар доходит до верха.
         let hit = calm ? 0 : sound.history[min(SoundLevel.count - 1, Int(sound.delay) + 26)].x, size = 1 + 0.45 * u.bold
-        sign.position.y = height + form.thickness * size * 1.6 + 0.8 * size + 0.1 + form.swell * 0.7 * hit; sign.scale = .one * size * (1 - min(1, burst * 2.5))
+        sign.position.y = height + form.thickness * size * 1.6 + 0.8 * size + 0.1 + form.swell * 0.7 * hit; sign.scale = .one * size * (1 - min(1, burst * 7))
         if calm { components.set(OpacityComponent(opacity: 1 - burst)) }
     }
 
@@ -204,7 +204,7 @@ struct RingShader: @unchecked Sendable {
         // После прохода кольцо рвётся по бороздам на лепестки: они разлетаются наружу и тают.
         float cell = 0.5 + 0.5 * cos(f.folds * a + u.seed + move * u.time * f.drift);
         float whole = u.burst > 0 ? sqrt(saturate((cell - open) / max(1 - open, 0.001))) * (1 - open * 0.5) : 1;
-        push += open * (0.6 + 2.6 * cell); across *= whole; r *= whole;
+        push = push * whole + open * (0.3 + 1.5 * cell); across *= whole; r *= whole;
         // На дороге кольцо ложится плоской полосой: об неё не споткнёшься.
         float flat_ = mix(0.06, 1.0, ground);
         float3 q = float3(c + dir * (across * side * flat_ + push * ground), sin(b) * r * mix(0.8, 1.0, ground));
@@ -235,7 +235,9 @@ struct RingShader: @unchecked Sendable {
             // Контур не тоньше пары точек экрана и на большом расстоянии.
             x += n * (0.05 + f.ripple * v.y * (1 - u.calm) + 0.0036 * far) * p.whole; x.y = max(x.y, 0.004);
             // На дороге контура нет: там плоская полоса.
-            x = mix(surface(s, 0.25, f, u, h).p * 0.5 + surface(s, 0.75, f, u, h).p * 0.5, x, smoothstep(0.02, 0.3, p.ground));
+            x = mix(surface(s, 0.25, f, u, h).p * 0.5 + surface(s, 0.75, f, u, h).p * 0.5, x, smoothstep(0.02, 0.3, p.ground) * smoothstep(0.0, 0.25, p.whole));
+            // Отодвигаем контур вдоль луча зрения: на экране он там же, но сквозь складки не проступает.
+            x += (x - float3(u.eye)) * (1.3 / max(far, 1.3));
             out[id].position = x; out[id].uv = float2(0.03, 0.5); return;
         }
         float light = saturate(dot(n, normalize(float3(0.35, 0.8, eye.z > 0 ? 0.5 : -0.5))));
