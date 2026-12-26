@@ -12,10 +12,13 @@ struct GenreMap: Sendable {
     /// Улица целиком: куски OSM с одним названием, а без названия - продолжающие друг друга почти по прямой.
     private(set) var street: [Int: Int] = [:]
 
-    /// Озёра кампуса CMU: лоу-фай у Tad Chompoo, драм-н-бейс у Ang Kaew, техно между ними и вокруг.
+    /// Озёра кампуса CMU: garage rock у Tad Chompoo, hyperpop у Ang Kaew, industrial rock между ними и вокруг.
     private static let campus: [(at: GeoPoint, radius: Double, genre: Genre)] = [
-        (GeoPoint(lat: 18.80343, lon: 98.94790), 170, .lofi), (GeoPoint(lat: 18.80720, lon: 98.95004), 255, .dnb), (GeoPoint(lat: 18.8045, lon: 98.9487), 420, .techno),
+        (GeoPoint(lat: 18.80343, lon: 98.94790), 170, .garageRock), (GeoPoint(lat: 18.80720, lon: 98.95004), 255, .hyperpop), (GeoPoint(lat: 18.8045, lon: 98.9487), 420, .industrialRock),
     ]
+
+    /// Funk реже остальных: для него пока один короткий клип, и на длинной улице он бы приелся.
+    private static let palette: [Genre] = [.garageRock, .hyperpop, .industrialRock, .orchestral, .garageRock, .hyperpop, .industrialRock, .orchestral, .funk]
 
     init(_ ways: [Way], projection: Projection, known: [Int: Genre] = [:]) {
         var root = Array(ways.indices)
@@ -41,8 +44,8 @@ struct GenreMap: Sendable {
         var painted: [Int: Genre] = [:]
         for s in order { if let g = s.ways.lazy.compactMap({ known[ways[$0].id] }).first { painted[s.root] = g } }
         for s in order where painted[s.root] == nil {
-            let used = (near[s.root] ?? []).compactMap { painted[$0] }, first = Int(s.hash % 3)
-            painted[s.root] = (0..<3).map { Genre.allCases[(first + $0) % 3] }.min { a, b in used.count { $0 == a } < used.count { $0 == b } }
+            let used = (near[s.root] ?? []).compactMap { painted[$0] }, first = Int(s.hash % UInt64(Self.palette.count))
+            painted[s.root] = Self.palette.indices.map { Self.palette[(first + $0) % Self.palette.count] }.min { a, b in used.count { $0 == a } < used.count { $0 == b } }
         }
         let zones = Self.campus.map { (at: projection.meters($0.at), radius: $0.radius, genre: $0.genre) }
         for s in order { for i in s.ways {

@@ -227,7 +227,7 @@ func metres(_ run: Run, _ n: PathNetwork, reach: Double) -> [Genre: Int] {
     let n = try block(), g = n.genres; var same = 0, all = 0, seen: Set<[Int]> = [], total: [Genre: Double] = [:]
     for a in n.playable { total[g.byWay[a.id]!, default: 0] += a.length; for b in n.playable where g.street[a.id]! < g.street[b.id]! && !Set(a.nodes).isDisjoint(with: b.nodes) && seen.insert([g.street[a.id]!, g.street[b.id]!]).inserted { all += 1; if g.byWay[a.id] == g.byWay[b.id] { same += 1 } } }
     print("соседних улиц \(all), одинаковых \(same)", total.mapValues { Int($0) })
-    #expect(Double(same) < Double(all) * 0.2); #expect(total.values.min()! > total.values.max()! * 0.3)
+    #expect(Double(same) < Double(all) * 0.2); #expect(Set(total.keys) == Set(Genre.allCases)); #expect(total.values.max()! < total.values.reduce(0, +) * 0.45, "ни один жанр не занимает полкарты")
     // Одна улица - один жанр, и он тот же при следующей загрузке.
     #expect(Dictionary(grouping: n.playable) { g.street[$0.id]! }.values.allSatisfy { Set($0.map { g.byWay[$0.id]! }).count == 1 })
     #expect(try block().genres.byWay == g.byWay)
@@ -235,10 +235,10 @@ func metres(_ run: Run, _ n: PathNetwork, reach: Double) -> [Genre: Int] {
 @Test func campusLakesHaveTheirOwnGenres() throws {
     let n = try park(), run = Run(network: n, seed: 1, start: P2(45, -60))
     func share(_ g: Genre, _ at: [P2]) -> Double { let near = at.flatMap { run.near($0, radius: 60) }; return Double(near.count { $0.genre == g }) / Double(near.count) }
-    print("Tad", share(.lofi, [P2(-150, -220), P2(-40, -310)]), "Ang", share(.dnb, [P2(284, 150), P2(170, 330), P2(15, 260)]), "между", share(.techno, [P2(45, -60), P2(120, -40)]))
-    #expect(share(.lofi, [P2(-150, -220), P2(-40, -310)]) > 0.9)
-    #expect(share(.dnb, [P2(284, 150), P2(170, 330), P2(15, 260)]) > 0.9)
-    #expect(share(.techno, [P2(45, -60), P2(120, -40)]) > 0.9)
+    print("Tad", share(.garageRock, [P2(-150, -220), P2(-40, -310)]), "Ang", share(.hyperpop, [P2(284, 150), P2(170, 330), P2(15, 260)]), "между", share(.industrialRock, [P2(45, -60), P2(120, -40)]))
+    #expect(share(.garageRock, [P2(-150, -220), P2(-40, -310)]) > 0.9)
+    #expect(share(.hyperpop, [P2(284, 150), P2(170, 330), P2(15, 260)]) > 0.9)
+    #expect(share(.industrialRock, [P2(45, -60), P2(120, -40)]) > 0.9)
 }
 @Test func instrumentKeepsTheGenreOfTheStreetWhereItOpened() throws {
     let n = try park(); var me = Runner(n, through: [P2(-38, -320), P2(10, -160), P2(45, -60), P2(120, -40), P2(284, 100), P2(280, 220)]), run = Run(network: n, seed: 1, start: me.position), opened: [Int: Genre] = [0: run.genre]
@@ -252,12 +252,12 @@ func metres(_ run: Run, _ n: PathNetwork, reach: Double) -> [Genre: Int] {
 }
 @Test(arguments: testPlaces.keys.sorted()) func testLayoutHasAllGenresTwoMinutesAway(place: String) throws {
     let n = try block(), run = Run(network: n, seed: 1, start: testPlaces[place]!, test: true), m = metres(run, n, reach: 160)
-    print(place, m); #expect(Genre.allCases.allSatisfy { m[$0, default: 0] >= 36 })
+    print(place, m); #expect(Run.sampler.allSatisfy { m[$0, default: 0] >= 36 })
 }
 @Test func testLayoutSplitsTheOnlyStreetIntoGenres() throws {
     let json = #"{"elements":[{"type":"way","id":7,"tags":{"highway":"residential"},"nodes":[1,2],"geometry":[{"lat":18.8054,"lon":98.945},{"lat":18.8054,"lon":98.9524}]}]}"#
     let n = try PathNetwork(json: Data(json.utf8), origin: GeoPoint(lat: 18.8054, lon: 98.9487)), test = Run(network: n, seed: 1, start: .zero, test: true)
-    #expect(Genre.allCases.allSatisfy { metres(test, n, reach: 150)[$0, default: 0] >= 36 }); #expect(test.lanes.count > 3)
+    #expect(Run.sampler.allSatisfy { metres(test, n, reach: 150)[$0, default: 0] >= 36 }); #expect(test.lanes.count > 3)
     #expect(Set(Run(network: n, seed: 1, start: .zero).lanes.map(\.genre)).count == 1, "обычный режим улицу не делит")
 }
 
@@ -336,15 +336,15 @@ func replayFollowsTheSound() {
     let origin = GeoPoint(lat: 18.8, lon: 98.95)
     // 10 секунд звука на 30 метрах, звонок на 60 метров без звука, ещё 10 секунд звука.
     let steps: [(t: Double, x: Double)] = (0...10).map { (Double($0), Double($0) * 3) } + [(10, 60), (10, 90)] + (1...10).map { (10 + Double($0), 90 + Double($0) * 3) }
-    for s in steps { text += log.add(.init(time: s.t, position: P2(s.x, 0), score: s.t > 12 ? 4 : 1, genre: .techno, distance: s.x, moving: s.t, gates: 1), origin: origin) }
-    for (t, i, g) in [(2.0, Instrument.bass, Genre.dnb), (6, .kick, .lofi), (14, .bass, .techno)] { text += log.add(Jam.Part(instrument: i, genre: g), time: t) }
+    for s in steps { text += log.add(.init(time: s.t, position: P2(s.x, 0), score: s.t > 12 ? 4 : 1, genre: .industrialRock, distance: s.x, moving: s.t, gates: 1), origin: origin) }
+    for (t, i, g) in [(2.0, Instrument.bass, Genre.hyperpop), (6, .kick, .garageRock), (14, .bass, .industrialRock)] { text += log.add(Jam.Part(instrument: i, genre: g), time: t) }
     let back = RunLog(text: text + "p 21 12")
     #expect(back.origin.lat == origin.lat && back.points.count == steps.count)
     #expect(back.position(at: 4.5)!.x == 13.5)
     #expect(back.position(at: 15.5)!.x == 106.5)
     #expect(back.position(at: 99)!.x == 120)
     #expect(back.points[back.index(at: 15.5)!].level == 2)
-    #expect(back.lineup(at: 10) == [.init(instrument: .bass, genre: .dnb), .init(instrument: .kick, genre: .lofi)]); #expect(back.lineup(at: 20) == [.init(instrument: .kick, genre: .lofi), .init(instrument: .bass, genre: .techno)])
+    #expect(back.lineup(at: 10) == [.init(instrument: .bass, genre: .hyperpop), .init(instrument: .kick, genre: .garageRock)]); #expect(back.lineup(at: 20) == [.init(instrument: .kick, genre: .garageRock), .init(instrument: .bass, genre: .industrialRock)])
 }
 
 // MARK: телефон в руке и панель
@@ -455,7 +455,7 @@ func begins(_ e: [(at: Double, event: Coach.Event)]) -> [Int] { e.compactMap { i
     func play(_ leg: Program.Kind) -> [Float] {
         let s = Synth(sampleRate: 44100, seed: 2); var m = Mix(); m.update(leg: leg, lineup: Instrument.band, live: nil, dt: 30)
         s.update { $0.bpm = 160; $0.level = 6; for (i, g) in m.gains.enumerated() { $0.layers[i] = g } }
-        for i in Instrument.band { s.gate(i, .techno); for _ in 0..<20 { s.run(speed: beginnerPace, dt: 1); _ = render(s, 0.05) } }
+        for i in Instrument.band { s.gate(i, .industrialRock); for _ in 0..<20 { s.run(speed: beginnerPace, dt: 1); _ = render(s, 0.05) } }
         return render(s, 6)
     }
     let walk = rms(play(.walk)), run = rms(play(.run)); print("громкость на ходьбе \(walk), на беге \(run)"); #expect(walk > 0.01); #expect(walk < run * 0.8)

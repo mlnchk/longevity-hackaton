@@ -13,7 +13,9 @@ final class AudioOutput {
         #endif
     }()
     private var engine = AVAudioEngine(), bell = AVAudioPlayerNode()
-    private var live: (synth: Synth, recorder: Recorder?, rate: Double)?, observers: [NSObjectProtocol] = []
+    /// Наполняет два канала звуком. Зовётся из звукового потока.
+    typealias Render = (_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, _ frames: Int) -> Void
+    private var live: (render: Render, recorder: Recorder?, rate: Double)?, player: StemPlayer?, observers: [NSObjectProtocol] = []
     /// Звук забрал звонок или другое приложение. Не отбираем, пока нам его не вернут.
     private var interrupted = false
     var sampleRate: Double { let r = AVAudioSession.sharedInstance().sampleRate; return r > 8000 ? r : 48000 }
@@ -31,15 +33,17 @@ final class AudioOutput {
         }
     }
     /// `recorder` получает готовый звук до регулятора громкости: запись идёт и в беззвучном режиме.
-    func play(_ synth: Synth, into recorder: Recorder?, rate: Double) { stop(); interrupted = false; live = (synth, recorder, rate); build() }
+    func play(_ music: StemPlayer, into recorder: Recorder?) { play(rate: music.rate, into: recorder) { music.render(left: $0, right: $1, frames: $2) }; player = music; music.start(); build() }
+    func play(_ synth: Synth, into recorder: Recorder?, rate: Double) { play(rate: rate, into: recorder) { synth.render(left: $0, right: $1, frames: $2) }; build() }
+    private func play(rate: Double, into recorder: Recorder?, _ render: @escaping Render) { stop(); interrupted = false; live = (render, recorder, rate) }
     private func build() {
-        guard let (synth, recorder, rate) = live else { return }
+        guard let (render, recorder, rate) = live else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!, bus = AVAudioMixerNode(), level = SoundLevel.shared
         let n = AVAudioSourceNode(format: f) { _, _, count, list in
             let b = UnsafeMutableAudioBufferListPointer(list)
             let l = b[0].mData!.assumingMemoryBound(to: Float.self), r = b[1].mData!.assumingMemoryBound(to: Float.self)
-            synth.render(left: l, right: r, frames: Int(count)); level.feed(l, r, frames: Int(count), rate: rate); return noErr
+            render(l, r, Int(count)); level.feed(l, r, frames: Int(count), rate: rate); return noErr
         }
         engine.attach(n); engine.attach(bus); engine.connect(n, to: bus, format: f); engine.connect(bus, to: engine.mainMixerNode, format: f)
         // Сигналы программы идут мимо записи: в треке их нет.
@@ -61,5 +65,5 @@ final class AudioOutput {
         }
         bell.scheduleBuffer(b); bell.play()
     }
-    func stop() { live = nil; engine.stop(); engine = AVAudioEngine() }
+    func stop() { live = nil; engine.stop(); player?.stop(); player = nil; engine = AVAudioEngine() }
 }

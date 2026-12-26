@@ -47,7 +47,7 @@ struct RingPaint {
         return Ring(g, form)
     }
     /// Пока кольцо только у одной дорожки, чтобы на улице сравнить его со старыми воротами.
-    private static func form(_ g: Genre) -> RingForm? { g == .lofi ? .funk : nil }
+    private static func form(_ g: Genre) -> RingForm? { g == .funk ? .funk : nil }
     /// Готовит шейдер заранее, чтобы первое кольцо не задержало кадр.
     static func warm() { Task.detached(priority: .utility) { _ = RingShader.shared } }
 
@@ -63,13 +63,14 @@ struct RingPaint {
     @available(*, unavailable) required init() { fatalError() }
     private func show(_ s: Skin?) { if let s { model.model = ModelComponent(mesh: s.mesh, materials: s.materials) } }
 
-    /// Кадр кольца. `camera` в мире, `burst` 0...1 - насколько оно раскрылось после прохода.
-    func update(time: Double, sound: SoundLevel, camera: SIMD3<Float>, burst: Float = 0) {
+    /// Кадр кольца. `camera` в мире, `burst` 0...1 - насколько оно раскрылось после прохода. Обратный ход собирает кольцо из лепестков.
+    /// `flying` - раскрываясь, летит вперёд.
+    func update(time: Double, sound: SoundLevel, camera: SIMD3<Float>, burst: Float = 0, flying: Bool = true) {
         let calm = UIAccessibility.isReduceMotionEnabled, eye = convert(position: camera, from: nil), d = simd_length(eye), want = d < (near ? 34 : 30)
         if want != near { near = want; show(near ? fine : coarse) }
         // Раскрываясь, кольцо улетает вперёд, иначе бегун, стоящий прямо в нём, ничего не увидит.
         // GPS засчитывает проход и с опозданием: если кольцо уже за спиной, лепестки стартуют от бегуна.
-        if burst == 0 { if let last { pace += (eye.z - last - pace) * 0.1 }; last = eye.z }
+        if burst == 0 || !flying { if let last { pace += (eye.z - last - pace) * 0.1 }; last = eye.z }
         else if !calm {
             let ahead: Float = pace > 0 ? 1 : -1, start = from ?? (eye.z * ahead > 0 ? eye.z : 0); from = start
             model.position.z = start + ahead * 12 * burst * (2 - burst)

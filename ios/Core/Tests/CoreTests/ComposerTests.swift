@@ -3,7 +3,7 @@ import Testing
 @testable import Core
 
 private typealias Gate = (i: Instrument, g: Genre)
-private let route: [Gate] = [(.pulse, .techno), (.chords, .lofi), (.clicks, .techno), (.bass, .dnb), (.arp, .dnb), (.claps, .lofi), (.lead, .techno)]
+private let route: [Gate] = [(.pulse, .industrialRock), (.chords, .garageRock), (.clicks, .industrialRock), (.bass, .hyperpop), (.arp, .hyperpop), (.claps, .garageRock), (.lead, .industrialRock)]
 private let sixteenth = 15 / 160.0
 
 /// Бегун с воротами каждые 45 метров. Музыка идёт на 160 шагах в минуту, скорость зависит от места на маршруте.
@@ -70,7 +70,7 @@ private func surges(_ m: Double) -> Double { m.truncatingRemainder(dividingBy: 4
 }
 @Test(arguments: [(1.2, 2.1), (2.1, 2.8), (2.1, 1.2)]) func paceChangeIsHeardWithinTwoSeconds(from: Double, to: Double) {
     // Партия уже пишется, темп меняется на девятой секунде: ритм расходится с тем, где бегун темп не менял.
-    func run(_ change: Bool) -> [(at: Double, note: Note, step: Int)] { var j = Jog(); j.composer.gate(.arp, .techno); j.go(seconds: 14) { $0 > 9 && change ? to : from }; return j.heard }
+    func run(_ change: Bool) -> [(at: Double, note: Note, step: Int)] { var j = Jog(); j.composer.gate(.arp, .industrialRock); j.go(seconds: 14) { $0 > 9 && change ? to : from }; return j.heard }
     let a = Dictionary(grouping: run(false), by: \.step), b = Dictionary(grouping: run(true), by: \.step)
     let first = (0..<149).first { a[$0]?.map(\.note) != b[$0]?.map(\.note) }.map { Double($0) * sixteenth - 9 }
     print("\(from) → \(to) м/с: слышно через \(first ?? .infinity) с"); #expect((first ?? 99) < 2)
@@ -85,13 +85,13 @@ private func surges(_ m: Double) -> Double { m.truncatingRemainder(dividingBy: 4
     #expect(changes < 10); #expect(Double(turning) * sixteenth < 15)
 }
 @Test func secondGateOfTheSameInstrumentReplacesThePart() {
-    var j = Jog(); j.go([(.kick, .techno), (.arp, .dnb)], even); j.go(seconds: 1, even)
+    var j = Jog(); j.go([(.kick, .industrialRock), (.arp, .hyperpop)], even); j.go(seconds: 1, even)
     let before = j.composer.loops[1].sheet.steps
-    j.go([(.arp, .dnb)], even)
+    j.go([(.arp, .hyperpop)], even)
     #expect(j.composer.loops.map(\.instrument) == [.kick, .arp]); #expect(j.composer.loops[1].sheet.steps != before)
-    j.go([(.kick, .lofi)], even); #expect(j.composer.loops.map(\.genre) == [.dnb, .lofi])
+    j.go([(.kick, .garageRock)], even); #expect(j.composer.loops.map(\.genre) == [.hyperpop, .garageRock])
     // «Полный газ» обновляет самую старую партию, новых не добавляет.
-    j.go([(.full, .techno)], even); #expect(j.composer.loops.map(\.instrument) == [.kick, .arp]); #expect(j.composer.loops.map(\.genre) == [.lofi, .techno])
+    j.go([(.full, .industrialRock)], even); #expect(j.composer.loops.map(\.instrument) == [.kick, .arp]); #expect(j.composer.loops.map(\.genre) == [.garageRock, .industrialRock])
 }
 /// Через `Synth`, как это видит приложение.
 @Test func screenShowsWhatIsBeingRecorded() {
@@ -99,14 +99,14 @@ private func surges(_ m: Double) -> Double { m.truncatingRemainder(dividingBy: 4
     var l = [Float](repeating: 0, count: 512), r = l
     func run(_ seconds: Double, _ v: Double) { for _ in 0..<Int(seconds * 44100 / 512) { s.run(speed: v, dt: 512 / 44100); s.render(left: &l, right: &r, frames: 512) } }
     run(2, 2); #expect(s.jam.take == nil)
-    s.gate(.bass, .dnb); run(5, 2)
-    #expect(s.jam.take?.part == Jam.Part(instrument: .bass, genre: .dnb)); #expect(abs((s.jam.take?.left ?? 0) - 30) < 1.5)
+    s.gate(.bass, .hyperpop); run(5, 2)
+    #expect(s.jam.take?.part == Jam.Part(instrument: .bass, genre: .hyperpop)); #expect(abs((s.jam.take?.left ?? 0) - 30) < 1.5)
     let left = s.jam.take?.left ?? 0
     run(5, 0); #expect(abs((s.jam.take?.left ?? 0) - left) < 1.5, "остановился - запись ждёт")
-    run(18, 2); #expect(s.jam.take == nil); #expect(s.jam.loops == [Jam.Part(instrument: .bass, genre: .dnb)])
-    s.gate(.claps, .lofi, zone: 12); run(3, 2); #expect(abs((s.jam.take?.progress ?? 0) - 0.5) < 0.12, "ворота стоят чаще - запись короче"); run(5, 2); #expect(s.jam.take == nil)
+    run(18, 2); #expect(s.jam.take == nil); #expect(s.jam.loops == [Jam.Part(instrument: .bass, genre: .hyperpop)])
+    s.gate(.claps, .garageRock, zone: 12); run(3, 2); #expect(abs((s.jam.take?.progress ?? 0) - 0.5) < 0.12, "ворота стоят чаще - запись короче"); run(5, 2); #expect(s.jam.take == nil)
     // Финиш посреди партии: остановился и слушает трек.
-    s.gate(.kick, .techno); run(5, 2); run(8, 0); #expect(s.jam.stride == .still)
+    s.gate(.kick, .industrialRock); run(5, 2); run(8, 0); #expect(s.jam.stride == .still)
     s.replay(); s.render(left: &l, right: &r, frames: 512); for _ in 0..<20 { s.render(left: &l, right: &r, frames: 512) }; #expect(s.jam.take == nil); #expect(s.jam.loops.count == 3); #expect(s.jam.stride != .still)
 }
 @Test func fullBandPlaysCleanAndLouderThanOneInstrument() {

@@ -122,7 +122,7 @@ public struct Run: Sendable {
     /// Ещё не открытые ступени получают жанр дорожки, на которой бегун сейчас.
     public var genres: [Genre] { Stage.all.indices.map { $0 < stageGenres.count ? stageGenres[$0] : genre } }
     /// Жанр последних пройденных ворот, а до первых - дорожки у старта.
-    public private(set) var genre = Genre.lofi
+    public private(set) var genre = Genre.garageRock
     public private(set) var score = 0
     public private(set) var distance = 0.0, moving = 0.0, elapsed = 0.0
     public private(set) var trail: [(p: P2, level: Int)] = []
@@ -296,27 +296,29 @@ public struct Run: Sendable {
 
     // MARK: жанры
 
+    /// Жанры, которые тестовая раскладка собирает рядом со стартом.
+    static let sampler: [Genre] = [.garageRock, .hyperpop, .industrialRock]
     /// Вдали от дорожек жанр меняется сам, чтобы трек не застрял в одном.
-    private var looseGenre: Genre { Genre.allCases[(Genre.allCases.firstIndex(of: stageGenres.first ?? .lofi)! + Int(distance / (test ? 50 : 250))) % Genre.allCases.count] }
+    private var looseGenre: Genre { Genre.allCases[(Genre.allCases.firstIndex(of: stageGenres.first ?? .garageRock)! + Int(distance / (test ? 50 : 250))) % Genre.allCases.count] }
     private func nearestWay(_ p: P2) -> Way? { network.nearest(p, in: playable, within: 60).flatMap { s in playable.first { $0.id == s.way } } }
     private func isSplit(_ w: Way) -> Bool { split.map { $0.street == nil || $0.street == network.genres.street[w.id] } ?? false }
     /// Жанр в точке дорожки. В тестовой раскладке ближайшая улица может быть поделена на отрезки по 45 м.
     private func paint(_ w: Way, _ p: P2) -> Genre {
-        if isSplit(w), let split, let d = fromStart.distance(to: p), d < 400 { return Genre.allCases[(split.first + Int(d / 45)) % Genre.allCases.count] }
-        return network.genres.byWay[w.id] ?? .lofi
+        if isSplit(w), let split, let d = fromStart.distance(to: p), d < 400 { return Self.sampler[(split.first + Int(d / 45)) % Self.sampler.count] }
+        return network.genres.byWay[w.id] ?? .garageRock
     }
-    /// Делим ближайшую улицу, только если в двух минутах от старта нет всех трёх жанров. Она коротка - делим и соседние.
+    /// Делим ближайшую улицу, только если в двух минутах от старта нет трёх жанров из `sampler`. Она коротка - делим и соседние.
     private mutating func chooseSplit() {
         split = nil
         guard test, let home = nearestWay(start) else { return }
         let ways = Dictionary(playable.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), close = network.spots.filter { s in ways[s.way] != nil && (fromStart.distance(to: s) ?? .infinity) < Self.testReach }
-        func enough() -> Bool { var m: [Genre: Int] = [:]; for s in close { m[paint(ways[s.way]!, s.p), default: 0] += 20 }; return Genre.allCases.allSatisfy { m[$0, default: 0] >= 80 } }
-        let first = Genre.allCases.firstIndex(of: network.genres.byWay[home.id] ?? .lofi)!
+        func enough() -> Bool { var m: [Genre: Int] = [:]; for s in close { m[paint(ways[s.way]!, s.p), default: 0] += 20 }; return Self.sampler.allSatisfy { m[$0, default: 0] >= 80 } }
+        let first = Self.sampler.firstIndex(of: network.genres.byWay[home.id] ?? .garageRock) ?? 0
         if !enough() { split = (network.genres.street[home.id], first) }
         if !enough() { split = (nil, first) }
     }
     private func lanes(of w: Way) -> [Lane] {
-        guard isSplit(w) else { return [Lane(points: w.points, genre: network.genres.byWay[w.id] ?? .lofi)] }
+        guard isSplit(w) else { return [Lane(points: w.points, genre: network.genres.byWay[w.id] ?? .garageRock)] }
         var out: [Lane] = [], line = [w.points[0]], now = paint(w, w.points[0])
         for s in stride(from: 5.0, to: w.length + 5, by: 5) {
             let p = Self.point(w.points, at: min(s, w.length)), g = paint(w, p); line.append(p)

@@ -10,13 +10,15 @@ let rareTint = Color(red: 0.56, green: 0.2, blue: 0.95)
 func heat(_ l: Int) -> Color { let t = Double(l) / 10; return Color(hue: t < 0.5 ? 0.55 - t * 0.84 : 0.13 - (t - 0.5) * 0.24, saturation: 0.35 + 0.5 * t, brightness: 0.95) }
 
 extension Genre {
-    var title: String { switch self { case .lofi: "лоу-фай"; case .dnb: "драм-н-бейс"; case .techno: "техно" } }
+    var title: String { switch self { case .funk: "funk"; case .hyperpop: "hyperpop"; case .industrialRock: "industrial rock"; case .orchestral: "orchestral"; case .garageRock: "garage rock" } }
     var color: Color { Color(uiColor: uiColor) }
     var uiColor: UIColor {
         switch self {
-        case .lofi: UIColor(red: 0, green: 0.62, blue: 0.45, alpha: 1)
-        case .dnb: UIColor(red: 1, green: 0.4, blue: 0, alpha: 1)
-        case .techno: UIColor(red: 0.93, green: 0.05, blue: 0.5, alpha: 1)
+        case .funk: UIColor(red: 1, green: 0.58, blue: 0.02, alpha: 1)
+        case .hyperpop: UIColor(red: 1, green: 0.31, blue: 0.66, alpha: 1)
+        case .industrialRock: UIColor(red: 1, green: 0.29, blue: 0.2, alpha: 1)
+        case .orchestral: UIColor(red: 0.3, green: 0.61, blue: 1, alpha: 1)
+        case .garageRock: UIColor(red: 0.71, green: 0.9, blue: 0.12, alpha: 1)
         }
     }
 }

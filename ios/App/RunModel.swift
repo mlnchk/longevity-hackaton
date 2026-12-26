@@ -33,7 +33,7 @@ import UIKit
     private(set) var level = 0
     private(set) var score = 0
     /// Жанр дорожки под ногами: в нём откроется следующий инструмент.
-    private(set) var genre = Genre.lofi
+    private(set) var genre = Genre.garageRock
     private(set) var toast: String?
     /// Растёт, когда меняется загруженный участок карты.
     private(set) var mapVersion = 0
@@ -41,7 +41,7 @@ import UIKit
     struct Target { let gate: Gate; var route: [P2], distance: Double }
     private(set) var target: Target?
     /// Только что пройденные ворота: экран вспыхивает их цветом.
-    private(set) var flash: (count: Int, genre: Genre) = (0, .lofi)
+    private(set) var flash: (count: Int, genre: Genre) = (0, .garageRock)
     /// Почему ворот не видно или они стоят неточно, и что с этим делать.
     private(set) var hint: String?
     /// Что мешает ARKit, приходит от камеры.

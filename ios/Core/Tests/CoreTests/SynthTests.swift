@@ -59,14 +59,14 @@ private func pattern(_ genre: Genre, level: Int, seed: UInt64) -> [Double] {
     #expect(other > same * 1.5)
 }
 @Test func stageWithoutGenrePlaysTechno() {
-    #expect(render(track([], level: 10), 4) == render(track(all(.techno), level: 10), 4))
-    #expect(render(track([.lofi, .dnb], level: 10), 4) == render(track([.lofi, .dnb] + all(.techno).dropFirst(2), level: 10), 4))
+    #expect(render(track([], level: 10), 4) == render(track(all(.industrialRock), level: 10), 4))
+    #expect(render(track([.garageRock, .hyperpop], level: 10), 4) == render(track([.garageRock, .hyperpop] + all(.industrialRock).dropFirst(2), level: 10), 4))
 }
 /// Такт при 160 шагах в минуту длится 1,5 секунды. Меняем жанр посреди второго такта.
 @Test(arguments: [0, 5, 10]) func genreChangesOnTheBarWithoutAClick(level: Int) {
     let bar = Int(1.5 * 44100)
     func peak(_ x: [Float]) -> Float { vDSP.maximumMagnitude(jumps(x)) }
-    for (from, to) in [(Genre.lofi, Genre.dnb), (.dnb, .techno), (.techno, .lofi)] {
+    for (from, to) in [(Genre.garageRock, Genre.hyperpop), (.hyperpop, .industrialRock), (.industrialRock, .garageRock)] {
         let old = render(track(all(from), level: level), 6), new = render(track(all(to), level: level), 6)
         let s = track(all(from), level: level); var x = render(s, 2.2); s.update { $0.genres = all(to) }; x += render(s, 3.8)
         let same = min(x.count, old.count), change = zip(x, old).enumerated().first { $1.0 != $1.1 }.map { $0.offset / 2 } ?? same

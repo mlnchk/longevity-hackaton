@@ -130,27 +130,27 @@ struct Composer: Sendable {
     /// Порог доли: 0-3 звучит и на шаге, до 5 - в лёгком беге, до 7 - в обычном, 8-9 - в быстром.
     private static func groove(_ i: Role, _ g: Genre) -> String {
         switch (i, g) {
-        case (.kick, .lofi): "0.6...8...3..9.."
-        case (.kick, .dnb): "0.7......92..8.."
-        case (.kick, .techno): "0...4...1...4.8."
-        case (.hats, .lofi): "0.5.2.5.0.5.2.47"
-        case (.hats, .dnb): "0846284708462847"
-        case (.hats, .techno): "6817684768176847"
-        case (.claps, .lofi): "........0....8.6"
-        case (.claps, .dnb): "....2..6.7..0..8"
-        case (.claps, .techno): "....4......80.7."
-        case (.bass, .lofi): "0.....4..82...6."
-        case (.bass, .dnb): "0.....7...1..5.8"
-        case (.bass, .techno): "..1.8.48..178.47"
-        case (.chords, .lofi): "0.....4...8.6..."
-        case (.chords, .dnb): "0..4.....5.8..7."
-        case (.chords, .techno): "..1....5..4.8..7"
-        case (.arpeggio, .lofi): "0...2.4.7.3.5.68"
-        case (.arpeggio, .dnb): "0.4817530.481753"
-        case (.arpeggio, .techno): "0852736408527364"
-        case (.melody, .lofi): "0...4.2...3.6.8."
-        case (.melody, .dnb): "0..4..5.2..6.8.7"
-        case (.melody, .techno): "0..5..2.8.3.7.6."
+        case (.kick, .funk), (.kick, .garageRock): "0.6...8...3..9.."
+        case (.kick, .hyperpop): "0.7......92..8.."
+        case (.kick, .industrialRock), (.kick, .orchestral): "0...4...1...4.8."
+        case (.hats, .funk), (.hats, .garageRock): "0.5.2.5.0.5.2.47"
+        case (.hats, .hyperpop): "0846284708462847"
+        case (.hats, .industrialRock), (.hats, .orchestral): "6817684768176847"
+        case (.claps, .funk), (.claps, .garageRock): "........0....8.6"
+        case (.claps, .hyperpop): "....2..6.7..0..8"
+        case (.claps, .industrialRock), (.claps, .orchestral): "....4......80.7."
+        case (.bass, .funk), (.bass, .garageRock): "0.....4..82...6."
+        case (.bass, .hyperpop): "0.....7...1..5.8"
+        case (.bass, .industrialRock), (.bass, .orchestral): "..1.8.48..178.47"
+        case (.chords, .funk), (.chords, .garageRock): "0.....4...8.6..."
+        case (.chords, .hyperpop): "0..4.....5.8..7."
+        case (.chords, .industrialRock), (.chords, .orchestral): "..1....5..4.8..7"
+        case (.arpeggio, .funk), (.arpeggio, .garageRock): "0...2.4.7.3.5.68"
+        case (.arpeggio, .hyperpop): "0.4817530.481753"
+        case (.arpeggio, .industrialRock), (.arpeggio, .orchestral): "0852736408527364"
+        case (.melody, .funk), (.melody, .garageRock): "0...4.2...3.6.8."
+        case (.melody, .hyperpop): "0..4..5.2..6.8.7"
+        case (.melody, .industrialRock), (.melody, .orchestral): "0..5..2.8.3.7.6."
         }
     }
 
@@ -185,7 +185,7 @@ struct Composer: Sendable {
         }
         var at = Int(r.unit() * 4)
         let motif = (0..<16).map { _ in at = min(5, max(0, at + [-2, -1, -1, 1, 1, 2][Int(r.unit() * 6)])); return at }
-        var octave = switch (role, genre) { case (.bass, _): 1; case (.chords, _), (.arpeggio, .techno), (.melody, .lofi): 3; default: 4 }
+        var octave = switch (role, genre) { case (.bass, _): 1; case (.chords, _), (.arpeggio, .industrialRock), (.arpeggio, .orchestral), (.melody, .funk), (.melody, .garageRock): 3; default: 4 }
         // Арпеджио и мелодия не толкаются в одной октаве: вторая уступает.
         if loops.contains(where: { ($0.role == .arpeggio && role == .melody || $0.role == .melody && role == .arpeggio) && $0.sheet.octave == octave }) { octave = octave == 3 ? 4 : 3 }
         return Sheet(steps: steps, motif: motif, octave: octave)
@@ -219,11 +219,11 @@ struct Composer: Sendable {
             if m.density <= 3 { n.length = min(n.length, 5); n.velocity *= 0.7 }
             n.pitch = pitch(ch + d, l.sheet.octave); out.append(n)
         case .chords:
-            let tones = switch l.genre { case .lofi: [2, 4, 6, 8]; case .dnb: [4, 6, 8, 11]; case .techno: [0, 2, 4, 7] }
+            let tones = switch l.genre { case .funk, .garageRock: [2, 4, 6, 8]; case .hyperpop: [4, 6, 8, 11]; case .industrialRock, .orchestral: [0, 2, 4, 7] }
             // На шаге аккорд прозрачнее, с разгоном обращение ползёт вверх.
             for (k, t) in tones.enumerated() where m.density > 3 || k != 1 {
                 n.pitch = pitch(ch + t + (k < rise ? 7 : 0), l.sheet.octave); n.pan = [-0.5, 0.3, -0.2, 0.5][k]
-                n.late = l.genre == .lofi ? Double(k) * 0.13 : 0; out.append(n)
+                n.late = l.genre == .funk ? Double(k) * 0.13 : 0; out.append(n)
             }
         case .arpeggio, .melody:
             n.pitch = pitch(ch + Self.ladder[min(7, max(0, l.sheet.motif[i] + height))], l.sheet.octave)
