@@ -194,9 +194,9 @@ private func firstArch(_ run: Run, along line: [P2]) -> (gate: Gate, at: Double)
             if e.mixed { unsure += 1; continue }
             let zone: ClosedRange<Double> = e.side == .left ? 0.6...2.5 : e.side == .right ? -2.5...(-0.6) : -0.6...0.6
             let picked = f.exits.filter { zone.contains(angleDiff($0.direction, came)) }; guard picked.count == 1 else { continue }
-            let next = Set(n.edges[node].map(\.to)).min { a, b in func off(_ k: Int) -> Double { let d = n.nodes[k] - f.position; return abs(angleDiff(atan2(d.y, d.x), picked[0].direction)) }; return off(a) < off(b) }!
+            let next = Set(n.edges[node].map(\.to)).sorted().min { a, b in func off(_ k: Int) -> Double { let d = n.nodes[k] - f.position; return abs(angleDiff(atan2(d.y, d.x), picked[0].direction)) }; return off(a) < off(b) }!
             // Независимо от поиска игры: ближайшая арка, к которой с этого выхода бегут не назад через развилку.
-            let reach = n.reach(from: n.nodes[next]), ways = run.gates.values.map { (d: reach.distance(to: $0.position) ?? .infinity, line: reach.route(to: $0.position)) }
+            let reach = n.reach(from: n.nodes[next]), ways = run.gates.values.sorted { $0.id < $1.id }.map { (d: reach.distance(to: $0.position) ?? .infinity, line: reach.route(to: $0.position)) }
             guard let way = ways.filter({ w in w.d < 450 && !w.line.contains { simd_distance($0, f.position) < 2 } }).min(by: { $0.d < $1.d }), way.line.count > 1 else { continue }
             var line = before + way.line; let tail = line.suffix(2), dir = simd_normalize(tail.last! - tail.first! + P2(1e-9, 0)); line.append(line.last! + dir * 15)
             guard let met = firstArch(run, along: line) else { continue }
