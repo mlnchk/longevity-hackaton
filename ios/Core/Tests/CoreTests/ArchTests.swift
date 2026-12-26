@@ -84,3 +84,9 @@ let long = [P2(-1500, 0), P2(-500, 0), P2(500, 0), P2(1500, 0)]
     func exit(_ d: Double) -> Fork.Exit? { f.exits.first { abs(angleDiff($0.direction, d)) < 0.3 } }
     #expect(exit(-.pi / 2)?.mixed == true); #expect(exit(.pi / 2)?.mixed == false); #expect(exit(0)?.mixed == false)
 }
+/// Случайный бег. На каждой развилке впереди копия бегуна сворачивает на каждый выход, где указатель называет жанр, и обычным бегом добегает до первой арки.
+@Test(arguments: ["старый город", "кампус"]) func signOnAForkComesTrue(name: String) throws {
+    let city = name != "кампус", x = try signs(city ? block() : park(), from: city ? P2(-150, -150) : P2(45, -60), seeds: 0..<4, metres: 2000, edge: city ? 350 : 850)
+    print("указатели, \(name): верно \(x.right), неверно \(x.wrong), без жанра \(x.silent), развилок с выбором \(x.choice) из \(x.forks)")
+    #expect(x.right > 40); #expect(Double(x.wrong) <= Double(x.right + x.wrong) * 0.05); #expect(x.silent < x.right)
+}

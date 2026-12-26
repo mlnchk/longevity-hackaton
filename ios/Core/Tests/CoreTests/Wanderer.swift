@@ -30,3 +30,32 @@ func gaps(_ n: PathNetwork, from p: P2, seed: UInt64, metres: Double, straight: 
     while run.distance < metres { me.advance(1); if !run.move(to: me.position, dt: 0.4).isEmpty { marks.append(run.distance) } }
     marks.append(metres); return (marks[0], zip(marks.dropFirst(), marks).map { $0 - $1 })
 }
+/// Сбываются ли жанры на указателях.
+func signs(_ n: PathNetwork, from p: P2, seeds: Range<UInt64>, metres: Double, edge: Double, verbose: Bool = false) -> (right: Int, wrong: Int, silent: Int, choice: Int, forks: Int) {
+    var x = (right: 0, wrong: 0, silent: 0, choice: 0, forks: 0)
+    for s in seeds {
+        var me = Wanderer(n, near: p, seed: s, edge: edge, straight: 0.5), r = Run(network: n, seed: s, start: me.position, genres: GenreSet(around: .funk)), seen: Int?
+        while r.distance < metres {
+            me.advance(1); _ = r.move(to: me.position, dt: 0.4)
+            guard let h = r.heading, let f = r.fork(ahead: me.position, look: h, within: 45), f.id != seen, let node = n.node[f.position] else { continue }; seen = f.id
+            let before = n.reach(from: me.position).route(to: f.position), into = before.count > 1 ? f.position - before[before.count - 2] : P2(cos(h), sin(h)), came = atan2(into.y, into.x)
+            if let a = r.ahead, a.closing, a.distance < simd_distance(me.position, f.position) + 5 { continue }
+            let exits = f.exits.filter { abs(angleDiff($0.direction, came)) < 2.5 }; guard exits.count > 1 else { continue }
+            x.forks += 1; if Set(exits.filter { !$0.mixed }.map(\.genre)).count > 1 { x.choice += 1 }
+            for e in exits {
+                if e.mixed { x.silent += 1; continue }
+                func off(_ k: Int) -> Double { let d = n.nodes[k] - f.position; return abs(angleDiff(atan2(d.y, d.x), e.direction)) }
+                // Независимо от поиска игры: ближайшая арка, к которой с этого выхода бегут не назад через развилку.
+                let next = Set(n.edges[node].map(\.to)).min { off($0) < off($1) }!, reach = n.reach(from: n.nodes[next])
+                let ways = r.gates.values.map { (d: reach.distance(to: $0.position) ?? .infinity, line: reach.route(to: $0.position)) }.filter { w in !w.line.contains { simd_distance($0, f.position) < 2 } }
+                guard let way = ways.min(by: { $0.d < $1.d }), let end = way.line.last, way.d < 600 else { continue }
+                let line = before + way.line, back = line.last { simd_distance($0, end) > 1 } ?? f.position, all = line + [end + simd_normalize(end - back) * 15]
+                var copy = r, met: Gate?, at = 0.0; let length = zip(all, all.dropFirst()).reduce(0) { $0 + simd_distance($1.0, $1.1) }
+                while met == nil, at < length { at += 1; met = copy.move(to: Run.point(all, at: at), dt: 0.4).first }
+                guard let g = met else { continue }
+                if g.genre == e.genre { x.right += 1 } else { x.wrong += 1; if verbose { print("не то: развилка \(Int(f.position.x)),\(Int(f.position.y)) обещан \(e.genre) через \(Int(e.distance)), встретили \(g.genre) на \(Int(at)) м, \(r.gates[g.id] == nil ? "новая" : "стояла"), после арки \(Int(r.sinceArch)) м, до обещанной дорогой \(Int(length))") } }
+            }
+        }
+    }
+    return x
+}
