@@ -504,7 +504,7 @@ import UIKit
         voice.step(.init(time: clock, distance: run.distance, speed: track.speed, gait: movement.gait, cadence: movement.cadence, even: movement.trend == .even, genre: run.genre,
                          busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next, arch: run.drop.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing, surprise: $0.gate.surprise) },
                          // Нарастание по кнопке тоже место музыки.
-                         nearest: rehearsal != nil ? 0 : metres(false), solo: metres(true)))
+                         nearest: rehearsal != nil ? 0 : metres(false), solo: metres(true), hologram: run.hologram.map { RunTalk.Hologram($0) }))
     }
 
     // MARK: дев-меню
@@ -550,7 +550,7 @@ import UIKit
     /// Бегун навёл камеру на голограмму. `false`, если она уже открыта.
     @discardableResult func reveal(_ id: Int) -> Bool {
         guard phase == .running, let h = run?.holograms.first(where: { $0.id == id }), run?.open(id) == true else { return false }
-        hologram = nil; UIImpactFeedbackGenerator(style: .rigid).impactOccurred(); onReveal?(h); return true
+        hologram = nil; voice.found(); UIImpactFeedbackGenerator(style: .rigid).impactOccurred(); onReveal?(h); return true
     }
     private func passed(_ g: Gate) {
         // Арка-соло жанр не меняет, а начатое по кнопке нарастание не сбивает.

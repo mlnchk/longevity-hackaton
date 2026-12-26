@@ -96,12 +96,13 @@ public struct Run: Sendable {
     /// Все пройденные арки со сменой жанра по порядку. Арки-соло отдельно.
     public private(set) var passed: [(gate: Gate, at: Double)] = [], solos: [(gate: Gate, at: Double)] = []
     /// Голограммы, которые сейчас стоят в мире, вместе с открытыми.
-    public private(set) var holograms: [Hologram] = []
+    public var holograms: [Hologram] { finds.places.map(\.now) }
     /// Ближайшая неоткрытая впереди, не дальше 45 м по дороге.
     public private(set) var hologram: HologramAhead?
     /// Сколько голограмм открыто за пробежку. (`opened` - это туман.)
     public var hologramsOpened: Int { revealed.count }
-    private var revealed = Set<Int>()
+    private var revealed = Set<Int>(), finds: Holograms, paths: [Int: Field] = [:]
+    static let sight = 45.0
     /// Жанр, который звучит.
     public var genre: Genre
     public private(set) var distance = 0.0, moving = 0.0, elapsed = 0.0
@@ -118,7 +119,7 @@ public struct Run: Sendable {
 
     /// На карте только жанры набора, дорога под ногами - первого из них.
     public init(network: PathNetwork, seed: UInt64, start: P2, genres: GenreSet, spacing: Double = Run.usualSpacing) {
-        self.network = network; self.start = start; self.spacing = min(Self.spacings.upperBound, max(Self.spacings.lowerBound, spacing)); self.genres = genres; self.seed = seed; genre = genres.first
+        self.network = network; self.start = start; self.spacing = min(Self.spacings.upperBound, max(Self.spacings.lowerBound, spacing)); self.genres = genres; self.seed = seed; genre = genres.first; finds = Holograms(seed: seed)
         crossways = Joint.all(network); settle(start)
     }
     /// Дороги догрузились или бегун ушёл в новый район. Всё намеченное остаётся, зоны только добавляются.
@@ -132,6 +133,7 @@ public struct Run: Sendable {
         world.grow(network, from: p, size: spacing, genres: genres, first: genre, seed: seed)
         if zone == nil, let f = network.foot(p, within: 60), let z = world.zone(f, network) { seen.insert(z); zone = z }
         if let z = zone { open.formUnion(around(p, z)) }
+        finds.grow(network, arches: world.arches.map(\.position) + world.solos.map(\.position), start: start); paths = [:]
         gather(); look(p)
     }
     /// Бегун в другой зоне: через арку или мимо.
@@ -174,7 +176,18 @@ public struct Run: Sendable {
     /// Бегун навёл камеру. `false`, если такой нет или она уже открыта.
     @discardableResult public mutating func open(_ id: Int) -> Bool {
         guard holograms.contains(where: { $0.id == id }), revealed.insert(id).inserted else { return false }
-        if hologram?.hologram.id == id { hologram = nil }; return true
+        finds.open(id, at: distance); if hologram?.hologram.id == id { hologram = nil }; return true
+    }
+    /// Голограмма впереди. За спиной и на соседней улице не в счёт: метры считаются по дороге в ту сторону, куда бежит бегун.
+    private mutating func spot(_ p: P2, _ foot: Foot?, _ course: Double?) {
+        var best: HologramAhead?; defer { hologram = best }; guard let foot, let course else { return }
+        let ab = network.nodes[foot.b] - network.nodes[foot.a], along = cos(angleDiff(atan2(ab.y, ab.x), course)); guard abs(along) > 0.3 else { return }
+        for (k, x) in finds.places.enumerated() where simd_distance(x.road, p) < Self.sight && !revealed.contains(x.now.id) {
+            if paths[k] == nil { paths[k] = network.foot(x.road, within: 3).map { Field(network, from: [$0], reach: Self.sight * 2) } }
+            guard let w = paths[k]?.ways(from: foot) else { continue }; let d = along > 0 ? w.b : w.a; guard d <= Self.sight, d < best?.distance ?? .infinity else { continue }
+            let v = x.now.position - p, left = cos(course) * v.y - sin(course) * v.x
+            best = HologramAhead(hologram: x.now, distance: d, side: abs(left) < 2 ? .ahead : left > 0 ? .left : .right)
+        }
     }
 
     // MARK: развилки
@@ -230,7 +243,7 @@ public struct Run: Sendable {
             if g.onRoad { enter(g.leadsTo, at: g.position) } else { genre = g.genre; gates[g.id] = nil; layout += 1 }
             self.look(p); return [g]
         }
-        if simd_distance(p, checked.at) > 3 { check(p) }
+        if simd_distance(p, checked.at) > 3 { check(p); finds.renew(p, at: distance) }
         stray(p); self.look(p); return []
     }
     private func crossed(_ from: P2, _ p: P2) -> Gate? {
@@ -264,7 +277,8 @@ public struct Run: Sendable {
             let c = x.distance + (behind ? 1e5 : 0) - (x.gate.id == ahead?.gate.id ? 15 : 0); if !x.gate.solo, c < change?.cost ?? .infinity { change = (c, x) }
             if (c, x.gate.id) < (best?.cost ?? .infinity, best?.x.gate.id ?? 0) { best = (c, x, toward()) }
         }
-        if let foot = network.foot(p, course: course, within: 60) {
+        let foot = network.foot(p, course: course, within: 60); spot(p, foot.flatMap { $0.off < Self.offPath ? $0 : nil }, course)
+        if let foot {
             let ab = network.nodes[foot.b] - network.nodes[foot.a], along = course.map { cos(angleDiff(atan2(ab.y, ab.x), $0)) } ?? 0, off = foot.off > Self.offPath ? foot.off : 0
             for (id, f) in fields {
                 // Метры, если бежать к `b` и если к `a`.
