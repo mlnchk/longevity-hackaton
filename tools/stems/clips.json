@@ -34,13 +34,24 @@
     {"name": "Нажим дальше", "first_bar": 13, "bars": 4, "density": 4},
     {"name": "Финал", "kind": "chorus", "first_bar": 21, "bars": 4, "density": 5}
   ]},
-  "industrial-2": {"genre": "industrialRock", "bpm": 160, "file": "family/industrial_rock-2.wav", "pad": "modes/pads/industrial_rock-pad.wav", "sections": [
+  "industrial-2": {"genre": "industrialRock", "bpm": 160, "file": "family/industrial_rock-2.wav", "sections": [
     {"name": "Рифф", "kind": "intro", "first_bar": 1, "bars": 4, "density": 3},
     {"name": "Рифф дальше", "first_bar": 5, "bars": 4, "density": 3.5},
     {"name": "Нажим", "first_bar": 9, "bars": 4, "density": 4},
     {"name": "Припев", "kind": "chorus", "first_bar": 17, "bars": 4, "density": 5},
     {"name": "Припев дальше", "kind": "chorus", "first_bar": 21, "bars": 4, "density": 5}
   ]},
-  "orchestral-1": {"genre": "orchestral", "bpm": 156, "file": "genres/orchestral.wav", "pad": "modes/pads/orchestral-pad.wav", "split": "attacks"},
-  "orchestral-2": {"genre": "orchestral", "bpm": 156, "file": "family/orchestral-2.wav", "pad": "modes/pads/orchestral-pad.wav", "split": "attacks"}
+  "orchestral-1": {"genre": "orchestral", "bpm": 156, "file": "genres/orchestral.wav", "pad": "modes/pads/orchestral-pad.wav", "split": "attacks", "ride": true, "sections": [
+    {"name": "Вступление", "kind": "intro", "first_bar": 1, "bars": 4, "density": 2.5},
+    {"name": "Разгон", "first_bar": 5, "bars": 4, "density": 4},
+    {"name": "Вершина", "kind": "chorus", "first_bar": 9, "bars": 3, "density": 5}
+  ]},
+  "orchestral-2": {"genre": "orchestral", "bpm": 156, "file": "family/orchestral-2.wav", "pad": "modes/pads/orchestral-pad.wav", "split": "attacks", "ride": true, "sections": [
+    {"name": "Вступление", "kind": "intro", "first_bar": 1, "bars": 4, "density": 2.5},
+    {"name": "Тема", "first_bar": 5, "bars": 4, "density": 4},
+    {"name": "Тема дальше", "first_bar": 9, "bars": 4, "density": 3.5},
+    {"name": "Вершина", "kind": "chorus", "first_bar": 13, "bars": 4, "density": 5},
+    {"name": "Отход", "first_bar": 17, "bars": 4, "density": 3.5},
+    {"name": "Вершина дальше", "kind": "chorus", "first_bar": 21, "bars": 3, "density": 5}
+  ]}
 }

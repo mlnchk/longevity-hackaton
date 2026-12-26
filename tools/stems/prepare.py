@@ -15,7 +15,7 @@
 Без замен сумма слоёв равна исходному клипу: всё, что не ударные и не бас, уходит в третий слой.
 
 Ещё два слоя скрипт делает сам: `plain` - ровный бит из бочки и малого этого же клипа, `pad` - подложка из мелодии.
-Готовая зацикленная подложка из поля `pad` заменяет самодельную.
+Готовая зацикленная подложка из поля `pad` заменяет самодельную. `"ride": true` выравнивает громкость по тактам.
 """
 import argparse
 import hashlib
@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 RATE, LAYERS, EXTRA = 48000, ("drums", "bass", "band"), ("plain", "pad")
 BITRATE = {"drums": 192000, "bass": 96000, "band": 192000, "plain": 96000, "pad": 80000}
 PAD = -21.0  # громкость подложки, дБ
+PLAIN = -23  # ровный бит, дБ RMS
 LOUDNESS, CEILING = -14.0, 2.0  # пики выше нуля мягко прижимает плеер
 PHRASE = 4  # тактов в куске, если куски не размечены
 LEAD = round(0.025 * RATE)  # за столько до удара плеер делает стык: удары бывают раньше сетки
@@ -69,8 +70,8 @@ def attacks(mix):
     drums = istft(z * mask, RATE, nperseg=2048, noverlap=1536)[1][:, :mix.shape[1]].astype("f4")
     rest = mix - drums
     bass = sosfiltfilt(butter(4, 200, "low", fs=RATE, output="sos"), rest).astype("f4")
-    # Атаки одни держат пульс до первых ворот, поэтому чуть громче, чем в оригинале.
-    return {"drums": drums * 1.6, "bass": bass, "band": rest - bass}
+    # Атаки одни держат пульс до первых ворот, поэтому громче, чем в оригинале.
+    return {"drums": drums * 2.5, "bass": bass, "band": rest - bass}
 
 
 def loudness(mix):
@@ -154,6 +155,17 @@ class Bars:
         return (self.beats("drums", bar) > usual - 24).sum() >= 3
 
 
+def ride(bars):
+    """Ведёт громкость по тактам, как рука на пульте: у оркестра тихие такты на 10 дБ тише громких, на улице их не слышно."""
+    mix = sum(bars.stems[k] for k in LAYERS)
+    level = [float(db(np.sqrt((mix[:, bars.at(b):bars.at(b + 1)] ** 2).mean()))) for b in range(1, bars.count + 1)]
+    gain = np.clip((LOUDNESS - 1 - np.array(level)) * 0.7, -5, 8)
+    middle = [(bars.at(b) + bars.at(b + 1)) / 2 for b in range(1, bars.count + 1)]
+    curve = 10 ** (np.interp(np.arange(mix.shape[1]), middle, gain) / 20)
+    for k in LAYERS:
+        bars.stems[k] = (bars.stems[k] * curve).astype("f4")
+
+
 def plain(bars):
     """Ровный бит: бочка на первую и третью доли, малый на вторую и четвёртую, звуки взяты из самого клипа."""
     drums, size = bars.stems["drums"], round(0.2 * RATE)
@@ -183,18 +195,28 @@ def plain(bars):
             at = round(a + (b - a) * beat / 4) - 240
             if at >= 0:
                 out[:, at:at + size] += s
-    return out[:, :drums.shape[1]]
+    out = out[:, :drums.shape[1]]
+    return out * min(10 ** (PLAIN / 20) / np.sqrt((out ** 2).mean()), 0.8 / np.abs(out).max())
+
+
+def smooth(x, sigma):
+    """Гауссово сглаживание по кругу через FFT: окно в секунду обычной свёрткой считалось бы минутами."""
+    f = np.fft.rfftfreq(len(x))
+    return np.maximum(np.fft.irfft(np.fft.rfft(x) * np.exp(-2 * (np.pi * f * sigma) ** 2), len(x)), 0)
 
 
 def pad(bars, ready):
     """Подложка без пульса: низ и середина мелодии, размазанные длинным залом. Громкость ровная, края клипа сшиты по кругу."""
     n, first, last = bars.stems["band"].shape[1], bars.at(1), bars.at(bars.count + 1)
     if ready is not None:
+        # Волны аккордов внутри лупа доходят до 17 дБ, а на стоянке пэд звучит один.
+        level = np.sqrt(smooth((ready ** 2).mean(0), RATE))
+        ready = ready / np.maximum(level, level.max() * 0.1)
         x = np.tile(ready, (1, n // ready.shape[1] + 1))[:, :n]
         return (x / np.sqrt((ready ** 2).mean()) * 10 ** (PAD / 20)).astype("f4")
     source = bars.stems["band"][:, first:last]
     source = sosfiltfilt(butter(2, [90, 1100], "band", fs=RATE, output="sos"), source)
-    source = source / np.maximum(gaussian_filter1d(np.abs(source).mean(0), RATE // 2, mode="wrap"), 10 ** (-50 / 20))
+    source = source / np.maximum(smooth(np.abs(source).mean(0), RATE // 2), 10 ** (-50 / 20))
     length = source.shape[1]
     t = np.arange(min(length, RATE * 6)) / RATE
     room = np.random.default_rng(1).standard_normal((2, len(t))) * np.exp(-t * 1.3) * np.minimum(1, t / 0.4)
@@ -203,7 +225,7 @@ def pad(bars, ready):
     x = np.zeros((2, n), "f4")
     x[:, first:last] = loop
     x[:, last:] = loop[:, :n - last]
-    x = x / np.maximum(np.sqrt(gaussian_filter1d((x ** 2).mean(0), RATE, mode="wrap")), 1e-6)
+    x = x / np.maximum(np.sqrt(smooth((x ** 2).mean(0), RATE)), 1e-6)
     return (x * 10 ** (PAD / 20)).astype("f4")
 
 
@@ -278,6 +300,8 @@ def prepare(name, clip, args):
     if args.check:
         for b in range(1, bars.count + 1):
             print(f"  {b:3} " + "  ".join(f"{k} {bars.beats(k, b).round().astype(int)}" for k in LAYERS) + f"  низ {bars.low(b, 1):.0f}")
+    if clip.get("ride"):
+        ride(bars)
     out = cut(name, clip, bars)
     for p in out:
         print(f"  {p['name']}: такты {p['first'] + 1}-{p['first'] + p['bars']}, энергия {p['energy']}, слои {' '.join(p['layers'])}{'' if p['low'] else ', мало низа'}")

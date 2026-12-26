@@ -1,0 +1,883 @@
+{
+ "rate": 48000,
+ "tracks": [
+  {
+   "id": "funk-1",
+   "genre": "funk",
+   "bpm": 160,
+   "bars": [
+    -0.01683,
+    1.48471,
+    2.98352,
+    4.48329,
+    5.98771,
+    7.49258,
+    8.99221,
+    10.48771,
+    11.98137,
+    13.48196,
+    14.98623,
+    16.49079,
+    17.99342,
+    19.49237,
+    20.98944,
+    22.48235,
+    23.97794,
+    25.48323,
+    26.994,
+    28.49837,
+    29.99465,
+    31.48823,
+    32.9839,
+    34.47977,
+    35.9769,
+    37.4769
+   ],
+   "parts": [
+    {
+     "name": "Такты 1-4",
+     "kind": "verse",
+     "first": 0,
+     "bars": 4,
+     "energy": 3.1,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Такты 5-8",
+     "kind": "verse",
+     "first": 4,
+     "bars": 4,
+     "energy": 3.19,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Такты 9-12",
+     "kind": "verse",
+     "first": 8,
+     "bars": 4,
+     "energy": 3.12,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Такты 13-16",
+     "kind": "verse",
+     "first": 12,
+     "bars": 4,
+     "energy": 3.16,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Такты 17-20",
+     "kind": "verse",
+     "first": 16,
+     "bars": 4,
+     "energy": 2.99,
+     "layers": [
+      "drums",
+      "bass"
+     ],
+     "low": true
+    },
+    {
+     "name": "Такты 21-24",
+     "kind": "verse",
+     "first": 20,
+     "bars": 4,
+     "energy": 3.18,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    }
+   ]
+  },
+  {
+   "id": "garage-1",
+   "genre": "garageRock",
+   "bpm": 150,
+   "bars": [
+    0.01454,
+    1.61604,
+    3.21802,
+    4.82015,
+    6.4215,
+    8.02121,
+    9.62179,
+    11.22248,
+    12.82237,
+    14.42152,
+    16.0174,
+    17.61292,
+    19.21498,
+    20.81781,
+    22.41785,
+    24.0144,
+    25.60823,
+    27.20731,
+    28.80698,
+    30.40479,
+    32.00152,
+    33.60012,
+    35.20012
+   ],
+   "parts": [
+    {
+     "name": "Рифф",
+     "kind": "intro",
+     "first": 0,
+     "bars": 4,
+     "energy": 1.44,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Рифф и том",
+     "kind": "verse",
+     "first": 4,
+     "bars": 4,
+     "energy": 2.47,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Саксофон отвечает",
+     "kind": "verse",
+     "first": 8,
+     "bars": 4,
+     "energy": 2.95,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Погоня",
+     "kind": "chorus",
+     "first": 14,
+     "bars": 4,
+     "energy": 5.03,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Погоня выше",
+     "kind": "chorus",
+     "first": 18,
+     "bars": 2,
+     "energy": 5.12,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    }
+   ]
+  },
+  {
+   "id": "garage-2",
+   "genre": "garageRock",
+   "bpm": 150,
+   "bars": [
+    0.00427,
+    1.60504,
+    3.20631,
+    4.8086,
+    6.41263,
+    8.02067,
+    9.63635,
+    11.25662,
+    12.87771,
+    14.49673,
+    16.10663,
+    17.70748,
+    19.305,
+    20.90204,
+    22.49748,
+    24.09,
+    25.68229,
+    27.26987,
+    28.85431,
+    30.44498,
+    32.04296,
+    33.64298,
+    35.24298
+   ],
+   "parts": [
+    {
+     "name": "Рифф",
+     "kind": "intro",
+     "first": 0,
+     "bars": 4,
+     "energy": 2.01,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Рифф и том",
+     "kind": "verse",
+     "first": 4,
+     "bars": 4,
+     "energy": 2.53,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Перекличка",
+     "kind": "verse",
+     "first": 8,
+     "bars": 4,
+     "energy": 3.18,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Погоня",
+     "kind": "chorus",
+     "first": 14,
+     "bars": 4,
+     "energy": 5.16,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Погоня дальше",
+     "kind": "chorus",
+     "first": 18,
+     "bars": 4,
+     "energy": 5.12,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    }
+   ]
+  },
+  {
+   "id": "hyperpop-1",
+   "genre": "hyperpop",
+   "bpm": 150,
+   "bars": [
+    -0.02525,
+    1.57425,
+    3.17402,
+    4.774,
+    6.374,
+    7.97402,
+    9.57425,
+    11.17475,
+    12.77498,
+    14.375,
+    15.97498,
+    17.57475,
+    19.17425,
+    20.77402,
+    22.374,
+    23.974,
+    25.574,
+    27.174,
+    28.774,
+    30.374,
+    31.974,
+    33.574,
+    35.174,
+    36.774,
+    38.374
+   ],
+   "parts": [
+    {
+     "name": "Хук",
+     "kind": "verse",
+     "first": 0,
+     "bars": 4,
+     "energy": 2.86,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Хук дальше",
+     "kind": "verse",
+     "first": 4,
+     "bars": 4,
+     "energy": 2.87,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Припев",
+     "kind": "chorus",
+     "first": 12,
+     "bars": 4,
+     "energy": 4.83,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Припев выше",
+     "kind": "chorus",
+     "first": 16,
+     "bars": 4,
+     "energy": 4.88,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    }
+   ]
+  },
+  {
+   "id": "hyperpop-2",
+   "genre": "hyperpop",
+   "bpm": 150,
+   "bars": [
+    -0.00025,
+    1.59923,
+    3.19879,
+    4.7985,
+    6.39877,
+    7.99894,
+    9.59852,
+    11.19773,
+    12.79754,
+    14.39725,
+    15.99729,
+    17.59798,
+    19.19848,
+    20.79823,
+    22.39804,
+    23.99825,
+    25.59875,
+    27.19898,
+    28.799,
+    30.399,
+    31.999,
+    33.59898,
+    35.19875,
+    36.79825,
+    38.39825
+   ],
+   "parts": [
+    {
+     "name": "Хук",
+     "kind": "verse",
+     "first": 0,
+     "bars": 4,
+     "energy": 3.65,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Хук дальше",
+     "kind": "verse",
+     "first": 4,
+     "bars": 4,
+     "energy": 3.65,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Припев",
+     "kind": "chorus",
+     "first": 12,
+     "bars": 4,
+     "energy": 4.49,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Припев дальше",
+     "kind": "chorus",
+     "first": 16,
+     "bars": 4,
+     "energy": 4.51,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Припев выше",
+     "kind": "chorus",
+     "first": 20,
+     "bars": 4,
+     "energy": 4.48,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    }
+   ]
+  },
+  {
+   "id": "industrial-1",
+   "genre": "industrialRock",
+   "bpm": 160,
+   "bars": [
+    -0.02525,
+    1.47425,
+    2.97404,
+    4.47425,
+    5.97473,
+    7.47475,
+    8.97448,
+    10.47452,
+    11.97423,
+    13.47402,
+    14.974,
+    16.474,
+    17.974,
+    19.474,
+    20.97398,
+    22.47375,
+    23.97325,
+    25.47302,
+    26.97302,
+    28.47327,
+    29.974,
+    31.47473,
+    32.97498,
+    34.475,
+    35.975,
+    37.475
+   ],
+   "parts": [
+    {
+     "name": "Рифф",
+     "kind": "intro",
+     "first": 0,
+     "bars": 4,
+     "energy": 2.66,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Рифф дальше",
+     "kind": "verse",
+     "first": 4,
+     "bars": 4,
+     "energy": 3.18,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Нажим",
+     "kind": "verse",
+     "first": 8,
+     "bars": 4,
+     "energy": 3.68,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Нажим дальше",
+     "kind": "verse",
+     "first": 12,
+     "bars": 4,
+     "energy": 3.67,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Финал",
+     "kind": "chorus",
+     "first": 20,
+     "bars": 4,
+     "energy": 4.76,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    }
+   ]
+  },
+  {
+   "id": "industrial-2",
+   "genre": "industrialRock",
+   "bpm": 160,
+   "bars": [
+    0.0,
+    1.5,
+    3.0,
+    4.5,
+    6.0,
+    7.5,
+    9.0,
+    10.5,
+    12.0,
+    13.5,
+    15.0,
+    16.5,
+    18.0,
+    19.5,
+    21.0,
+    22.5,
+    24.0,
+    25.5,
+    27.0,
+    28.5,
+    30.0,
+    31.50002,
+    33.00023,
+    34.5005,
+    36.00023,
+    37.50023
+   ],
+   "parts": [
+    {
+     "name": "Рифф",
+     "kind": "intro",
+     "first": 0,
+     "bars": 4,
+     "energy": 2.77,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Рифф дальше",
+     "kind": "verse",
+     "first": 4,
+     "bars": 4,
+     "energy": 3.28,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Нажим",
+     "kind": "verse",
+     "first": 8,
+     "bars": 4,
+     "energy": 3.79,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Припев",
+     "kind": "chorus",
+     "first": 16,
+     "bars": 4,
+     "energy": 4.54,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Припев дальше",
+     "kind": "chorus",
+     "first": 20,
+     "bars": 4,
+     "energy": 4.53,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    }
+   ]
+  },
+  {
+   "id": "orchestral-1",
+   "genre": "orchestral",
+   "bpm": 156,
+   "bars": [
+    0.01327,
+    1.55252,
+    3.09238,
+    4.63227,
+    6.17,
+    7.70606,
+    9.24279,
+    10.77967,
+    12.31544,
+    13.85098,
+    15.3879,
+    16.92523,
+    18.46102,
+    19.99619,
+    21.53412,
+    23.07519,
+    24.61573,
+    26.1564,
+    27.70006,
+    29.24227,
+    30.78092,
+    32.31846,
+    33.85696,
+    35.3956,
+    36.93408,
+    38.47254
+   ],
+   "parts": [
+    {
+     "name": "Вступление",
+     "kind": "intro",
+     "first": 0,
+     "bars": 4,
+     "energy": 2.12,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Разгон",
+     "kind": "verse",
+     "first": 4,
+     "bars": 4,
+     "energy": 3.84,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Вершина",
+     "kind": "chorus",
+     "first": 8,
+     "bars": 3,
+     "energy": 5.03,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    }
+   ]
+  },
+  {
+   "id": "orchestral-2",
+   "genre": "orchestral",
+   "bpm": 156,
+   "bars": [
+    -0.00223,
+    1.53406,
+    3.07294,
+    4.61504,
+    6.15725,
+    7.69585,
+    9.23346,
+    10.77223,
+    12.31317,
+    13.85208,
+    15.38735,
+    16.92127,
+    18.4591,
+    20.00102,
+    21.54133,
+    23.07635,
+    24.61346,
+    26.15419,
+    27.69642,
+    29.23969,
+    30.78306,
+    32.32267,
+    33.85894,
+    35.39519,
+    36.93367,
+    38.47212
+   ],
+   "parts": [
+    {
+     "name": "Вступление",
+     "kind": "intro",
+     "first": 0,
+     "bars": 4,
+     "energy": 2.07,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Тема",
+     "kind": "verse",
+     "first": 4,
+     "bars": 4,
+     "energy": 3.93,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Тема дальше",
+     "kind": "verse",
+     "first": 8,
+     "bars": 4,
+     "energy": 3.32,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Вершина",
+     "kind": "chorus",
+     "first": 12,
+     "bars": 4,
+     "energy": 4.91,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Отход",
+     "kind": "verse",
+     "first": 16,
+     "bars": 4,
+     "energy": 3.22,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    },
+    {
+     "name": "Вершина дальше",
+     "kind": "chorus",
+     "first": 20,
+     "bars": 3,
+     "energy": 4.88,
+     "layers": [
+      "drums",
+      "bass",
+      "band"
+     ],
+     "low": true
+    }
+   ]
+  }
+ ]
+}
