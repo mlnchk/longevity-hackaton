@@ -33,7 +33,7 @@ struct HomeView: View {
                 if m.target != nil { TargetCard().padding(.horizontal, 12) }
                 VStack(alignment: .leading, spacing: Gap.wide) {
                     HStack {
-                        Text("Trek").font(.big(42)).contentShape(.rect).onLongPressGesture(minimumDuration: 0.6) { m.tuning = true }
+                        Text("Runner DJ").font(.big(42)).lineLimit(1).minimumScaleFactor(0.7).contentShape(.rect).onLongPressGesture(minimumDuration: 0.6) { m.tuning = true }
                         Spacer()
                         if m.lastRun != nil { Button { m.openLast() } label: { Label("Last run", systemImage: "play.circle.fill").font(.text(17)).foregroundStyle(quiet).frame(minHeight: 48).contentShape(.rect) }.buttonStyle(.plain) }
                     }
@@ -57,7 +57,7 @@ struct HomeView: View {
         let ahead = "Run anywhere: arches will pop up ahead."
         return switch m.status {
         case .locating: "Looking for GPS" + (m.accuracy.map { ", \(Int($0)) m off so far" } ?? "") + ". You can start already."
-        case .imprecise: "Precise Location is off, so Trek can't find roads. \(ahead)"
+        case .imprecise: "Precise Location is off, so Runner DJ can't find roads. \(ahead)"
         case .denied: "No access to your location, counting steps instead. \(ahead)"
         case .loading: "Loading roads nearby. You can start already."
         case .noPaths: "No roads on the map here. \(ahead)"

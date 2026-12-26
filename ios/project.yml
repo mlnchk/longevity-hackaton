@@ -15,7 +15,7 @@ targets:
     settings:
       base:
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.5"
+        MARKETING_VERSION: "0.6"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
@@ -24,7 +24,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Trek
+        CFBundleDisplayName: Runner DJ
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: en
@@ -32,8 +32,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [audio, location]
         NSCameraUsageDescription: Outside, the camera shows the road and the arches on it. Before you leave, Samantha uses it to look around the room. Pictures are processed on your phone, never sent anywhere.
-        NSLocationWhenInUseUsageDescription: Trek uses your location to find roads near you and place arches on them.
-        NSLocationTemporaryUsageDescriptionDictionary: { Run: "Without your precise location Trek can't tell which road you are on." }
+        NSLocationWhenInUseUsageDescription: Runner DJ uses your location to find roads near you and place arches on them.
+        NSLocationTemporaryUsageDescriptionDictionary: { Run: "Without your precise location Runner DJ can't tell which road you are on." }
         NSMicrophoneUsageDescription: Samantha sometimes asks you a question to hear if you can talk while running. The microphone is on only around that question, and the sound is never saved or sent.
         NSMotionUsageDescription: The music follows your steps.
         ITSAppUsesNonExemptEncryption: false
