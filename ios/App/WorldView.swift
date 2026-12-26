@@ -64,14 +64,18 @@ private struct WorldCanvas: UIViewRepresentable {
     private weak var view: ARView?
     private var sub: (any Cancellable)?
     private let root = AnchorEntity(world: .zero), camera = PerspectiveCamera()
-    /// Дальше этого ворота не рисуем: их уже не разглядеть.
-    static let sight = 110.0
-    private var shown: [Int: (e: Entity, born: Double, gate: Gate)] = [:], signs: [String: (e: TurnSign, born: Double)] = [:], edge = RingEdge(), eye = AnchorEntity(.camera), way: (fork: Int, course: Double)?, side: Float = 0, lastGate: Entity.ID?, bursting: [(e: Entity, t: Double)] = [], fading: [(e: Entity, t: Double, from: Float)] = []
-    /// Арки бывают через 5 м: дальние за ближними всё равно не видны, а каждая стоит времени кадра.
-    private static let most = 14, fine = 3
+    /// Дальше этого арки не видно, только знак над ней. Знаки остальных арок видны до `signal`, а той, к которой бежим, - всегда.
+    static let sight = 135.0, signal = 400.0
+    /// С `wake` метров арка оживает вместе с нарастанием в музыке, к `full` бурлит в полную силу.
+    private static let wake = 40.0, full = 14.0
+    /// Арка на месте и знак над ней. Сама арка появляется, когда до неё меньше `sight`.
+    private struct Shown { let gate: Gate, sign: Beacon; let seen: Double; var arch: Entity?, born = 0.0, live: Float = 0 }
+    private var shown: [Int: Shown] = [:], signs: [String: (e: TurnSign, born: Double)] = [:], edge = RingEdge(), eye = AnchorEntity(.camera), way: (fork: Int, course: Double)?, side: Float = 0, lastGate: Entity.ID?, bursting: [(e: Entity, t: Double)] = [], fading: [(e: Entity, t: Double, from: Float)] = []
+    /// В дев-меню арки бывают и через 60 м, а каждая стоит времени кадра.
+    private static let most = 6
     /// Ворота собираются из лепестков столько секунд.
     private static let gather = 0.9
-    private var pins = Pins(), epoch = 0, tracking = false
+    private var pins = Pins(), glide = Glide(), epoch = 0, tracking = false
     private var geo = false, lastGeo = 0.0, compass = CLLocationManager(), lens = RunModel.Lens.live, lastPose = 0.0, lastNorth = Date.distantPast
     private var ground: Float = -1.35, time = 0.0, lastRay = 0.0
     private var scenery: Scenery?
@@ -181,7 +185,7 @@ private struct WorldCanvas: UIViewRepresentable {
             }
             #endif
         }
-        SoundLevel.shared.advance(dt); place(cam); closeUp(cam, v, dt)
+        SoundLevel.shared.advance(dt); place(cam, dt); closeUp(cam, v, dt)
         fading = fading.filter { b in
             let k = Float((time - b.t) / 0.5); if k > 1 { drop(b.e); return false }
             b.e.components.set(OpacityComponent(opacity: b.from * (1 - k))); return true
@@ -189,7 +193,7 @@ private struct WorldCanvas: UIViewRepresentable {
         // Пройденные ворота разлетаются вокруг бегуна.
         bursting = bursting.filter { b in
             let k = Float((time - b.t) / (b.e is Ring ? 0.8 : 0.5)); if k > 1 { drop(b.e); return false }
-            if let r = b.e as? Ring { r.update(time: time, sound: .shared, camera: cam, burst: k); return true }
+            if let r = b.e as? Ring { r.update(time: time, sound: .shared, camera: cam, burst: k, live: 1); return true }
             b.e.scale = .one * (1 + k * 0.9); b.e.components.set(OpacityComponent(opacity: 1 - k)); return true
         }
     }
@@ -237,39 +241,51 @@ private struct WorldCanvas: UIViewRepresentable {
     /// `a` - направление в мире AR.
     private func facing(_ a: Double) -> simd_quatf { simd_quatf(angle: Float(atan2(cos(a), -sin(a))), axis: [0, 1, 0]) }
 
-    /// Ставит ближайшие ворота и указатели в мир AR по текущему совмещению с картой.
-    private func place(_ cam: SIMD3<Float>) {
+    /// Ставит арки, знаки над ними и указатели в мир AR по текущему совмещению с картой.
+    private func place(_ cam: SIMD3<Float>, _ dt: Double) {
         let al = model.aligner, wait = !al.ready && tracking && model.run != nil
         if fitting.waiting != wait { fitting.waiting = wait }
         if wait, abs(fitting.progress - al.progress) > 0.02 { fitting.progress = al.progress }
-        // Мир не доворачиваем: ворота гаснут там, где стояли, и появляются на новом месте.
-        if !al.ready || al.epoch != epoch { epoch = al.epoch; scatter() }
+        // Место потеряно: гаснет всё. Нашлась ошибка: указатели гаснут, а арки доедут до места или соберутся там заново.
+        if !al.ready { epoch = al.epoch; scatter() } else if al.epoch != epoch { epoch = al.epoch; fadeSigns() }
         guard al.ready, let run = model.run else { return }
-        let near = run.near(model.here, radius: Self.sight).sorted { simd_distance_squared($0.position, model.here) < simd_distance_squared($1.position, model.here) }.prefix(Self.most)
-        let ids = Set(near.map(\.id)), me = P2(Double(cam.x), Double(-cam.z))
-        for (id, x) in shown where !ids.contains(id) { drop(x.e); shown[id] = nil }
-        var built = false
-        for (i, g) in near.enumerated() {
-            // Новые арки строим по одной за кадр, чтобы он не дёрнулся.
-            if shown[g.id] == nil { if built { continue }; built = true }
-            let (e, born, _) = shown[g.id] ?? { let n = (Ring.gate(g) ?? Props.gate(g), time, g); root.addChild(n.0); shown[g.id] = n; return n }()
-            let at = pins.place(g.id, at: g.position, direction: g.direction, me: me, by: al), pos = onGround(at.at), part = Float(max(0, 1 - (time - born) / Self.gather)), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z))
-            e.position = pos; e.orientation = facing(at.angle)
-            // Издали арка чуть больше настоящей, чтобы её было видно с 50 м на солнце.
-            e.scale = .one * (1 + min(0.7, max(0, d - 25) * 0.012)) * (e is Ring ? 1 : 1 - part * part * 0.6)
-            (e as? Ring)?.update(time: time, sound: .shared, camera: cam, burst: part, flying: false, fine: i < Self.fine)
-            e.components.set(OpacityComponent(opacity: min(1, max(0, (Float(Self.sight) - d) / 30)) * (1 - part * part)))
+        let me = P2(Double(cam.x), Double(-cam.z)), next = model.ahead
+        var gates = Array(run.near(model.here, radius: Self.signal).sorted { simd_distance_squared($0.position, model.here) < simd_distance_squared($1.position, model.here) }.prefix(Self.most))
+        if let g = next?.gate, !gates.contains(where: { $0.id == g.id }) { gates.append(g) }
+        let ids = Set(gates.map(\.id))
+        for (id, x) in shown where !ids.contains(id) { fade(x); shown[id] = nil }
+        for g in gates {
+            guard let at = glide.move(g.id, to: pins.place(g.id, at: g.position, direction: g.direction, me: me, by: al), me: me, dt: dt) else { if let x = shown.removeValue(forKey: g.id) { fade(x) }; continue }
+            var x = shown[g.id] ?? { let n = Shown(gate: g, sign: Beacon(g), seen: time); root.addChild(n.sign); return n }()
+            let pos = onGround(at.at), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z)), mine = next?.gate.id == g.id
+            let metres: Double = mine ? next!.distance : Double(d)
+            // Свернул или встал - арка снова дремлет.
+            let near = Float((Self.wake - metres) / (Self.wake - Self.full)), want: Float = mine && next!.closing ? Beacon.smooth(0, 1, near) : 0
+            x.live += (want - x.live) * Float(min(1, dt * 2.5))
+            if x.arch == nil, d < Float(Self.sight) { let a = Ring.gate(g) ?? Props.gate(g); root.addChild(a); x.arch = a; x.born = time }
+            if let e = x.arch { stand(e, pos, at.angle, d, part: Float(max(0, 1 - (time - x.born) / Self.gather)), live: x.live, cam) }
+            // Табличка одна - у арки, к которой бежим. У остальных она появляется вблизи: два жанра рядом бегун не прочтёт.
+            let label: Int? = mine || d < 60 ? Int(metres) : nil, strength: Float = (mine ? 1 : 0.5) * Float(min(1, (time - x.seen) / 0.6))
+            x.sign.update(at: pos, camera: cam, distance: d, half: Float(g.width / 2), top: (x.arch as? Ring)?.top(d) ?? 5.4 * Ring.scale(d), limit: model.pacing ? Beacon.crowded : Beacon.roomy, spread: Float(al.spread), metres: label, strength: strength, dt: Float(dt))
+            shown[g.id] = x
         }
-        let kept = placeSigns(cam, me, al); pins.forget(except: ids.union(kept))
+        let kept = placeSigns(cam, me, al); pins.forget(except: ids.union(kept)); glide.forget(except: ids)
+    }
+    /// Кадр арки в `d` метрах. `part` - сколько ей ещё собираться из лепестков.
+    private func stand(_ e: Entity, _ pos: SIMD3<Float>, _ angle: Double, _ d: Float, part: Float, live: Float, _ cam: SIMD3<Float>) {
+        let size = Ring.scale(d), there = 1 - Beacon.smooth(112, Float(Self.sight), d)
+        e.position = pos; e.orientation = facing(angle); e.scale = .one * (e is Ring ? size : size * (1 - part * part * 0.6))
+        (e as? Ring)?.update(time: time, sound: .shared, camera: cam, burst: part, flying: false, live: live)
+        e.components.set(OpacityComponent(opacity: there * (1 - part * part)))
     }
     /// Указатели на развилке впереди: за 45 м, у каждого ответвления, кроме того, откуда бежим.
     private func placeSigns(_ cam: SIMD3<Float>, _ me: P2, _ al: Aligner) -> Set<Int> {
         var keep: Set<String> = []
-        func put(_ key: String, _ p: P2, along: Double, _ make: () -> TurnSign) {
+        func put(_ key: String, _ p: P2, along: Double, metres: Int, _ make: () -> TurnSign) {
             keep.insert(key)
             let (e, born) = signs[key] ?? { let n = (make(), time); root.addChild(n.0); signs[key] = n; return n }()
             let at = pins.place(key.hashValue, at: p, direction: along, me: me, by: al), pos = onGround(at.at)
-            e.position = pos; e.orientation = facing(at.angle + .pi)
+            e.position = pos; e.orientation = facing(at.angle + .pi); e.show(metres)
             e.components.set(OpacityComponent(opacity: Float(min(1, (time - born) / 0.4))))
         }
         if let f = model.fork, simd_distance(f.position, model.here) < 45 {
@@ -282,7 +298,7 @@ private struct WorldCanvas: UIViewRepresentable {
                 // Ответвление смотрит нам в лицо: по нему мы и пришли.
                 if abs(turn) > 2.4 { continue }
                 let side: TurnSign.Direction = abs(turn) < 0.5 ? .straight : turn > 0 ? .left : .right
-                put("развилка \(f.id) \(i) \(side) \(e.genre)", e.at + P2(cos(e.direction), sin(e.direction)) * 3, along: course) { TurnSign(direction: side, genre: e.genre) }
+                put("развилка \(f.id) \(i) \(side) \(e.genre)", e.at + P2(cos(e.direction), sin(e.direction)) * 3, along: course, metres: Int(e.distance)) { TurnSign(direction: side, genre: e.genre) }
             }
         } else { way = nil }
         for (id, s) in signs where !keep.contains(id) { s.e.removeFromParent(); signs[id] = nil }
@@ -299,25 +315,30 @@ private struct WorldCanvas: UIViewRepresentable {
         look.y = 0
         // Ближайшие ворота, в проём которых бегун сейчас бежит.
         var best: (g: Int, d: Float, z: Float)?
-        for (id, x) in shown where x.e is Ring {
-            let p = x.e.convert(position: cam, from: nil), to = x.e.position - cam, d = abs(p.z)
+        for (id, x) in shown {
+            guard let e = x.arch as? Ring else { continue }
+            let p = e.convert(position: cam, from: nil), to = e.position - cam, d = abs(p.z)
             guard d < RingEdge.from + 1, d < best?.d ?? .infinity, abs(p.x) < 4.5 else { continue }
             // Прошли сквозь проём: край раскрывается сразу, не дожидаясь, пока проход засчитает карта.
-            if x.e.id == lastGate, side * p.z < 0, d < 2 { edge.pass(id, time: time) }
+            if e.id == lastGate, side * p.z < 0, d < 2 { edge.pass(id, time: time); edge.flash(x.gate, strength: power, time: time) }
             guard d < 0.6 || simd_dot(look, SIMD3(to.x, 0, to.z)) > 0.5 * simd_length(look) * simd_length(SIMD2(to.x, to.z)) else { continue }
             best = (id, d, p.z)
         }
-        lastGate = best.flatMap { shown[$0.g]?.e.id }; side = best?.z ?? 0
-        edge.update(best.flatMap { shown[$0.g]?.gate }, distance: best?.d ?? 0, view: half, camera: cam, time: time, dt: dt, sound: .shared)
+        lastGate = best.flatMap { shown[$0.g]?.arch?.id }; side = best?.z ?? 0
+        edge.update(best.flatMap { shown[$0.g]?.gate }, distance: best?.d ?? 0, view: half, camera: cam, time: time, dt: dt, sound: .shared, live: best.flatMap { shown[$0.g]?.live } ?? 0)
     }
-    private func burst(_ g: Gate) { edge.pass(g.id, time: time); if let x = shown.removeValue(forKey: g.id) { bursting.append((x.e, time)) } }
+    /// Чем быстрее бежит человек, тем ярче вспышка: так же силён и дроп в музыке.
+    private var power: Float { switch model.movement.gait { case .running: 0.9; case .walking: 0.55; case .standing: 0.35 } }
+    private func burst(_ g: Gate) {
+        edge.pass(g.id, time: time); edge.flash(g, strength: power, time: time)
+        if let x = shown.removeValue(forKey: g.id) { x.sign.removeFromParent(); if let a = x.arch { bursting.append((a, time)) } }
+    }
     private func drop(_ e: Entity) { e.removeFromParent(); (e as? Ring)?.retire() }
-    /// Прежние места неверны: ворота и указатели гаснут там, где стояли.
-    private func scatter() {
-        for x in shown.values { fading.append((x.e, time, x.e.components[OpacityComponent.self]?.opacity ?? 1)) }
-        for s in signs.values { fading.append((s.e, time, 1)) }
-        shown = [:]; signs = [:]; pins = Pins()
-    }
+    /// Гаснет там, где стояло.
+    private func fade(_ x: Shown) { for e in [x.arch, x.sign].compactMap({ $0 }) { fading.append((e, time, e.components[OpacityComponent.self]?.opacity ?? 1)) } }
+    private func fadeSigns() { for s in signs.values { fading.append((s.e, time, 1)) }; signs = [:] }
+    /// Прежние места неверны все сразу.
+    private func scatter() { for x in shown.values { fade(x) }; fadeSigns(); shown = [:]; pins = Pins(); glide = Glide() }
 }
 
 extension WorldScene: ARSessionDelegate {
@@ -354,7 +375,7 @@ extension WorldScene: ARSessionDelegate {
                     CGPoint(x: a, y: 0), CGPoint(x: a, y: h - c), CGPoint(x: a - c, y: h), CGPoint(x: -a + c, y: h), CGPoint(x: -a, y: h - c), CGPoint(x: -a, y: 0)])
         p.closeSubpath(); return p
     }
-    /// Картинка на табличке: значок и подпись.
+    /// Картинка для плоского предмета.
     static func picture(_ key: String, size: CGSize, _ draw: @escaping (CGRect) -> Void) -> any RealityKit.Material {
         if let m = pictures[key] { return m }
         let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false
@@ -363,28 +384,11 @@ extension WorldScene: ARSessionDelegate {
         if let c = image.cgImage, let t = try? TextureResource(image: c, options: .init(semantic: .color)) { m = UnlitMaterial(); m.color = .init(tint: .white, texture: .init(t)); m.blending = .transparent(opacity: .init(floatLiteral: 1)); m.opacityThreshold = 0.05 }
         pictures[key] = m; return m
     }
-    static func icon(_ name: String, in r: CGRect, _ color: UIColor = .white) {
-        guard let i = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 200, weight: .bold))?.withTintColor(color, renderingMode: .alwaysOriginal) else { return }
-        let k = min(r.width / i.size.width, r.height / i.size.height), s = CGSize(width: i.size.width * k, height: i.size.height * k); i.draw(in: CGRect(x: r.midX - s.width / 2, y: r.midY - s.height / 2, width: s.width, height: s.height))
-    }
-    static func text(_ t: String, in r: CGRect) {
-        var size = r.height; var a: [NSAttributedString.Key: Any] = [:]
-        repeat { a = [.font: UIFont.systemFont(ofSize: size, weight: .heavy), .foregroundColor: UIColor.white]; size *= 0.94 } while (t as NSString).size(withAttributes: a).width > r.width
-        let s = (t as NSString).size(withAttributes: a); (t as NSString).draw(at: CGPoint(x: r.midX - s.width / 2, y: r.midY - s.height / 2), withAttributes: a)
-    }
-    /// Табличка видна с обеих сторон.
-    static func board(_ w: Float, _ h: Float, _ m: any RealityKit.Material) -> Entity {
-        let e = Entity(), plane = mesh("board \(w) \(h)") { .generatePlane(width: w, height: h) }
-        for (z, a) in [(Float(0.32), Float(0)), (-0.32, .pi)] { let p = ModelEntity(mesh: plane, materials: [m]); p.position.z = z; p.orientation = simd_quatf(angle: a, axis: [0, 1, 0]); e.addChild(p) }
-        return e
-    }
-
     /// Простая арка на случай, если видеочип не принял шейдер.
     static func gate(_ g: Gate) -> Entity {
-        let e = Entity(), paint = g.isRare ? RingPaint.rare : g.genre.ring.paint, tint = paint.tint, w = g.width
+        let e = Entity(), tint = g.genre.ring.paint.tint, w = g.width
         e.addChild(ModelEntity(mesh: mesh("rim \(w)") { extrude(arch(w - 0.24, post: 0.98, height: 4.3), depth: 0.3) }, materials: [plain(.white)]))
         e.addChild(ModelEntity(mesh: mesh("arch \(w)") { extrude(arch(w, post: 0.72, height: 4.4), depth: 0.6) }, materials: [plain(tint)]))
-        let title = ringSign(g, paint); title.position.y = 5.9; e.addChild(title)
         return e
     }
 }

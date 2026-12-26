@@ -48,8 +48,6 @@ struct RingPaint {
     static let industrial = RingPaint("industrial", 0x1F0000, 0x7A0800, 0xF5301C, 0xFFD9C9)
     static let orchestral = RingPaint("orchestral", 0x00092B, 0x0B2C9C, 0x2E86FF, 0xDDF1FF)
     static let garage = RingPaint("garage", 0x0E1600, 0x3F5A00, 0xB4E61E, 0xF8FFD0)
-    /// Редкие ворота фиолетовые, а форма остаётся от жанра.
-    static let rare = RingPaint("rare", 0x14032B, 0x400D99, 0x8F33F2, 0xF5E0FF)
 }
 private extension UIColor { convenience init(_ c: SIMD3<Float>) { self.init(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1) } }
 
@@ -68,29 +66,36 @@ extension Genre {
 
 /// Ворота-арка: столбы за краями дороги, на дороге ничего нет. Стоит началом координат на дороге, проход вдоль Z.
 @MainActor final class Ring: Entity {
-    private let form: RingForm, paint: RingPaint, arc: [Float], half: Float, height: Float, model = ModelEntity(), sign: Entity?
+    private let form: RingForm, paint: RingPaint, arc: [Float], half: Float, model = ModelEntity(), alone: Bool
     private var detailed: Skin?, coarse: Skin?, near = false, skip = true, dressed = false, seed: Float, post: Float = 0, shades: [Entity] = []
+    let height: Float
     /// Как бегун движется вдоль оси арки, метров за кадр, и откуда полетят лепестки.
     private var pace: Float = 0, last: Float?, from: Float?
+    /// Насколько складки уже проползли и как высоко поднялись волны нарастания. Копим по кадрам: скорость меняется, а рывков нет.
+    private var roll: Float = 0, climb: Float = 0, clock: Double?
 
     /// `nil`, если видеочип не принял шейдер: тогда остаются прежние ворота.
     static func gate(_ g: Gate) -> Ring? {
         guard RingShader.shared != nil else { return nil }
         // Столбы стоят за краем дороги с запасом на ошибку GPS. На широкой улице арка перекрывает только полосу бегуна.
-        let w = Float(g.width), half = min(5.1, max(2.1, w / 2 + 0.6)), paint = g.isRare ? .rare : g.genre.ring.paint
-        return Ring(g.genre.ring.form, paint, half: half, height: min(6.2, max(4.9, w * 0.68)), seed: Float(abs(g.id % 97)), sign: Props.ringSign(g, paint))
+        let w = Float(g.width), half = min(5.6, max(2.6, w / 2 + 0.8))
+        return Ring(g.genre.ring.form, g.genre.ring.paint, half: half, height: min(7.4, max(6, w * 0.82)), seed: Float(abs(g.id % 97)), alone: true)
     }
-    /// Продолжение арки `g` по краям экрана: та же форма без таблички и теней.
+    /// Продолжение арки `g` по краям экрана: та же форма без теней.
     static func edge(_ g: Gate, half: Float, height: Float) -> Ring? {
         guard RingShader.shared != nil else { return nil }
-        return Ring(g.genre.ring.form, g.isRare ? .rare : g.genre.ring.paint, half: half, height: height, seed: Float(abs(g.id % 97)), sign: nil)
+        return Ring(g.genre.ring.form, g.genre.ring.paint, half: half, height: height, seed: Float(abs(g.id % 97)), alone: false)
     }
+    /// Издали арка больше настоящей и к 25 м становится собой. На экране она при этом всё время растёт.
+    static func scale(_ d: Float) -> Float { 1 + max(0, d - 25) * 0.0105 }
+    /// Верх арки в `d` метрах вместе с толщиной и складками, м над дорогой. Издали она толще, как в шейдере.
+    func top(_ d: Float) -> Float { (height + form.thickness * (1 + 0.45 * min(1, max(0, (d - 12) / 40))) * 1.5) * Self.scale(d) }
     /// Готовит шейдер заранее, чтобы первая арка не задержало кадр.
     static func warm() {
         Task.detached(priority: .utility) { _ = RingShader.shared }
-        // Сетки делаем до старта и потом передаём от пройденной арки к новой: при шаге 5 м новая нужна каждые две секунды.
+        // Сетки делаем до старта и потом передаём от пройденной арки к новой.
         guard spare.isEmpty else { return }
-        for (n, m, count) in [(112, 18, 10), (280, 40, 3), (280, 72, 3)] { for _ in 0..<count { if let s = Skin(segments: n, sides: m) { spare.append(s) } } }
+        for (n, m, count) in [(112, 18, 3), (280, 40, 2), (280, 72, 2)] { for _ in 0..<count { if let s = Skin(segments: n, sides: m) { spare.append(s) } } }
     }
     private static var spare: [Skin] = []
     private static func skin(_ segments: Int, _ sides: Int) -> Skin? {
@@ -100,12 +105,11 @@ extension Genre {
     /// Арка больше не нужна: сетки достанутся следующей.
     func retire() { model.model = nil; Self.spare += [detailed, coarse].compactMap { $0 }; detailed = nil; coarse = nil }
 
-    private init(_ f: RingForm, _ p: RingPaint, half w: Float, height h: Float, seed n: Float, sign s: Entity?) {
-        form = f; paint = p; half = w; height = h; seed = n; sign = s; arc = Self.byLength(w + 0.6, h + 0.3)
+    private init(_ f: RingForm, _ p: RingPaint, half w: Float, height h: Float, seed n: Float, alone a: Bool) {
+        form = f; paint = p; half = w; height = h; seed = n; alone = a; arc = Self.byLength(w + 0.6, h + 0.3)
         super.init()
-        addChild(model); post = half + f.thickness * 0.75; near = s == nil
-        if let s {
-            addChild(s)
+        addChild(model); post = half + f.thickness * 0.75; near = !a
+        if a {
             for x in [-post, post] { let e = Props.shade(2.6, 0.5); e.position = [x, 0.012, 0]; addChild(e); shades.append(e) }
         }
     }
@@ -125,9 +129,10 @@ extension Genre {
     }
 
     /// Кадр арки. `camera` в мире, `burst` 0...1 - насколько она раскрылась после прохода. Обратный ход собирает арку из лепестков.
-    /// `flying` - раскрываясь, летит вперёд. `fine` - можно ли тратить на неё подробную сетку.
-    func update(time: Double, sound: SoundLevel, camera: SIMD3<Float>, burst: Float = 0, flying: Bool = true, fine: Bool = true) {
-        let calm = UIAccessibility.isReduceMotionEnabled, eye = convert(position: camera, from: nil), d = simd_length(eye), want = sign == nil || fine && d < (near ? 34 : 30)
+    /// `flying` - раскрываясь, летит вперёд. `live` 0...1 - насколько арка ожила: вдали она дремлет, перед проходом бурлит.
+    func update(time: Double, sound: SoundLevel, camera: SIMD3<Float>, burst: Float = 0, flying: Bool = true, live: Float = 0) {
+        let calm = UIAccessibility.isReduceMotionEnabled, eye = convert(position: camera, from: nil), d = simd_length(eye), want = !alone || d < (near ? 46 : 42), dt = Float(min(0.1, max(0, time - (clock ?? time)))); clock = time
+        roll += dt * form.drift * (0.5 + 2.5 * live); climb += dt * (0.5 + 1.7 * live)
         if want != near { near = want; dressed = false; if !want, let f = detailed { Self.spare.append(f); detailed = nil } }
         // Раскрываясь, арка улетает вперёд, иначе бегун, стоящий прямо в нём, ничего не увидит.
         // GPS засчитывает проход и с опозданием: если арка уже за спиной, лепестки стартуют от бегуна.
@@ -138,19 +143,10 @@ extension Genre {
         }
         // Вдали хватает половины кадров: движение там меньше точки экрана.
         skip.toggle(); if !near, burst == 0, dressed, skip { return }
-        var u = RingFrame(half: half, height: height, time: Float(time.truncatingRemainder(dividingBy: 3600)), seed: seed, burst: calm ? 0 : burst, calm: calm ? 1 : 0, bold: min(1, max(0, (d - 12) / 40)), delay: sound.delay, eye: (eye.x, eye.y, eye.z - model.position.z))
+        var u = RingFrame(half: half, height: height, time: Float(time.truncatingRemainder(dividingBy: 3600)), seed: seed, burst: calm ? 0 : burst, calm: calm ? 1 : 0, bold: min(1, max(0, (d - 12) / 40)), delay: sound.delay, live: live, roll: roll.truncatingRemainder(dividingBy: 2 * .pi), climb: climb.truncatingRemainder(dividingBy: 1), eye: (eye.x, eye.y, eye.z - model.position.z))
         dress()?.draw(form, &u, sound.history, arc)
-        // Табличка сидит на арке и подпрыгивает, когда удар доходит до верха.
-        let hit = calm ? 0 : sound.history[min(SoundLevel.count - 1, Int(sound.delay) + 26)].x, size = 1 + 0.45 * u.bold
-        if let sign { place(sign, height: height + form.thickness * size * 1.6 + 0.8 * size + 0.1 + form.swell * 0.7 * hit, size: size * (1 - min(1, burst * 7)), eye) }
         for e in shades { e.scale = .one * max(0.001, 1 - burst) }
         if calm { components.set(OpacityComponent(opacity: 1 - burst)) }
-    }
-
-    /// Табличка всегда лицом к бегуну и у самых ворот уходит из кадра вверх вместе с аркой.
-    private func place(_ sign: Entity, height: Float, size: Float, _ eye: SIMD3<Float>) {
-        sign.position.y = height; sign.scale = .one * max(0.001, size)
-        if simd_length(SIMD2(eye.x, eye.z)) > 1.5 { sign.orientation = simd_quatf(angle: atan2(eye.x, eye.z), axis: [0, 1, 0]) }
     }
 
     /// Сетка одной подробности: тело, тёмный контур вокруг него и ореол.
@@ -205,14 +201,16 @@ extension Genre {
     /// Ворота начинают выходить из кадра и занимают его края целиком, м до бегуна.
     static let from: Float = 8.5, full: Float = 2.5
     private var ring: Ring?, shown: Int?, view = SIMD2<Float>.zero, near: Float = 0, opened: Double?
+    private var flare: ModelEntity?, flashed: Int?, lit: (at: Double, strength: Float) = (0, 0)
     /// Арка нарисована в 6 м от глаза и уменьшена в 10 раз: на экране это то же самое, но дерево или столб её не закроет.
     private let far: Float = 6, size: Float = 0.1
 
     /// `gate` - ворота прямо впереди, `distance` до них. `view` - тангенсы половин углов кадра по ширине и высоте.
-    func update(_ gate: Gate?, distance: Float, view v: SIMD2<Float>, camera: SIMD3<Float>, time: Double, dt: Double, sound: SoundLevel) {
+    func update(_ gate: Gate?, distance: Float, view v: SIMD2<Float>, camera: SIMD3<Float>, time: Double, dt: Double, sound: SoundLevel, live: Float = 0) {
+        glow(v, time)
         if let t = opened {
             let k = Float((time - t) / 0.7)
-            if k > 1 { clear() } else { place(1 + 0.3 * k); ring?.update(time: time, sound: sound, camera: camera, burst: k, flying: false) }
+            if k > 1 { clear() } else { place(1 + 0.3 * k); ring?.update(time: time, sound: sound, camera: camera, burst: k, flying: false, live: 1) }
             return
         }
         let x = gate == nil ? 0 : min(1, max(0, (Self.from - distance) / (Self.from - Self.full))), want = x * x * (3 - 2 * x)
@@ -223,17 +221,31 @@ extension Genre {
             let r = gate.genre.ring.form.thickness
             ring = Ring.edge(gate, half: far * v.x - r * 0.75, height: 2 * far * v.y - r * 0.4); if let ring { addChild(ring) }
         }
-        place(1.55 - 0.55 * near); ring?.update(time: time, sound: sound, camera: camera)
+        place(1.55 - 0.55 * near); ring?.update(time: time, sound: sound, camera: camera, live: live)
     }
     private func place(_ open: Float) { ring?.scale = .one * size * open; ring?.position = [0, -far * view.y * size * open, -far * size] }
     /// Бегун проходит сквозь ворота.
     func pass(_ g: Int, time: Double) { if shown == g, opened == nil, near > 0.4 { opened = time } }
+    /// Вспышка на дроп: один раз на арку, края кадра ярче середины, дорога под ногами видна всё время.
+    func flash(_ g: Gate, strength: Float, time: Double) {
+        guard flashed != g.id else { return }; flashed = g.id; lit = (time, strength * (UIAccessibility.isReduceMotionEnabled ? 0.4 : 1))
+        flare?.removeFromParent()
+        let e = Beacon.quad(g.genre.ring.paint, "flare") { x, y in let r = min(1, (x * x + (y * 2 - 1) * (y * 2 - 1)) / 1.6); return (1 - r, 0.3 + 0.65 * r) }
+        flare = e; addChild(e)
+    }
+    private func glow(_ v: SIMD2<Float>, _ time: Double) {
+        guard let e = flare else { return }
+        let k = Float((time - lit.at) / 0.65); guard k < 1 else { e.removeFromParent(); flare = nil; return }
+        e.position = [0, 0, -0.4]; e.scale = [0.84 * v.x, 0.84 * v.y, 1]
+        // Загорается за два кадра, гаснет плавно.
+        e.components.set(OpacityComponent(opacity: lit.strength * min(1, 0.4 + k * 12) * pow(1 - k, 1.6)))
+    }
     private func clear() { ring?.removeFromParent(); ring?.retire(); ring = nil; shown = nil; opened = nil; near = 0 }
 }
 
 /// Данные кадра, повторяют `Frame` в шейдере.
 struct RingFrame {
-    var half: Float, height: Float, time: Float, seed: Float, burst: Float, calm: Float, bold: Float, delay: Float
+    var half: Float, height: Float, time: Float, seed: Float, burst: Float, calm: Float, bold: Float, delay: Float, live: Float, roll: Float, climb: Float
     var eye: (Float, Float, Float)
     var segments: UInt32 = 0, sides: UInt32 = 0
 }
@@ -266,7 +278,7 @@ struct RingShader: @unchecked Sendable {
         var b = UnlitMaterial(applyPostProcessToneMap: false); b.color = .init(tint: .white, texture: .init(halo, sampler: .init(s))); b.blending = .transparent(opacity: .init(floatLiteral: 1)); b.faceCulling = .none; b.writesDepth = false
         looks[p.key] = [a, b]; return [a, b]
     }
-    @MainActor private static func picture(_ w: Int, _ h: Int, _ at: (Float, Float) -> SIMD4<Float>) -> TextureResource? {
+    @MainActor static func picture(_ w: Int, _ h: Int, _ at: (Float, Float) -> SIMD4<Float>) -> TextureResource? {
         var px = [UInt8](); px.reserveCapacity(w * h * 4)
         for y in 0..<h { for x in 0..<w { let c = at((Float(x) + 0.5) / Float(w), (Float(y) + 0.5) / Float(h)); for v in [c.x * c.w, c.y * c.w, c.z * c.w, c.w] { px.append(UInt8(min(255, max(0, v * 255)))) } } }
         guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let i = ctx.makeImage() else { return nil }
@@ -277,7 +289,7 @@ struct RingShader: @unchecked Sendable {
     #include <metal_stdlib>
     using namespace metal;
     struct Form { float folds, twist, thickness, depth, round, ripples, ripple, drift, swell, strings; int sides[2]; };
-    struct Frame { float half_, height, time, seed, burst, calm, bold, delay; packed_float3 eye; uint segments, sides; };
+    struct Frame { float half_, height, time, seed, burst, calm, bold, delay, live, roll, climb; packed_float3 eye; uint segments, sides; };
     struct Vertex { packed_float3 position; packed_float2 uv; };
     struct Point { float3 p; float ridge; float3 out; float ground, whole; };
 
@@ -286,6 +298,8 @@ struct RingShader: @unchecked Sendable {
         float k = delay + up * 26.0 * (1 - calm); uint i = uint(k);
         return mix(h[min(i, 63u)], h[min(i + 1, 63u)], fract(k));
     }
+    // Нарастание: светлые волны бегут по стойкам вверх, чем ближе проход, тем быстрее.
+    static float rise(float up, constant Frame& u) { return u.live * (1 - u.calm) * pow(0.5 + 0.5 * cos((up * 2.5 - u.climb) * 2 * M_PI_F), 5.0); }
     // Середина арки: две стойки и свод, внизу разомкнута.
     static float2 path(float a, float w, float h) {
         float r = pow(pow(abs(cos(a)) / w, 2.7) + pow(abs(sin(a)) / h, 2.7), -1.0 / 2.7);
@@ -299,7 +313,7 @@ struct RingShader: @unchecked Sendable {
     static Point surface(float s, float t, constant Form& f, constant Frame& u, constant float2* h, constant float* arc, float fine = 1) {
         float a = turn(arc, s), q0 = s * 2 * M_PI_F, b = t * M_PI_F * 2, up = 1 - abs(2 * s - 1);
         float move = 1 - u.calm;
-        float2 v = sound(h, up, u.calm, u.delay) * mix(1.0, 0.35, u.calm);
+        float2 v = sound(h, up, u.calm, u.delay) * mix(1.0, 0.35, u.calm) * mix(0.45, 1.15, u.live);
         float breath = 0.5 + 0.5 * sin(u.time * 1.1 + u.seed);
         float open = u.burst * u.burst * (3 - 2 * u.burst);
         float R = f.thickness * (1 + 0.45 * u.bold);
@@ -309,20 +323,20 @@ struct RingShader: @unchecked Sendable {
         float2 dir = normalize(float2(e.y, -e.x));
         // У самой дороги качается меньше, чтобы арка стояла, а не прыгала.
         float ground = 0.45 + 0.55 * smoothstep(0.0, 1.8, c.y);
-        float phase = f.folds * q0 + f.twist * b + u.seed + move * u.time * f.drift;
+        float phase = f.folds * q0 + f.twist * b + u.seed + move * u.roll;
         float wave = 0.5 + 0.5 * cos(phase);
         float ridge = 1 - pow(1 - wave, f.round);
         float cut = f.depth * (0.75 + 0.35 * v.x);
         float r = R * (1 - cut + cut * ridge * (1 + 0.9 * v.x) + 0.05 * breath);
         r += fine * move * f.ripple * v.y * ridge * sin(f.ripples * q0 - 3 * b + u.time * 9);
         // Удар выбрасывает наружу сами складки, борозды остаются: силуэт становится зубчатым.
-        float push = f.swell * v.x * (0.15 + 0.85 * ridge) + 0.06 * breath;
+        float push = f.swell * v.x * (0.15 + 0.85 * ridge) + 0.06 * breath + 0.9 * rise(up, u) * (0.2 + 0.8 * ridge);
         // Внутрь прохода складки почти не растут.
         float side = cos(b), across = side < 0 ? min(r, R) : r;
         // После прохода арка рвётся по бороздам на лепестки: они разлетаются наружу и тают.
-        float cell = 0.5 + 0.5 * cos(f.folds * q0 + u.seed + move * u.time * f.drift);
+        float cell = 0.5 + 0.5 * cos(f.folds * q0 + u.seed + move * u.roll);
         float whole = u.burst > 0 ? sqrt(saturate((cell - open) / max(1 - open, 0.001))) * (1 - open * 0.5) : 1;
-        push = push * whole + open * (0.3 + 1.5 * cell); across *= whole; r *= whole;
+        push = push * whole + open * (0.4 + 2.2 * cell); across *= whole; r *= whole;
         float3 q = float3(c + dir * (across * side + push * ground), sin(b) * r);
         q.y = max(q.y, 0.0);
         return { q, ridge, float3(dir, 0), ground, whole };
@@ -334,10 +348,10 @@ struct RingShader: @unchecked Sendable {
             uint k = id - shell * 2, i = k / 3, j = k % 3; float s = float(i) / u.segments;
             Point p = surface(s, 0.0, f, u, h, arc), q = surface(s, 0.5, f, u, h, arc);
             float3 c = (p.p + q.p) / 2; float v = sound(h, 1 - abs(2 * s - 1), u.calm, u.delay).x * (1 - 0.6 * u.calm);
-            float reach = (0.25 + 0.3 * v + 0.6 * u.bold) * p.ground;
+            float reach = (0.25 + 0.3 * v + 0.6 * u.bold + 1.3 * u.live) * p.ground;
             float3 x = j == 0 ? q.p - p.out * 0.35 * p.ground : j == 1 ? c : p.p + p.out * reach;
             x.y = max(x.y, 0.01); 
-            out[id].position = x; out[id].uv = float2(j == 1 ? (0.7 + 0.3 * v) * p.whole * p.ground : 0.0, 0.5); return;
+            out[id].position = x; out[id].uv = float2(j == 1 ? min(1.0, 0.7 + 0.3 * v + 0.2 * u.live) * p.whole * p.ground : 0.0, 0.5); return;
         }
         bool contour = id >= shell; uint k = contour ? id - shell : id, i = k / row, j = k % row;
         float s = float(i) / u.segments, t = float(j % u.sides) / u.sides, ds = 0.35 / u.segments, dt = 0.35 / u.sides;
@@ -356,7 +370,7 @@ struct RingShader: @unchecked Sendable {
         }
         float light = saturate(dot(n, normalize(float3(0.35, 0.8, eye.z > 0 ? 0.5 : -0.5))));
         float rim = pow(1 - saturate(dot(n, eye)), 3.0);
-        float tone = 0.04 + 0.46 * p.ridge + 0.22 * light + 0.36 * pow(p.ridge, 7.0) * (0.35 + 0.65 * v.x) + 0.3 * rim * p.ridge + 0.1 * v.y;
+        float tone = 0.04 + 0.46 * p.ridge + 0.22 * light + 0.36 * pow(p.ridge, 7.0) * (0.35 + 0.65 * v.x) + 0.3 * rim * p.ridge + 0.1 * v.y + 0.1 * u.live + 0.6 * rise(1 - abs(2 * s - 1), u);
         out[id].position = x; out[id].uv = float2(0.14 + 0.85 * saturate(tone), f.strings == 0 ? 0.75 : f.strings * (float(j) / u.sides + (f.twist == 0 ? 0 : f.folds / f.twist) * float(i) / u.segments));
     }
     """
@@ -369,15 +383,5 @@ extension Props {
             guard let c = UIGraphicsGetCurrentContext(), let g = CGGradient(colorsSpace: nil, colors: [UIColor.black.withAlphaComponent(0.38).cgColor, UIColor.black.withAlphaComponent(0.3).cgColor, UIColor.black.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 0.45, 1]) else { return }
             c.scaleBy(x: 1, y: r.height / r.width); c.drawRadialGradient(g, startCenter: CGPoint(x: r.width / 2, y: r.width / 2), startRadius: 0, endCenter: CGPoint(x: r.width / 2, y: r.width / 2), endRadius: r.width / 2, options: [])
         }]); return e
-    }
-    /// Табличка на верху арки: жанр дороги, а у редкой арки - «rare». Проход под ней открыт.
-    static func ringSign(_ g: Gate, _ p: RingPaint) -> Entity {
-        let name = g.isRare ? "rare" : g.genre.title
-        let e = board(4.6, 1.4, picture("ring sign \(name)", size: CGSize(width: 1104, height: 336)) { r in
-            UIColor(red: 0.03, green: 0.03, blue: 0.04, alpha: 1).setFill(); UIBezierPath(roundedRect: r, cornerRadius: r.height / 2).fill()
-            p.tint.setStroke(); let b = UIBezierPath(roundedRect: r.insetBy(dx: 23, dy: 23), cornerRadius: r.height / 2 - 23); b.lineWidth = 18; b.stroke()
-            text(name, in: r.insetBy(dx: 90, dy: 80))
-        }); for c in e.children { c.position.z *= 0.1 }
-        return e
     }
 }

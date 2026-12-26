@@ -7,10 +7,12 @@ import UIKit
     enum Direction { case left, right, straight }
 
     private static var arrows: [Direction: TextureResource] = [:]
-    private static var names: [Genre: MeshResource] = [:]
+    private let plate: Plate?
 
     init(direction: Direction, genre: Genre? = nil) {
+        plate = genre.map(Plate.init)
         super.init()
+        if let plate { plate.scale = .one * 0.85; plate.position = [0, 3.15, 0.05]; addChild(plate) }
         guard let texture = Self.arrow(direction) else { return }
         let tint = genre?.uiColor ?? .white
         var paint = UnlitMaterial()
@@ -26,32 +28,11 @@ import UIKit
         road.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
         road.position = [0, 0.035, 2.5]
         addChild(road)
-
-        if let genre { addName(genre) }
     }
 
     @available(*, unavailable) required init() { fatalError() }
-
-    private func addName(_ genre: Genre) {
-        let mesh = Self.names[genre] ?? MeshResource.generateText(
-            genre.title, extrusionDepth: 0.002, font: .systemFont(ofSize: 1, weight: .heavy))
-        Self.names[genre] = mesh
-        let ink = UnlitMaterial(color: .black)
-        let text = ModelEntity(mesh: mesh, materials: [ink])
-        let scale = min(0.56, 3.3 / mesh.bounds.extents.x)
-        text.scale = .one * scale
-        text.position = [0, 3.2, 0.02] - mesh.bounds.center * scale
-        addChild(text)
-
-        let width = mesh.bounds.extents.x * scale + 0.44
-        for inset: Float in [0, 0.08] {
-            let plate = MeshResource.generatePlane(width: width - 2 * inset, height: 0.88 - 2 * inset,
-                                                   cornerRadius: 0.3 - inset)
-            let board = ModelEntity(mesh: plate, materials: [inset == 0 ? ink : UnlitMaterial(color: genre.uiColor)])
-            board.position = [0, 3.2, inset / 8]
-            addChild(board)
-        }
-    }
+    /// Сколько от развилки до арки, если свернуть сюда.
+    func show(_ metres: Int) { plate?.show(metres) }
 
     /// Белую стрелку с чёрным контуром можно тонировать без перекраски контура.
     private static func arrow(_ direction: Direction) -> TextureResource? {
