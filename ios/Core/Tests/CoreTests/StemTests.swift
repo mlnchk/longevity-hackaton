@@ -214,6 +214,57 @@ private extension Session {
     var back = Session(library, cadence); back.play(26); back.arranger.drift(to: .hyperpop); back.arranger.drift(to: .garageRock); back.play(24); #expect(back.beats.allSatisfy { back.genre($0) == .garageRock }, "вернулся раньше, чем сменилось")
 }
 
+// MARK: соло-арка
+
+@Test(arguments: [105.0, 150, 178]) func aSoloArchBringsASoloOnTheNextBarOverTheSameSong(cadence: Double) {
+    var s = Session(library + [sax], cadence); s.play(26); let was = s.last; s.arranger.solo(id: 1); s.play(60)
+    let on = s.beats.indices.filter { s.beats[$0].lead == .solo }; #expect(on.first == 28 && on.count == 32, "с ближайшего такта на 8 тактов")
+    let mid = s.beats[40], calm = [Layer.drums, .plain, .bass]; #expect(calm.allSatisfy { level(mid, $0) == level(was, $0) }, "бит и бас те же"); #expect(level(mid, .band) == 0 && level(mid, .solo) >= max(0.55, level(was, .band) * 1.2))
+    #expect(mid.track == was.track && s.dropped == nil && s.beats[26...].allSatisfy { $0.tone.rise == 0 && $0.roll == 1 }, "без нарастания и удара")
+    #expect(s.beats[70].lead == nil && s.beats[70].track == was.track, "потом снова та же песня")
+}
+
+@Test func soloGetsLouderWithTheRunner() {
+    let l = [105.0, 150, 178].map { c in var s = Session(library + [sax], c); s.play(24); s.arranger.solo(id: 1); s.play(12); return level(s.last, .solo) }
+    #expect(l[0] < l[1] && l[1] < l[2])
+}
+
+@Test func eachSoloArchPlaysAnotherPhrase() {
+    var s = Session(library + [sax], 178); s.play(24); for i in 0..<2 { s.arranger.solo(id: i); s.play(48) }
+    let bars = s.beats.filter { $0.lead == .solo }.map { $0.spots[Layer.solo.rawValue].beat / 4 }; #expect(Set(bars) == Set(0..<16))
+    let organ = StemTrack(id: "organ", genre: .garageRock, bpm: 150, bars: sax.bars, parts: sax.parts, lead: "Organ")
+    var two = Session(library + [sax, organ], 178); two.play(24); for i in 0..<4 { two.arranger.solo(id: i); two.play(48) }
+    let names = two.beats.compactMap(\.leadName).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }; #expect(names.count == 4, "инструменты чередуются: \(names)")
+}
+
+@Test func whereSoloArchesStandTheDropsLeaveTheSoloToThem() {
+    var s = Session(library + [sax], 178); s.play(24); for i in 0..<6 { s.arch(i); s.play(48); s.arranger.solo(id: i); s.play(48) }
+    let drops = s.beats.filter { $0.drop != nil }; #expect(drops.count == 6 && drops.allSatisfy { $0.lead == nil })
+}
+
+@Test func withoutARecordedSoloTheMelodyItselfComesForward() {
+    var s = Session(library, 150); s.play(26); let was = s.last; s.arranger.solo(id: 1); s.play(12)
+    #expect(s.last.lead == .band && s.last.leadName != nil && level(s.last, .band) > level(was, .band) * 1.4 && s.last.tone.echo > 0)
+    s.play(30); #expect(s.last.lead == nil && level(s.last, .band) == level(was, .band))
+}
+
+@Test func aSoloBringsTheBassItAgreesWithButNotWhenTheMatchIsAccidental() {
+    for (fits, plays) in [((0..<5).map { "garage-2:\($0)" }, true), (["garage-2:0"], false)] {
+        let solo = StemTrack(id: "sax", genre: .garageRock, bpm: 150, bars: (0...8).map { Double($0) * 1.6 }, parts: [.init(name: "S", first: 0, bars: 8, layers: [.solo], basses: fits)], lead: "Sax")
+        for seed in UInt64(1)...6 {
+            var s = Session(library + [solo], 178, seed: seed); s.play(24); s.arranger.solo(id: 1); s.play(20); let on = s.beats.filter { level($0, .solo) > 0 }
+            if plays { #expect(!on.isEmpty) }
+            #expect(on.allSatisfy { b in fits.contains("\(s.tracks[b.spots[1].track].id):\(b.spots[1].beat / 16)") })
+        }
+    }
+}
+
+@Test(arguments: [150.0, 178], [10.0, 14, 20, 30]) func aSoloEndsBeforeTheBuildOfTheNextDrop(cadence: Double, gap: Double) {
+    var s = Session(library + [sax], cadence); s.play(24); s.run(to: gap + 3, arrive: nil, for: 3, genre: .hyperpop); s.arranger.solo(id: 1); s.run(to: gap, arrive: gap, for: gap + 4, genre: .hyperpop)
+    let d = s.dropped!, on = s.beats.indices.filter { s.beats[$0].lead == .solo }; #expect(on.count >= 12, "хотя бы 3 такта: \(on.count)")
+    #expect(s.beats[on.first!...on.last!].allSatisfy { $0.tone.rise == 0 && $0.roll == 1 }); #expect(on.last! < d && s.beats[d - 1].tone.rise > 0.6, "и нарастание успевает"); #expect(s.genre(s.beats[d]) == .hyperpop)
+}
+
 // MARK: повторы
 
 /// Темы по порядку: новая запись на каждой смене куска.
