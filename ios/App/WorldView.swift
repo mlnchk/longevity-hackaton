@@ -249,11 +249,11 @@ private struct WorldCanvas: UIViewRepresentable {
     /// Указатели на развилке впереди: за 45 м, у каждого ответвления, кроме того, откуда бежим.
     private func placeSigns(_ cam: SIMD3<Float>, _ me: P2, _ al: Aligner) -> Set<Int> {
         var keep: Set<String> = []
-        func put(_ key: String, _ p: P2, yaw: Float?, along: Double, _ make: () -> TurnSign) {
+        func put(_ key: String, _ p: P2, along: Double, _ make: () -> TurnSign) {
             keep.insert(key)
             let (e, born) = signs[key] ?? { let n = (make(), time); root.addChild(n.0); signs[key] = n; return n }()
             let at = pins.place(key.hashValue, at: p, direction: along, me: me, by: al), pos = onGround(at.at)
-            e.position = pos; e.orientation = yaw.map { simd_quatf(angle: $0, axis: [0, 1, 0]) } ?? facing(at.angle + .pi)
+            e.position = pos; e.orientation = facing(at.angle + .pi)
             e.components.set(OpacityComponent(opacity: Float(min(1, (time - born) / 0.4))))
         }
         if let f = model.fork, simd_distance(f.position, model.here) < 45 {
@@ -266,9 +266,14 @@ private struct WorldCanvas: UIViewRepresentable {
                 // Ответвление смотрит нам в лицо: по нему мы и пришли.
                 if abs(turn) > 2.4 { continue }
                 let side: TurnSign.Direction = abs(turn) < 0.5 ? .straight : turn > 0 ? .left : .right
-                put("развилка \(f.id) \(i) \(side) \(e.genre)", e.at + P2(cos(e.direction), sin(e.direction)) * 3, yaw: nil, along: course) { TurnSign(direction: side, genre: e.genre) }
+                put("развилка \(f.id) \(i) \(side) \(e.genre)", e.at + P2(cos(e.direction), sin(e.direction)) * 3, along: course) { TurnSign(direction: side, genre: e.genre) }
             }
         } else { way = nil }
+        // Обычный поворот маршрута: на самой развилке его нет, там стоят указатели веток.
+        if let t = model.turn, simd_distance(t.position, model.here) < 45 {
+            let side: TurnSign.Direction = switch t.side { case .left: .left; case .right: .right; case .uTurn: .uTurn }
+            put("поворот \(t.id) \(side)", t.position, along: t.incoming) { TurnSign(direction: side) }
+        }
         for (id, s) in signs where !keep.contains(id) { s.e.removeFromParent(); signs[id] = nil }
         return Set(keep.map(\.hashValue))
     }
