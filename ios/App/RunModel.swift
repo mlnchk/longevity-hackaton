@@ -68,7 +68,9 @@ import UIKit
     var spacing = Run.usualSpacing { didSet { guard spacing != oldValue else { return }; run?.space(spacing); select(nil) } }
     /// Дев-меню открыто.
     var tuning = false
-    /// Ползунок темпа из дев-меню вместо датчиков. На место на карте не влияет, только на музыку.
+    /// Кнопки темпа под временем пробежки. Спрятали - снова работают датчики.
+    var pacing = UserDefaults.standard.bool(forKey: "pacing") { didSet { UserDefaults.standard.set(pacing, forKey: "pacing"); if !pacing { simulated = false } } }
+    /// Темп кнопкой или ключом запуска вместо датчиков. На место на карте не влияет, только на музыку.
     var simulated = false { didSet { simulate() } }
     var cadence = 165.0 { didSet { simulate() } }
     var broken = false { didSet { simulate() } }
@@ -144,7 +146,7 @@ import UIKit
         rebuild(at: .zero); bootAt = .now; lastRun = Recorder.last()
         #if DEBUG
         // Для проверки из терминала: simctl launch ... -demo YES -kmh 16 -panel mid|top -warp 10 -finish 20.
-        // -hot YES включает перегрев, -blind YES отбирает камеру. -spacing 5, -pace 165, -broken YES и -dev YES - настройки дев-меню, -pick 0...4 - жанр, -genres '(0,2)' - набор.
+        // -hot YES включает перегрев, -blind YES отбирает камеру. -spacing 5, -pace 165, -broken YES - шаг арок, темп и сбитый шаг, -dev YES открывает дев-меню, -pacing YES - кнопки темпа, -pick 0...4 - жанр, -genres '(0,2)' - набор.
         let d = UserDefaults.standard, end = d.integer(forKey: "finish")
         if d.integer(forKey: "spacing") > 0 { spacing = d.double(forKey: "spacing") }
         if d.object(forKey: "pace") != nil { cadence = d.double(forKey: "pace"); simulated = true }
@@ -472,12 +474,13 @@ import UIKit
 
     // MARK: дев-меню
 
+    /// Кнопка темпа. Нажали на выбранную - снова слушаем датчики.
+    func pace(_ c: Double) { let off = simulated && cadence == c; cadence = c; simulated = !off; UISelectionFeedbackGenerator().selectionChanged() }
     private func simulate() { meter.simulate(cadence: simulated ? cadence : nil, broken: broken) }
-    /// То же, что пробежать арку, только стоя на месте. Дорогу не красит.
-    func stage(_ g: Genre? = nil, rare: Bool = false) {
+    /// То же, что пробежать арку своего жанра, только стоя на месте.
+    func stage(rare: Bool = false) {
         guard phase == .running else { return }
-        staged += 1; let g = g ?? genre; run?.genre = g
-        hit(id: -1_000_000 - staged, g, rare: rare)
+        staged += 1; hit(id: -1_000_000 - staged, genre, rare: rare)
     }
 
     /// Нажали на ворота: строим к ним путь по дорожкам. `nil` снимает выбор.

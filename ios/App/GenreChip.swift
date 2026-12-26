@@ -52,18 +52,16 @@ struct GenreChip: View {
     let genre: Genre, title: String, on: Bool, ink: Color, fill: Color
     /// Значок у невыбранной. У выбранной всегда галочка.
     var off = "plus", offInk: Color?
-    /// Звучит прямо сейчас: вместо галочки волна.
-    var playing = false
     /// Сколько раз кнопка отказала. Каждый отказ - короткая дрожь.
     var refused = 0
     var font = Font.text(19, .heavy)
     let tap: () -> Void
     var body: some View {
         Button(action: tap) {
-            HStack(spacing: 5) { Image(systemName: playing ? "waveform" : on ? "checkmark" : off).font(.system(size: 13, weight: .black)).frame(width: 15).foregroundStyle(on || playing ? ink : offInk ?? ink); Text(title).font(font).lineLimit(1).fixedSize() }
+            HStack(spacing: 5) { Image(systemName: on ? "checkmark" : off).font(.system(size: 13, weight: .black)).frame(width: 15).foregroundStyle(on ? ink : offInk ?? ink); Text(title).font(font).lineLimit(1).fixedSize() }
                 .foregroundStyle(ink).padding(.leading, 13).padding(.trailing, 17).frame(minHeight: 50)
         }.buttonStyle(Fold(genre: genre, fill: fill, calm: calm)).modifier(Shake(times: calm ? 0 : CGFloat(refused))).animation(.linear(duration: 0.28), value: refused)
-            .accessibilityLabel(title).accessibilityValue(playing ? "Playing now" : "").accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
     }
     private struct Shake: GeometryEffect {
         var times: CGFloat

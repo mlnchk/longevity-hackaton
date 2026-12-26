@@ -8,7 +8,7 @@ struct RunView: View {
     @State private var map = MapCamera()
     /// На сколько палец сдвинул панель вниз.
     @State private var pull: CGFloat = 0
-    @State private var head: CGFloat = 176
+    @State private var head: CGFloat = 124
     var body: some View {
         GeometryReader { box in
             let safe = box.safeAreaInsets, height = box.size.height + safe.top + safe.bottom, level = m.panel.level
@@ -43,7 +43,7 @@ struct RunView: View {
     private var move: Animation? { calm ? nil : .spring(response: 0.35, dampingFraction: 0.86) }
 }
 
-/// Верх панели: сколько до арки и жанры. За него панель и тянут, карта под ним двигается сама.
+/// Верх панели: сколько до арки, голос и стоп. За него панель и тянут, карта под ним двигается сама.
 struct PanelHead: View {
     @Environment(RunModel.self) private var m
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -56,7 +56,6 @@ struct PanelHead: View {
         VStack(alignment: .leading, spacing: Gap.tight) {
             Capsule().frame(width: 36, height: 5).opacity(m.panel.locked ? 0 : 0.5).frame(maxWidth: .infinity)
             HStack(alignment: .top, spacing: Gap.small) { NextGate(); Spacer(minLength: 0); VoiceButton(); StopButton() }.padding(.horizontal, Gap.side)
-            GenreRow()
         }
         .padding(.top, 8).padding(.bottom, Gap.edge).frame(maxWidth: .infinity, alignment: .top)
         .foregroundStyle(run ? night : .white)
@@ -93,34 +92,26 @@ struct StopButton: View {
         }.buttonStyle(.plain).fixedSize().accessibilityLabel(sure ? "Finish the run?" : "Finish")
     }
 }
-/// Жанры на бегу: включил - он сразу звучит и лежит под ногами, выключил - с карты исчез. Волна стоит у того, что звучит.
-struct GenreRow: View {
-    @Environment(RunModel.self) private var m
-    var body: some View {
-        let run = m.racing
-        ScrollViewReader { roll in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Gap.tight) { ForEach(Genre.allCases, id: \.self) { g in
-                    let on = m.genres.contains(g)
-                    GenreChip(genre: g, title: g.short, on: on, ink: on ? (run ? g.color : night) : run ? night : quiet, fill: on ? (run ? night : g.color) : run ? night.opacity(0.16) : key, playing: g == m.genre, refused: m.refused[g] ?? 0) { m.toggle(g) }.id(g)
-                } }.padding(.horizontal, Gap.side)
-            }.scrollClipDisabled()
-            .onAppear { roll.scrollTo(m.genre, anchor: .center) }
-            .onChange(of: m.genre) { withAnimation(.easeOut(duration: 0.3)) { roll.scrollTo(m.genre, anchor: .center) } }
-        }
-    }
-}
-
-/// Время и путь поверх камеры, а с ними метка, что темп сейчас с ползунка.
+/// Время и путь поверх камеры. Долгое нажатие показывает и прячет под ними кнопки темпа.
 struct RunCapsule: View {
     @Environment(RunModel.self) private var m
+    @Environment(\.accessibilityReduceMotion) private var calm
     var body: some View {
+        VStack(spacing: Gap.tight) {
+            totals
+            if m.pacing { PaceRow(picked: m.simulated ? m.cadence : nil) { m.pace($0) }.transition(.opacity) }
+        }
+    }
+    private func flip() { withAnimation(calm ? nil : .easeOut(duration: 0.2)) { m.pacing.toggle() }; UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    private var totals: some View {
         let _ = m.place
-        HStack(spacing: Gap.small) {
+        return HStack(spacing: Gap.small) {
             Text(countdown(Double(m.seconds))).font(.big(22)); Text(km(m.run?.distance ?? 0) + (m.bySteps ? ", by steps" : "")).font(.text(19))
-            if m.simulated { Text("SIM \(Int(m.cadence))").font(.text(14, .heavy)).foregroundStyle(night).padding(.horizontal, 8).padding(.vertical, 3).background(sun, in: .capsule).accessibilityLabel("Simulated pace, \(Int(m.cadence)) steps per minute") }
+            // Темп из ключа запуска: кнопок не видно, но музыка идёт не от датчиков.
+            if m.simulated, !m.pacing { Text("SIM \(Int(m.cadence))").font(.text(14, .heavy)).foregroundStyle(night).padding(.horizontal, 8).padding(.vertical, 3).background(sun, in: .capsule).accessibilityLabel("Simulated pace, \(Int(m.cadence)) steps per minute") }
         }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.white)
-            .padding(.horizontal, Gap.wide).frame(maxWidth: .infinity, minHeight: 52).background(night, in: .capsule).contentShape(.capsule).simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in m.tuning = true }).accessibilityElement(children: .combine)
+            .padding(.horizontal, Gap.wide).frame(maxWidth: .infinity, minHeight: 52).background(night, in: .capsule).contentShape(.capsule).simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in flip() })
+            .accessibilityElement(children: .combine).accessibilityAction(named: m.pacing ? "Hide pace buttons" : "Show pace buttons") { flip() }
     }
 }
 /// Короткие сообщения и причина, по которой арок не видно.
