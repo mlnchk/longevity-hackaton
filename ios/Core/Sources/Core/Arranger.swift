@@ -25,17 +25,12 @@ public struct StemTrack: Decodable, Sendable {
         public let layers: Set<Layer>
         /// Рисунок барабанов: у кусков с одинаковым именем бит на слух один и тот же.
         public let groove: String
-        /// Насколько ярко здесь звучит каждый из слоёв, 0...1. По этому числу выбирается соло.
-        public let shine: [String: Double]
-        /// Кто здесь ведёт мелодию, если не тот, кто в остальном клипе.
-        public let lead: String?
         /// Чей ещё бас подходит к этой мелодии, а у соло - чей вообще: `клип:кусок`. Пары отбирает измерением `prepare.py`.
         public let basses: [String]?
-        public init(name: String, first: Int, bars: Int, energy: Double = 3, layers: Set<Layer> = [.drums, .bass, .band], groove: String = "", shine: [String: Double] = [:], lead: String? = nil, basses: [String]? = nil) {
-            self.lead = lead; self.basses = basses; self.name = name; self.first = first; self.bars = bars; self.energy = energy; self.layers = layers; self.groove = groove; self.shine = shine
+        public init(name: String, first: Int, bars: Int, energy: Double = 3, layers: Set<Layer> = [.drums, .bass, .band], groove: String = "", basses: [String]? = nil) {
+            self.basses = basses; self.name = name; self.first = first; self.bars = bars; self.energy = energy; self.layers = layers; self.groove = groove
         }
         var end: Int { first + bars }
-        func shine(_ l: Layer) -> Double { layers.contains(l) ? shine["\(l)"] ?? 0.5 : -1 }
     }
     public let id: String, genre: Genre, bpm: Double
     /// Секунда первой доли каждого такта и конца последнего. Музыканты играют живо, поэтому такты разной длины.
@@ -112,8 +107,8 @@ public struct Arranger: Sendable {
     /// Дальше этого растяжение слышно.
     public static let stretch = 0.08
     static let perBar = 4
-    /// Длина соло и длинного соло в тактах. Один рисунок барабанов звучит не дольше `sameGroove`.
-    static let solo = 8, longSolo = 16, sameGroove = 16
+    /// Длина соло в тактах. Один рисунок барабанов звучит не дольше `sameGroove`.
+    static let solo = 8, sameGroove = 16
     /// Сколько тактов бит и бас играют одни, когда темы жанра пошли по новому кругу.
     static let rest = 4
     /// За сколько секунд до арки музыка начинает нарастать, сколько ждёт на пике и сколько тактов после дропа звучит ярче обычного.
@@ -151,9 +146,8 @@ public struct Arranger: Sendable {
     /// Подходящий чужой бас для каждой темы и пары, которые уже звучали.
     private let basses: [Int: [Place]]
     private var lows: Set<Int> = []
-    private var lead: Layer?, leadName: String?, leadBars = 0, longLead = false, leads: [Layer] = []
-    private struct Arch { let id: Int, rare: Bool }
-    private var arch: Arch?, nextGenre: Genre?, ahead: (seconds: Double, genre: Genre)?
+    private var lead: Layer?, leadName: String?, leadBars = 0
+    private var nextGenre: Genre?, ahead: (seconds: Double, genre: Genre)?
     /// Шаг сбился. Подъём к следующему состоянию: сколько долей до него и сколько было.
     private var plain = false, lift: (left: Int, whole: Int)?
     /// Нарастание перед аркой: 0...1 и сколько долей уже ждём на пике. `spent` - не дождались, второй раз к той же арке не нарастаем.
@@ -179,14 +173,6 @@ public struct Arranger: Sendable {
     // MARK: игра
 
     public mutating func move(_ m: Movement) { movement = m }
-    /// Пройдена арка. Своего жанра - соло с ближайшего такта, во время соло инструмент сменяется другим.
-    /// Чужого - смена жанра. Редкая - соло вдвое длиннее на самой яркой теме.
-    public mutating func arch(id: Int, genre g: Genre, rare: Bool) {
-        random = SeededRandom(UInt64(bitPattern: Int64(id)) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(random.unit() * 0x1p52))
-        let known = g != (nextGenre ?? genre) && has(g)
-        if known { nextGenre = g; if !rare { arch = nil } }
-        if !known || rare { arch = Arch(id: id, rare: rare) }
-    }
     /// До арки столько секунд, и она такого жанра. nil - рядом арки нет или человек свернул.
     public mutating func approach(_ seconds: Double?, genre g: Genre?) { ahead = seconds.map { (max(0, $0), g ?? genre) } }
     /// Арка пройдена: дроп на ближайшей доле. Шагом и стоя - та же смена темы без удара.
@@ -250,12 +236,12 @@ public struct Arranger: Sendable {
 
     /// Арка пройдена: новая тема, бас, барабаны и подложка с первой доли, такт начинается заново.
     private mutating func drop(_ g: Genre) -> Set<Layer> {
-        passed = nil; nextGenre = nil; arch = nil; endSolo(); restBars = 0; breather = 0; grooveBars = 0; build = nil; spent = false; pulse = 0; drops += 1
-        let was = genre; move(to: pickTheme(g, bright: true)); groove = pickGroove(); groove.beat = 0; low = pickLow(); if g != was || tracks[pad.track].key != tracks[theme.track].key || state > .walk { pad = (theme.track, 0) }
+        passed = nil; nextGenre = nil; endSolo(); restBars = 0; breather = 0; build = nil; spent = false; pulse = 0; drops += 1
+        let was = genre, beat = part(groove).groove; move(to: pickTheme(g, bright: true)); groove = pickGroove(); groove.beat = 0; if part(groove).groove != beat { grooveBars = 0 }; low = pickLow(); if g != was || tracks[pad.track].key != tracks[theme.track].key || state > .walk { pad = (theme.track, 0) }
         guard state > .stand else { return [.drums, .bass, .band, .plain, .pad] }
         glowBars = Self.glow
         // Записанное соло играет вместо мелодии через раз: новая тема важнее. Нет соло под этот бас - дождётся следующего дропа.
-        if state == .run, drops > soloDrop + 1, let s = phrase(whole: false) { soloDrop = drops; solo = s; soloed[g, default: []].insert(s.key); leadBars = Self.solo; set(.solo, tracks[s.track].lead) }
+        if state == .run, drops > soloDrop + 1, let s = phrase() { soloDrop = drops; solo = s; soloed[g, default: []].insert(s.key); lead = .solo; leadName = tracks[s.track].lead; leadBars = Self.solo }
         return Set(Layer.allCases)
     }
     /// Нарастание перед аркой: растёт по секундам до неё, на пике ждёт, без арки отпускает за такт.
@@ -282,27 +268,26 @@ public struct Arranger: Sendable {
         if leadBars > 0 { leadBars -= 1 }; if glowBars > 0 { glowBars -= 1 }
         let was = theme, resting = restBars > 0; if resting { restBars -= 1 }
         let changed = nextGenre != nil, themeOver = theme.beat >= part(theme).bars * Self.perBar
-        if let g = nextGenre { nextGenre = nil; restBars = 0; endSolo(); move(to: pickTheme(g, bright: arch != nil)); fresh = [.bass, .band, .pad]; pad = (theme.track, 0) }
-        if let a = arch { arch = nil; fresh.formUnion(startSolo(a, sameTheme: changed)) }
-        else if lead != nil, leadBars == 0 {
-            // Соло кончилось: группа возвращается с другой темой, после длинного - с самой яркой.
-            let bright = longLead; endSolo(); if !changed { move(to: pickTheme(genre, bright: bright)); fresh.formUnion([.bass, .band]) }
+        if let g = nextGenre { nextGenre = nil; restBars = 0; endSolo(); move(to: pickTheme(g, bright: false)); fresh = [.bass, .band, .pad]; pad = (theme.track, 0) }
+        if lead != nil, leadBars == 0 {
+            // Соло кончилось: тема дропа, которая под ним молчала, вступает со своего начала.
+            endSolo(); theme.beat = 0; low.beat = 0; fresh.formUnion([.bass, .band])
         } else if resting, !changed, lead == nil {
             // Отбивка кончилась: тема вступает со своего начала.
             if restBars == 0 { theme.beat = 0; low.beat = 0; fresh.formUnion([.bass, .band]) }
         } else if themeOver, lead == .solo {
             // Мелодия темы под соло молчит: тема ждёт и не считается сыгранной.
             theme.beat = 0
-        } else if themeOver, !changed, state == .stand, lead == nil {
-            // Пока человек стоит, тему не слышно: она ждёт его и не считается сыгранной.
+        } else if themeOver, !changed, state == .stand || (build?.k ?? 0) > 0.5 {
+            // Пока человек стоит, тему не слышно: она ждёт его. А под конец нарастания новая тема бережётся для дропа.
             theme.beat = 0; fresh.formUnion([.bass, .band])
         } else if themeOver, !changed {
             // Следующий по клипу кусок звучит без стыка, если его ещё не было.
             let t = tracks[theme.track]
-            if lead == nil, let n = t.parts.firstIndex(where: { $0.first == part(theme).end }), !(played[genre] ?? []).contains(theme.track * 1000 + n) { move(to: Place(track: theme.track, part: n)) }
+            if let n = t.parts.firstIndex(where: { $0.first == part(theme).end }), !(played[genre] ?? []).contains(theme.track * 1000 + n) { move(to: Place(track: theme.track, part: n)) }
             else {
-                if lead == nil, state == .jog, glowBars == 0, build == nil, pairs.count > 1, exhausted(genre) { restBars = Self.rest }
-                move(to: lead == .band || lead == .bass || lead == .drums ? pickSolo(lead!, long: false) : pickTheme(genre, bright: false)); fresh.formUnion([.bass, .band]) }
+                if state == .jog, glowBars == 0, build == nil, pairs.count > 1, exhausted(genre) { restBars = Self.rest }
+                move(to: pickTheme(genre, bright: false)); fresh.formUnion([.bass, .band]) }
         }
         // Вторая фраза соло продолжает первую без стыка.
         if let s = solo, s.beat >= part(s).bars * Self.perBar {
@@ -343,7 +328,6 @@ public struct Arranger: Sendable {
     /// Бас к теме: в первый раз её собственный, потом пары, которых ещё не было.
     private mutating func pickLow() -> Place {
         var own = theme; own.beat = 0
-        if lead == .bass { return own }
         let all = [own] + (basses[theme.key] ?? []); var left = all.filter { !lows.contains(theme.key * 1_000_000 + $0.key) }
         if left.isEmpty { lows.subtract(all.map { theme.key * 1_000_000 + $0.key }); left = all }
         let new = left[0] == own ? own : best(left.map { ($0, 0) })
@@ -387,45 +371,16 @@ public struct Arranger: Sendable {
 
     // MARK: соло
 
-    /// Фраза записанного соло, которой ещё не было: в тональности темы и согласна с басом, который звучит. `whole` - та, за которой в клипе идёт вторая.
-    private mutating func phrase(whole: Bool) -> Place? {
+    /// Фраза записанного соло, которой ещё не было: в тональности темы и согласна с басом, который звучит.
+    private mutating func phrase() -> Place? {
         let key = tracks[theme.track].key, clips = tracks.indices.filter { tracks[$0].genre == genre && tracks[$0].isSolo && tracks[$0].key == key }.flatMap { t in tracks[t].parts.indices.map { Place(track: t, part: $0) } }
             .filter { s in part(s).basses == nil || basses[s.key]?.contains { $0.key == low.key } == true }
         if clips.isEmpty { return nil }
         var left = clips.filter { !(soloed[genre] ?? []).contains($0.key) }
         if left.isEmpty { soloed[genre] = []; left = clips.filter { $0.key != solo?.key }; if left.isEmpty { left = clips } }
-        let done = soloed[genre] ?? [], long = clips.filter { next(after: $0) != nil && part($0).first == 0 }
-        return whole && !long.isEmpty ? best(long.map { ($0, (done.contains($0.key) ? 2 : 0) + (done.contains(next(after: $0)!.key) ? 1 : 0)) }) : best(left.map { ($0, 0) })
+        return best(left.map { ($0, 0) })
     }
-    private mutating func startSolo(_ a: Arch, sameTheme: Bool) -> Set<Layer> {
-        leadBars = a.rare ? Self.longSolo : Self.solo; longLead = a.rare; restBars = 0
-        // Записанное соло, если оно есть у жанра, звучит вместо мелодии темы. Обычной арке - фраза, редкой - соло целиком.
-        if let s = phrase(whole: a.rare) { soloed[genre, default: []].insert(s.key); solo = s; set(.solo, tracks[s.track].lead); return [.solo] }
-        // Иначе выходит вперёд один из слоёв: тот, что ярче всего звучит в этом жанре и давно не солировал.
-        solo = nil
-        let here = parts(genre), beats = here.filter { part($0).layers.contains(.drums) && part($0).groove != part(groove).groove }
-        // Соло барабанов - другой рисунок, иначе его не отличить. На ходьбе бит простой, солировать ему нечем.
-        let options: [Layer] = beats.isEmpty || state < .jog ? [.band, .bass] : [.band, .bass, .drums]
-        let l = options.max { x, y in
-            func score(_ l: Layer) -> Double {
-                let ago = leads.lastIndex(of: l).map { leads.count - $0 } ?? 4
-                return (here.map { part($0).shine(l) }.max() ?? 0) + (l == .band ? 0.6 : 0) + Double(min(ago, 3)) * 0.4 - (l == lead ? 9 : 0)
-            }
-            return score(x) < score(y)
-        }!
-        set(l, l == .band ? nil : l == .bass ? "Bass" : "Drums")
-        if !sameTheme { move(to: pickSolo(l, long: a.rare)) }
-        if l == .band { leadName = part(theme).lead ?? tracks[theme.track].lead }
-        if l == .drums, let p = beats.max(by: { part($0).shine(.drums) < part($1).shine(.drums) }) { groove = p; grooveBars = 0; breather = 0; return [.bass, .band, .drums, .plain] }
-        return sameTheme ? [] : [.bass, .band]
-    }
-    private mutating func set(_ l: Layer, _ name: String?) { lead = l; leadName = name; leads.append(l); if leads.count > 8 { leads.removeFirst() } }
-    /// Кусок, где слой звучит ярче всего, из ещё не сыгранных в этом круге.
-    private mutating func pickSolo(_ l: Layer, long: Bool) -> Place {
-        let left = unheard(genre)
-        return best(left.map { ($0, -part($0).shine(l) * 2 - (long ? part($0).energy * 0.4 : 0)) })
-    }
-    private mutating func endSolo() { lead = nil; leadName = nil; leadBars = 0; longLead = false; solo = nil }
+    private mutating func endSolo() { lead = nil; leadName = nil; leadBars = 0; solo = nil }
 
     // MARK: плотность
 
@@ -461,22 +416,17 @@ public struct Arranger: Sendable {
         if plain || breather > 0, s.drums > 0 { set(.plain, max(s.drums, s.plain)); set(.drums, 0) }
         // Отбивка между кругами тем: мелодия молчит, бит и бас идут.
         if restBars > 0 { set(.band, 0); set(.pad, max(s.pad, 0.3)) }
+        // Соло занимает место мелодии темы: две сразу не звучат. Под ним подложка.
+        if lead != nil, now > .stand { set(.band, 0); set(.solo, glowBars > 0 ? s.lead * 1.15 : s.lead); set(.pad, now == .walk ? 0.2 : 0.5) }
         // К арке мелодия уступает учащению, на последнем такте уходит бас. Живые барабаны идут до конца.
         if let k = build?.k, now > .stand {
             if now == .walk { set(.pad, s.pad + 0.4 * k); set(.bass, s.bass * (1 - 0.4 * k)) }
-            else { set(.band, all[Layer.band.rawValue] * (1 - 0.45 * k)); set(.drums, s.drums); set(.plain, roll > 0 ? 0.3 + 0.55 * k : s.plain); if k > 0.86 { set(.bass, 0) } }
+            else { for l in [Layer.band, .solo] { all[l.rawValue] *= 1 - 0.45 * k }; set(.drums, s.drums); set(.plain, roll > 0 ? 0.3 + 0.55 * k : s.plain); if k > 0.86 { set(.bass, 0) } }
         }
-        guard let lead, now > .stand else { return all }
-        // Солист занимает место мелодии, остальные отступают: громче своего состояния соло музыку не делает.
-        for l in [Layer.bass, .band, .pad] where l != lead { all[l.rawValue] *= l == .bass ? 0.85 : 0.5 }
-        for l in [Layer.drums, .plain] where lead != .drums { all[l.rawValue] *= 0.9 }
-        // Две мелодии сразу не звучат: под записанным соло вместо группы подложка.
-        if lead == .solo { set(.band, 0); set(.pad, now == .walk ? 0.2 : 0.5) }
-        if lead == .drums { if s.drums > 0 { if plain { set(.plain, 1.2) } else { set(.drums, 1.3); set(.plain, 0) } } } else { set(lead, lead == .bass ? max(s.lead, s.bass * 1.1) : s.lead) }
         return all
     }
     private var shade: Tone {
-        let s = Self.sounds[state.rawValue]; var t = Tone(bright: s.bright, tops: lead == .drums && state > .walk ? max(1, s.tops) : s.tops, drive: s.drive, echo: lead == .band || lead == .solo ? 1 : 0)
+        let s = Self.sounds[state.rawValue]; var t = Tone(bright: s.bright, tops: s.tops, drive: s.drive, echo: lead == nil ? 0 : 1)
         if glowBars > 0, state > .stand { t.bright = max(t.bright, state == .walk ? 0.75 : 1); t.tops = state == .walk ? 0.7 : state == .jog ? 1.05 : 1.35; if state == .run { t.drive = 0.75 } }
         // К арке фильтр сначала прикрывается, потом раскрывается целиком, шум растёт. На пике он дышит по тактам.
         if let b = build, state > .stand {

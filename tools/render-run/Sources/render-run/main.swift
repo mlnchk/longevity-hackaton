@@ -4,15 +4,15 @@ import Core
 // Прогоняет пробежку через тот же плеер, что стоит в игре, и пишет звук в WAV, а доли и ворота в JSON рядом.
 //   swift run -c release render-run <папка с tracks.json> <сценарий.json> <выход.wav>
 // Сценарий: {"seed": 1, "genre": "garageRock", "seconds": 180, "moves": [{"at": 0, "speed": 0, "cadence": 0, "shake": 0.02, "uneven": 0}],
-//   "arches": [{"at": 30, "genre": "garageRock", "rare": false}]}
+//   "arches": [{"at": 30, "genre": "garageRock", "expected": 30}]}
 // Между отметками `moves` скорость и каденс меняются плавно. `shake` - размах ускорения в g, `uneven` - насколько гуляет длина шага, 0...1.
 // Есть `voice` или `microphone`, список {"from": 5, "to": 9}, - рядом ляжет <выход>-bed.wav: та же музыка, как она звучит под голосом.
 // `buttons`: темп подставляется вместо датчиков, как кнопками на экране бега.
-// У арки `expected` - когда игра её ждёт: до этого нарастание, а в `at` дроп. `turns` - когда бегун свернул, и дропа нет.
+// У арки `expected` - когда игра её ждёт: до этого нарастание, а в `at` дроп. Без него дроп без нарастания. `turns` - когда бегун свернул, и дропа нет.
 // Скорость и шагомер отстают на три секунды, как на телефоне.
 struct Scene: Decodable {
     struct Move: Decodable { let at: Double, speed: Double, cadence: Double, shake: Double, uneven: Double }
-    struct Arch: Decodable { let at: Double, genre: Genre, rare: Bool?, expected: Double?, turns: Double? }
+    struct Arch: Decodable { let at: Double, genre: Genre, expected: Double?, turns: Double? }
     let seed: UInt64, genre: Genre, seconds: Double, moves: [Move], arches: [Arch], voice: [Span]?, microphone: [Span]?, buttons: Bool?
     struct Span: Decodable { let from: Double, to: Double }
     func move(at t: Double) -> Move {
@@ -43,7 +43,7 @@ while Double(frame) < scene.seconds * player.rate {
     if let g = arches.first, let e = g.expected, Int(now * 4) != asked { asked = Int(now * 4); player.approach(now < (g.turns ?? .infinity) && e - now < 40 && m.speed > 0.3 ? max(0, e - now) : nil, genre: g.genre) }
     if let g = arches.first, g.at <= now {
         arches.removeFirst(); passed += 1; let id = passed * 7919 + 13
-        if g.expected == nil { player.arch(id: id, genre: g.genre, rare: g.rare ?? false) } else if g.turns == nil { player.arch(id: id, genre: g.genre) } else { player.approach(nil, genre: nil) }
+        if g.turns == nil { player.arch(id: id, genre: g.genre) } else { player.approach(nil, genre: nil) }
     }
     if Int(now) != noted { noted = Int(now); let x = meter.movement; moves.append(["at": noted, "gait": "\(x.gait)", "energy": x.energy, "cadence": x.cadence, "trend": "\(x.trend)", "steadiness": x.steadiness]) }
     player.render(left: buffer.floatChannelData![0], right: buffer.floatChannelData![1], frames: block); buffer.frameLength = AVAudioFrameCount(block)
