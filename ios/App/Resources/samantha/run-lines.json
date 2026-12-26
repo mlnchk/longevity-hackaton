@@ -252,9 +252,9 @@
   "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
  },
  {
-  "id": "fork-left-rare",
-  "tag": "fork-rare",
-  "text": "Ooh. Left, something rare.",
+  "id": "fork-left-surprise",
+  "tag": "fork",
+  "text": "Ooh. Surprise on the left.",
   "direction": "She just noticed it. Hushed excitement on 'Ooh', then clear direction."
  },
  {
@@ -288,9 +288,9 @@
   "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
  },
  {
-  "id": "fork-right-rare",
-  "tag": "fork-rare",
-  "text": "Ooh. Right, something rare.",
+  "id": "fork-right-surprise",
+  "tag": "fork",
+  "text": "Ooh. Surprise on the right.",
   "direction": "She just noticed it. Hushed excitement on 'Ooh', then clear direction."
  },
  {
@@ -324,9 +324,9 @@
   "direction": "Short road cue on the move: the direction very clear, then the genre as a small temptation. One breath. It may be followed by another cue like it, so keep it even."
  },
  {
-  "id": "fork-straight-rare",
-  "tag": "fork-rare",
-  "text": "Ooh. Straight ahead, something rare.",
+  "id": "fork-straight-surprise",
+  "tag": "fork",
+  "text": "Ooh. Surprise, straight ahead.",
   "direction": "She just noticed it. Hushed excitement on 'Ooh', then clear direction."
  },
  {
@@ -514,5 +514,47 @@
   "tag": "drop",
   "text": "Yes. That one. Keep it going.",
   "direction": "Happy and energetic, never shouting."
+ },
+ {
+  "id": "surprise-200-1",
+  "tag": "arch",
+  "text": "Surprise arch, two hundred meters.",
+  "direction": "Light and curious, clear number. She has no idea either."
+ },
+ {
+  "id": "surprise-200-2",
+  "tag": "arch",
+  "text": "Two hundred meters to the white one. Don't ask me what's in it.",
+  "direction": "Playful shrug on the second sentence."
+ },
+ {
+  "id": "surprise-100-1",
+  "tag": "arch",
+  "text": "Hundred meters. Even I don't know this one.",
+  "direction": "Closer to the mic, honest excitement."
+ },
+ {
+  "id": "surprise-100-2",
+  "tag": "arch",
+  "text": "One hundred meters. Could be anything.",
+  "direction": "Building up, a small smile on 'anything'."
+ },
+ {
+  "id": "reveal-1",
+  "tag": "reveal",
+  "text": "Ha! Did not see that coming.",
+  "direction": "Real surprise, quick laugh."
+ },
+ {
+  "id": "reveal-2",
+  "tag": "reveal",
+  "text": "So that's what was in there.",
+  "direction": "Pleased, nodding, as if a gift was unwrapped."
+ },
+ {
+  "id": "reveal-3",
+  "tag": "reveal",
+  "text": "Okay, good surprise. We're keeping it.",
+  "direction": "Warm, decided."
  }
 ]
