@@ -3,7 +3,7 @@ import simd
 
 public struct Way: Sendable {
     public enum Kind: Sendable { case path, crossing, steps, street, road, tertiary, major }
-    public let id: Int, kind: Kind, nodes: [Int], points: [P2], length: Double
+    public let id: Int, kind: Kind, nodes: [Int], points: [P2], length: Double, name: String?
 }
 
 /// Сеть реальных дорожек вокруг бегуна из OpenStreetMap.
@@ -17,6 +17,7 @@ public struct PathNetwork: Sendable {
     public let buildings: [[P2]]
     public let water: [[P2]]
     let links: [Int: [(way: Int, index: Int)]]
+    let genres: GenreMap
     /// Крупные дороги: только для карты и чтобы не положить на них ноту.
     public let majors: [Way]
     /// Места для редких нот через каждые 20 м, с соседними узлами графа.
@@ -60,12 +61,12 @@ public struct PathNetwork: Sendable {
             case "footway", "path", "pedestrian", "track", "cycleway", "bus_stop": .path
             default: .major
             }
-            ways.append(Way(id: e.id, kind: kind, nodes: nodes, points: pts, length: zip(pts, pts.dropFirst()).reduce(0) { $0 + simd_distance($1.0, $1.1) }))
+            ways.append(Way(id: e.id, kind: kind, nodes: nodes, points: pts, length: zip(pts, pts.dropFirst()).reduce(0) { $0 + simd_distance($1.0, $1.1) }, name: tags["name"]))
         }
         projection = pr; self.trees = trees; self.buildings = buildings; self.water = water
         majors = ways.filter { $0.kind == .major }
         ways = ways.filter { $0.kind != .major }
-        self.ways = ways
+        self.ways = ways; genres = GenreMap(ways, projection: pr)
         // Сначала дорожки: если улица идёт вплотную, ноты достанутся дорожке.
         playable = ways.filter { $0.kind == .path } + ways.filter { $0.kind == .street } + ways.filter { $0.kind == .road }
         var index: [Int: Int] = [:], nodes: [P2] = [], edges: [[(to: Int, d: Double)]] = [], segments: [(a: Int, b: Int)] = []

@@ -25,6 +25,8 @@ import UIKit
     private(set) var speed = 0.0
     private(set) var level = 0
     private(set) var score = 0
+    /// Жанр дорожки под ногами: в нём откроется следующий инструмент.
+    private(set) var genre = Genre.lofi
     private(set) var toast: String?
     /// Секунды пробежки: часы на экране и таймеры редких нот идут и на стоянке.
     private(set) var seconds = 0
@@ -265,8 +267,9 @@ import UIKit
         for _ in 0..<(isDemo ? warp : 1) { tick(dt) }
         if clock - lastUI > 0.1 * Double(warp) {
             lastUI = clock; place = here; score = run?.score ?? 0; speed = track.speed; accuracy = track.accuracy; bySteps = track.bySteps
+            if let g = run?.genre, g != genre { genre = g }
             if seconds != Int(run?.elapsed ?? 0) { seconds = Int(run?.elapsed ?? 0) }
-            let lv = Stage.level(score); if lv != level { level = lv; say(Stage.all[lv].name); UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            let lv = Stage.level(score); if lv != level { level = lv; say("\(Stage.all[lv].name): \(genre.title)"); UINotificationFeedbackGenerator().notificationOccurred(.success) }
         }
     }
     private func tick(_ dt: Double) {
@@ -286,7 +289,7 @@ import UIKit
         for p in run?.move(to: here, dt: dt) ?? [] { collected(p) }
         let sc = run?.score ?? 0
         synth?.update { c in
-            c.level = Stage.level(sc); c.fraction = Stage.fraction(sc); c.lift = Stage.lift(sc); c.rares = Set(run?.sounds ?? [])
+            c.level = Stage.level(sc); c.fraction = Stage.fraction(sc); c.lift = Stage.lift(sc); c.rares = Set(run?.sounds ?? []); c.genres = run?.genres ?? []
             c.bpm = drive.bpm; c.effort = drive.effort
         }
         for r in run?.visibleRares ?? [] where !knownRares.contains(r.id) { knownRares.insert(r.id); say("Рядом редкая нота: \(r.sound.name)") }

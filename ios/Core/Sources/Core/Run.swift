@@ -4,6 +4,8 @@ import simd
 public struct Pickup: Identifiable, Sendable {
     public enum Kind: Sendable, Equatable { case note, record, rare(RareSound) }
     public let id: Int, kind: Kind, position: P2
+    /// Жанр дорожки, на которой лежит нота.
+    public let genre: Genre
     /// Редкая нота очков не даёт: пропустил, значит ничего не потерял в ступенях.
     public var value: Int { switch kind { case .note: 1; case .record: 4; case .rare: 0 } }
 }
@@ -86,6 +88,13 @@ public struct Run: Sendable {
     public private(set) var rares: [Rare] = []
     /// Голоса собранных редких нот.
     public private(set) var sounds: [RareSound] = []
+    /// Дорожки с нотами, раскрашенные по жанрам.
+    public private(set) var lanes: [Lane] = []
+    /// Жанр каждой ступени: тот, на чьей дорожке она открылась. Индекс - уровень ступени.
+    /// Ещё не открытые ступени получают жанр дорожки, на которой бегун сейчас.
+    public var genres: [Genre] { Stage.all.indices.map { $0 < stageGenres.count ? stageGenres[$0] : genre } }
+    public private(set) var genre = Genre.lofi
+    private var stageGenres: [Genre] = [], split: (street: Int?, first: Int)?
     public private(set) var score = 0, notes = 0, records = 0
     public private(set) var distance = 0.0, moving = 0.0, elapsed = 0.0
     public private(set) var trail: [(p: P2, level: Int)] = []
@@ -99,6 +108,8 @@ public struct Run: Sendable {
     public init(network: PathNetwork, seed: UInt64, start: P2, test: Bool = false) {
         self.network = network; self.seed = seed; self.start = start; self.test = test; random = SeededRandom(seed ^ 0xA11CE)
         fromStart = network.reach(from: start); layOut(); scatterRares()
+        if let w = nearestWay(start) { genre = paint(w, start) }
+        stageGenres = [genre]
     }
 
     /// Дорожки догрузились или бегун ушёл в новый район. Счёт, голоса и след остаются.
@@ -111,6 +122,7 @@ public struct Run: Sendable {
 
     private mutating func layOut() {
         playable = network.playable(near: start)
+        chooseSplit(); lanes = playable.flatMap(lanes(of:))
         var taken: [SIMD2<Int>: [(p: P2, way: Int)]] = [:]
         for w in playable {
             var r = SeededRandom(seed ^ UInt64(bitPattern: Int64(w.id)))
@@ -124,13 +136,44 @@ public struct Run: Sendable {
                     let crowded = Self.around(c).contains { taken[$0]?.contains { let d = simd_distance($0.p, p); return d < ($0.way == w.id ? 8 : 10) } ?? false }
                     // Тихая улица упирается в крупную: на самом перекрёстке ноты нет.
                     let traffic = w.kind != .path && network.nearest(p, in: network.majors, within: 10) != nil
-                    if simd_distance(p, start) > 14, !crowded, !traffic { put(Pickup(id: w.id * 1000 + k, kind: big ? .record : .note, position: p)); taken[c, default: []].append((p, w.id)) }
+                    if simd_distance(p, start) > 14, !crowded, !traffic { put(Pickup(id: w.id * 1000 + k, kind: big ? .record : .note, position: p, genre: paint(w, p))); taken[c, default: []].append((p, w.id)) }
                     k += 1; s += 12
                 }
                 s += 8
             }
         }
     }
+    // MARK: жанры
+
+    /// Вдали от дорожек жанр меняется сам, чтобы трек не застрял в одном.
+    private var looseGenre: Genre { Genre.allCases[(Genre.allCases.firstIndex(of: stageGenres.first ?? .lofi)! + Int(distance / (test ? 50 : 250))) % Genre.allCases.count] }
+    private func nearestWay(_ p: P2) -> Way? { network.nearest(p, in: playable, within: 60).flatMap { s in playable.first { $0.id == s.way } } }
+    /// Жанр в точке дорожки. В тестовой раскладке ближайшая улица может быть поделена на отрезки по 45 м.
+    private func isSplit(_ w: Way) -> Bool { split.map { $0.street == nil || $0.street == network.genres.street[w.id] } ?? false }
+    private func paint(_ w: Way, _ p: P2) -> Genre {
+        if isSplit(w), let split, let d = fromStart.distance(to: p), d < 400 { return Genre.allCases[(split.first + Int(d / 45)) % Genre.allCases.count] }
+        return network.genres.byWay[w.id] ?? .lofi
+    }
+    /// Делим ближайшую улицу, только если в двух минутах от старта нет всех трёх жанров. Она коротка - делим и соседние.
+    private mutating func chooseSplit() {
+        split = nil
+        guard test, let home = nearestWay(start) else { return }
+        let ways = Dictionary(uniqueKeysWithValues: playable.map { ($0.id, $0) }), close = network.spots.filter { s in ways[s.way] != nil && (fromStart.distance(to: s) ?? .infinity) < Self.testReach }
+        func enough() -> Bool { var m: [Genre: Int] = [:]; for s in close { m[paint(ways[s.way]!, s.p), default: 0] += 20 }; return Genre.allCases.allSatisfy { m[$0, default: 0] >= 80 } }
+        let first = Genre.allCases.firstIndex(of: network.genres.byWay[home.id] ?? .lofi)!
+        if !enough() { split = (network.genres.street[home.id], first) }
+        if !enough() { split = (nil, first) }
+    }
+    private func lanes(of w: Way) -> [Lane] {
+        guard isSplit(w) else { return [Lane(points: w.points, genre: network.genres.byWay[w.id] ?? .lofi)] }
+        var out: [Lane] = [], line = [w.points[0]], now = paint(w, w.points[0])
+        for s in stride(from: 5.0, to: w.length + 5, by: 5) {
+            let p = Self.point(w.points, at: min(s, w.length)), g = paint(w, p); line.append(p)
+            if g != now { out.append(Lane(points: line, genre: now)); line = [p]; now = g }
+        }
+        return line.count > 1 ? out + [Lane(points: line, genre: now)] : out
+    }
+
     private static func cell(_ p: P2) -> SIMD2<Int> { SIMD2(Int((p.x / 25).rounded(.down)), Int((p.y / 25).rounded(.down))) }
     private static func around(_ c: SIMD2<Int>) -> [SIMD2<Int>] { (-1...1).flatMap { x in (-1...1).map { c &+ SIMD2(x, $0) } } }
     private mutating func put(_ p: Pickup) { pickups[p.id] = p; cells[Self.cell(p.position), default: []].insert(p.id) }
@@ -158,7 +201,7 @@ public struct Run: Sendable {
 
         let close = { (q: P2) in simd_distance_squared(q, p) < Self.reach * Self.reach }
         var got = near(p, radius: Self.reach * 1.5).filter { close($0.position) || loose[$0.id] != nil }.filter { pickups[$0.id] != nil }.sorted { $0.id < $1.id }
-        for g in got { if loose[g.id] == nil { gone.append((g, elapsed)) }; take(g.id); score += g.value * (test ? Self.testGain : 1); if g.kind == .note { notes += 1 } else { records += 1 } }
+        for g in got { if loose[g.id] == nil { gone.append((g, elapsed)) }; take(g.id); score += g.value * (test ? Self.testGain : 1); genre = g.genre; while stageGenres.count <= level { stageGenres.append(g.genre) }; if g.kind == .note { notes += 1 } else { records += 1 } }
         for r in rares where r.expires > elapsed && close(r.position) { got.append(r.pickup); sounds.append(r.sound) }
         rares.removeAll { r in r.expires <= elapsed || got.contains { $0.id == r.id } }
         return got
@@ -189,12 +232,13 @@ public struct Run: Sendable {
             q = road.point + side * 14
         }
         guard !near(q, radius: 6).contains(where: { _ in true }) else { return }
-        looseCount += 1; put(Pickup(id: -looseCount, kind: looseCount % 18 == 0 ? .record : .note, position: q)); loose[-looseCount] = elapsed
+        looseCount += 1; put(Pickup(id: -looseCount, kind: looseCount % 18 == 0 ? .record : .note, position: q, genre: looseGenre)); loose[-looseCount] = elapsed
     }
 
     private mutating func addRare(at p: P2, distance: Double) {
+        let genre = nearestWay(p).map { paint($0, p) } ?? genre
         let sound = RareSound.allCases[spawned % RareSound.allCases.count]
-        rares.append(Rare(pickup: Pickup(id: 1_000_000 + spawned, kind: .rare(sound), position: p), sound: sound, born: elapsed, expires: elapsed + 480 + random.unit() * 240, distance: distance))
+        rares.append(Rare(pickup: Pickup(id: 1_000_000 + spawned, kind: .rare(sound), position: p, genre: genre), sound: sound, born: elapsed, expires: elapsed + 480 + random.unit() * 240, distance: distance))
         spawned += 1
     }
     /// Тестовая раскладка: до трёх редких нот примерно в 50, 95 и 140 м от старта.

@@ -207,3 +207,49 @@ let testPlaces: [String: P2] = ["квартал": P2(0, 0), "на tertiary": P2(
     print("ступень", Stage.title(run.score), "за \(Int(walked)) м, голоса", run.sounds)
     #expect(run.level == Stage.all.count - 1); #expect(run.sounds.count >= 2)
 }
+
+// MARK: жанры
+
+/// Метры дорожек каждого жанра не дальше `reach` от старта.
+func metres(_ run: Run, _ n: PathNetwork, reach: Double) -> [Genre: Int] {
+    let walk = n.reach(from: run.start); var out: [Genre: Int] = [:]
+    for p in run.near(run.start, radius: reach) where (walk.distance(to: p.position) ?? .infinity) < reach { out[p.genre, default: 0] += 12 }
+    return out
+}
+@Test func neighbouringStreetsSoundDifferentAndStayTheSame() throws {
+    let n = try block(), g = n.genres; var same = 0, all = 0, seen: Set<[Int]> = [], total: [Genre: Double] = [:]
+    for a in n.playable { total[g.byWay[a.id]!, default: 0] += a.length; for b in n.playable where g.street[a.id]! < g.street[b.id]! && !Set(a.nodes).isDisjoint(with: b.nodes) && seen.insert([g.street[a.id]!, g.street[b.id]!]).inserted { all += 1; if g.byWay[a.id] == g.byWay[b.id] { same += 1 } } }
+    print("соседних улиц \(all), одинаковых \(same)", total.mapValues { Int($0) })
+    #expect(Double(same) < Double(all) * 0.2); #expect(total.values.min()! > total.values.max()! * 0.3)
+    // Одна улица - один жанр, и он тот же при следующей загрузке.
+    #expect(Dictionary(grouping: n.playable) { g.street[$0.id]! }.values.allSatisfy { Set($0.map { g.byWay[$0.id]! }).count == 1 })
+    #expect(try block().genres.byWay == g.byWay)
+}
+@Test func campusLakesHaveTheirOwnGenres() throws {
+    let n = try park(), run = Run(network: n, seed: 1, start: P2(45, -60))
+    func share(_ g: Genre, _ at: [P2]) -> Double { let near = at.flatMap { run.near($0, radius: 60) }; return Double(near.count { $0.genre == g }) / Double(near.count) }
+    print("Tad", share(.lofi, [P2(-150, -220), P2(-40, -310)]), "Ang", share(.dnb, [P2(284, 150), P2(170, 330), P2(15, 260)]), "между", share(.techno, [P2(45, -60), P2(120, -40)]))
+    #expect(share(.lofi, [P2(-150, -220), P2(-40, -310)]) > 0.9)
+    #expect(share(.dnb, [P2(284, 150), P2(170, 330), P2(15, 260)]) > 0.9)
+    #expect(share(.techno, [P2(45, -60), P2(120, -40)]) > 0.9)
+}
+@Test func instrumentKeepsTheGenreOfTheStreetWhereItOpened() throws {
+    let n = try park(); var me = Runner(n, through: [P2(-38, -320), P2(10, -160), P2(45, -60), P2(120, -40), P2(284, 100), P2(280, 220)]), run = Run(network: n, seed: 1, start: me.position), opened: [Int: Genre] = [0: run.genre]
+    while me.at < me.length - 5 {
+        let was = run.level; me.advance(beginnerPace * step); _ = run.move(to: me.position, dt: step)
+        if run.level > was { opened[run.level] = run.genre }
+        for (l, g) in opened { #expect(run.genres[l] == g) }
+    }
+    print("по пути от Tad Chompoo к Ang Kaew", opened.sorted { $0.key < $1.key }.map { "\(Stage.all[$0.key].name): \($0.value)" })
+    #expect(run.genres.count == Stage.all.count); #expect(Set(opened.values).count == 3)
+}
+@Test(arguments: testPlaces.keys.sorted()) func testLayoutHasAllGenresTwoMinutesAway(place: String) throws {
+    let n = try block(), run = Run(network: n, seed: 1, start: testPlaces[place]!, test: true), m = metres(run, n, reach: 160)
+    print(place, m); #expect(Genre.allCases.allSatisfy { m[$0, default: 0] >= 36 })
+}
+@Test func testLayoutSplitsTheOnlyStreetIntoGenres() throws {
+    let json = #"{"elements":[{"type":"way","id":7,"tags":{"highway":"residential"},"nodes":[1,2],"geometry":[{"lat":18.8054,"lon":98.945},{"lat":18.8054,"lon":98.9524}]}]}"#
+    let n = try PathNetwork(json: Data(json.utf8), origin: GeoPoint(lat: 18.8054, lon: 98.9487)), test = Run(network: n, seed: 1, start: .zero, test: true)
+    #expect(Genre.allCases.allSatisfy { metres(test, n, reach: 150)[$0, default: 0] >= 36 }); #expect(test.lanes.count > 3)
+    #expect(Set(Run(network: n, seed: 1, start: .zero).lanes.map(\.genre)).count == 1, "обычный режим улицу не делит")
+}

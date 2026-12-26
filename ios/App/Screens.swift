@@ -9,6 +9,17 @@ func heat(_ l: Int) -> Color { let t = Double(l) / 10; return Color(hue: t < 0.5
 extension Font { static func wide(_ s: CGFloat, _ w: Font.Weight = .bold) -> Font { .system(size: s, weight: w).width(.expanded) } }
 extension GeoPoint { var cl: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) } }
 
+extension Genre {
+    var title: String { switch self { case .lofi: "лоу-фай"; case .dnb: "драм-н-бейс"; case .techno: "техно" } }
+    var color: Color { Color(uiColor: uiColor) }
+    var uiColor: UIColor {
+        switch self {
+        case .lofi: UIColor(red: 0, green: 0.62, blue: 0.45, alpha: 1)
+        case .dnb: UIColor(red: 1, green: 0.4, blue: 0, alpha: 1)
+        case .techno: UIColor(red: 0.93, green: 0.05, blue: 0.5, alpha: 1)
+        }
+    }
+}
 let rareTint = Color(red: 0.56, green: 0.2, blue: 0.95)
 func countdown(_ s: Double) -> String { let t = max(0, Int(s)); return String(format: "%d:%02d", t / 60, t % 60) }
 
@@ -31,6 +42,9 @@ struct RunMap: View {
         Map(position: $camera, interactionModes: mode == .mini || mode == .follow ? [] : .all) {
             let net = m.network; let _ = m.seconds; if let run = m.run {
                 if mode != .trail {
+                    ForEach(Array(run.lanes.filter { l in l.points.contains { simd_distance($0, m.place) < 400 } }.enumerated()), id: \.offset) { _, l in
+                        MapPolyline(coordinates: l.points.map { net.projection.geo($0).cl }).stroke(l.genre.color.opacity(0.8), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                    }
                     ForEach(run.near(m.place, radius: mode == .overview ? 420 : mode == .mini ? 90 : 230)) { p in
                         MapCircle(center: net.projection.geo(p.position).cl, radius: (p.kind == .note ? 3 : 5) * (mode == .overview ? 1.5 : 1))
                             .foregroundStyle(p.kind == .note ? sun : hot).stroke(.black.opacity(0.5), lineWidth: 1)
@@ -126,6 +140,7 @@ struct RunView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(Stage.title(m.score)).font(.wide(27, .heavy)).contentTransition(.numericText())
                         Text(next).font(.system(size: 16, weight: .medium))
+                        Text("Дорожка: \(m.genre.title)").font(.system(size: 15, weight: .bold)).padding(.horizontal, 10).padding(.vertical, 5).background(m.genre.color, in: .capsule)
                     }
                     Spacer()
                     Button { withAnimation(.easeInOut(duration: 0.25)) { m.toggleCamera() } } label: {

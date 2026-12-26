@@ -102,7 +102,7 @@ struct WorldView: UIViewRepresentable {
         let ids = Set(near.map(\.id))
         for (id, e) in shown where !ids.contains(id) { e.removeFromParent(); shown[id] = nil }
         for p in near {
-            let e = shown[p.id] ?? { let n = Props.pickup(p.kind); root.addChild(n); shown[p.id] = n; return n }()
+            let e = shown[p.id] ?? { let n = Props.pickup(p.kind, p.genre); root.addChild(n); shown[p.id] = n; return n }()
             let a = model.aligner.toAR(p.position), pos = SIMD3<Float>(Float(a.x), ground, Float(-a.y)), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z))
             e.position = pos
             let phase = Float(time) + Float(p.id), body = e.children[0]
@@ -148,9 +148,9 @@ struct WorldView: UIViewRepresentable {
     }()
     private static func plain(_ c: UIColor, _ a: Float = 1) -> any RealityKit.Material { var m = UnlitMaterial(color: c); if a < 1 { m.blending = .transparent(opacity: .init(floatLiteral: a)) }; return m }
 
-    static func pickup(_ k: Pickup.Kind) -> Entity {
+    static func pickup(_ k: Pickup.Kind, _ genre: Genre) -> Entity {
         var rare = false; if case .rare = k { rare = true }
-        let e = Entity(), body = Entity(), tint = rare ? UIColor(red: 0.56, green: 0.2, blue: 0.95, alpha: 1) : k == .note ? UIColor(red: 1, green: 0.78, blue: 0.15, alpha: 1) : UIColor(red: 1, green: 0.3, blue: 0.2, alpha: 1)
+        let e = Entity(), body = Entity(), tint = rare ? UIColor(red: 0.56, green: 0.2, blue: 0.95, alpha: 1) : genre.uiColor
         if k == .note { let n = ModelEntity(mesh: noteMesh, materials: [gold]); n.position = [-0.08, -0.3, 0]; body.addChild(n) }
         else if rare {
             var g = PhysicallyBasedMaterial(); g.baseColor = .init(tint: tint); g.metallic = 0.4; g.roughness = 0.12; g.clearcoat = .init(floatLiteral: 1); g.emissiveColor = .init(color: tint); g.emissiveIntensity = 0.9
