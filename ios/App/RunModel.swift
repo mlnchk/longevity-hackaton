@@ -1,3 +1,4 @@
+import AVFoundation
 import Core
 import CoreLocation
 import CoreMotion
@@ -8,149 +9,228 @@ import UIKit
 /// Состояние приложения: где бегун, какие ноты рядом, что звучит.
 @MainActor @Observable final class RunModel: NSObject {
     enum Phase { case home, running, done }
-    enum Loading: Equatable { case idle, loading, ready, failed(String) }
+    /// Что происходит с местом и дорожками. Бежать можно в любом состоянии.
+    enum Status: Equatable { case locating, imprecise, denied, loading, ready, noPaths, offline }
 
     private(set) var phase = Phase.home
-    private(set) var loading = Loading.idle
-    private(set) var network: PathNetwork?
+    private(set) var status = Status.locating
+    private(set) var network = PathNetwork.empty(origin: RunModel.campus)
     /// Меняется каждый кадр, поэтому экраны перерисовываются по `place`, а не по нему.
     @ObservationIgnored private(set) var run: Run?
     private(set) var isDemo = false
-    /// Позиция на карте и направление взгляда, обновляются 10 раз в секунду для интерфейса.
+    /// Позиция на карте, обновляется 10 раз в секунду для интерфейса.
     private(set) var place = P2.zero
-    @ObservationIgnored private(set) var look = 0.0
+    /// Направление взгляда или бега.
+    @ObservationIgnored private(set) var look = Double.pi / 2
     private(set) var speed = 0.0
-    private(set) var cadence = 0.0
     private(set) var level = 0
     private(set) var score = 0
     private(set) var toast: String?
-    var showMap = false
+    /// Ошибка GPS в метрах, `nil`, пока точек нет.
+    private(set) var accuracy: Double?
+    private(set) var bySteps = false
+    /// Камера с AR вместо карты.
+    private(set) var camera = false
     /// Скорость симуляции, км/ч.
-    var demoSpeed = 10.0
+    var demoSpeed = 8.0
     private(set) var playingBack = false
 
     // Горячие данные кадра, интерфейс за ними не следит.
     @ObservationIgnored var aligner = Aligner()
     @ObservationIgnored private(set) var here = P2.zero
-    @ObservationIgnored var demo: Demo?
+    @ObservationIgnored private(set) var demo: Demo?
     @ObservationIgnored var onCollect: ((Pickup) -> Void)?
+    @ObservationIgnored var arPosition: P2?
     @ObservationIgnored private var synth: Synth?
     @ObservationIgnored private let audio = AudioOutput()
     @ObservationIgnored private let location = CLLocationManager()
     @ObservationIgnored private let pedometer = CMPedometer()
+    @ObservationIgnored private var track = GroundTrack(at: .zero)
+    @ObservationIgnored private var drive = Drive()
+    @ObservationIgnored private var clock = 0.0
     @ObservationIgnored private var lastStep = 0.0
     @ObservationIgnored private var lastUI = 0.0
-    @ObservationIgnored private var lastAR = 0.0
+    @ObservationIgnored private var lastAR = -10.0
     @ObservationIgnored private var lastPing = 0.0
     @ObservationIgnored private var caught = 0
-    @ObservationIgnored private var drive = Drive()
-    @ObservationIgnored private var gps: P2?
-    @ObservationIgnored private var gpsCourse: Double?
-    @ObservationIgnored private var lastPlace: (p: P2, t: Double)?
-    @ObservationIgnored private var stepsAt = 0.0
+    @ObservationIgnored private var steps = (cadence: 0.0, at: -100.0)
+    @ObservationIgnored private var knownRares: Set<Int> = []
+    @ObservationIgnored private var warp = 1
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
-    private var userOrigin: GeoPoint?
+    // Где мы и что загружено.
+    @ObservationIgnored private var located = false
+    @ObservationIgnored private var bootAt = Date.now
+    @ObservationIgnored private var loaded: (center: P2, radius: Double)?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var seed = RunModel.today
+    #if DEBUG
+    @ObservationIgnored private var forcedOffline = UserDefaults.standard.bool(forKey: "offline")
+    #else
+    @ObservationIgnored private let forcedOffline = false
+    #endif
 
     /// Вшитый участок: озёра Ang Kaew и Tad Chompoo, кампус Chiang Mai University.
-    static let sample = GeoPoint(lat: 18.8054, lon: 98.9487)
+    static let campus = GeoPoint(lat: 18.8054, lon: 98.9487)
+    /// Раскладка меняется каждый день: на том же маршруте ноты лежат иначе.
+    private static var today: UInt64 { UInt64(Date.now.timeIntervalSince1970 / 86400) }
 
     func boot() {
-        guard loading == .idle else { return }
+        guard run == nil else { return }
         location.delegate = self
         location.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         location.activityType = .fitness
+        rebuild(at: .zero); bootAt = .now
         #if DEBUG
-        // Для проверки из терминала: simctl launch ... -demo YES -kmh 16 -map YES -finish 20
+        // Для проверки из терминала: simctl launch ... -demo YES -kmh 16 -camera YES -warp 10 -finish 20
         let d = UserDefaults.standard
         if d.bool(forKey: "demo") {
-            startDemo(); showMap = d.bool(forKey: "map")
+            startDemo(); warp = max(1, d.integer(forKey: "warp"))
+            if d.bool(forKey: "camera") { toggleCamera() }
             if d.integer(forKey: "kmh") > 0 { demoSpeed = Double(d.integer(forKey: "kmh")) }
             let end = d.integer(forKey: "finish"); if end > 0 { Task { try? await Task.sleep(for: .seconds(end)); finish() } }
             return
         }
+        if d.bool(forKey: "run") { Task { try? await Task.sleep(for: .seconds(3)); start() } }
         #endif
-        if [.denied, .restricted].contains(location.authorizationStatus) { loadSample() }
-        else { loading = .loading; location.requestWhenInUseAuthorization(); location.startUpdatingLocation() }
+        findPlace()
     }
 
-    // MARK: дорожки
+    // MARK: место и дорожки
 
-    private func loadSample() {
-        guard let url = Bundle.main.url(forResource: "cmu", withExtension: "json"), let data = try? Data(contentsOf: url) else { return }
-        network = try? PathNetwork(json: data, origin: Self.sample)
-        run = network.map { Run(network: $0, seed: 1, start: .zero) }; place = .zero
+    private func findPlace() {
+        location.requestWhenInUseAuthorization(); location.startUpdatingLocation()
+        if CLLocationManager.headingAvailable() { location.startUpdatingHeading() }
+        checkAuthorization()
     }
-    private func loadPaths(at g: GeoPoint) async {
+    private func checkAuthorization() {
+        switch location.authorizationStatus {
+        case .denied, .restricted: status = .denied
+        case .notDetermined: break
+        default:
+            if location.accuracyAuthorization == .reducedAccuracy {
+                if status == .locating { status = .imprecise; location.requestTemporaryFullAccuracyAuthorization(withPurposeKey: "Run") }
+            } else if status == .imprecise || status == .denied { status = .locating; bootAt = .now }
+            location.startUpdatingLocation()
+        }
+    }
+    func retry() {
+        if [.denied, .imprecise].contains(status) { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
+        else { loaded = nil; loadTask?.cancel(); loadTask = nil; loadIfNeeded() }
+    }
+    private func rebuild(at p: P2) { run = Run(network: network, seed: seed, start: p); here = p; place = p; track = GroundTrack(at: p) }
+
+    private func located(at g: GeoPoint, accuracy a: Double) {
+        accuracy = a
+        // Километровую точку даёт выключенная «Точная геопозиция»: дорожки по ней не найти.
+        guard a < 1000 else { return }
+        if !located {
+            // Первые 5 секунд ждём точку получше, потом берём что есть.
+            guard a < 100 || Date.now.timeIntervalSince(bootAt) > 5 else { return }
+            located = true
+            // Карта становится на место так, чтобы уже пройденное осталось под бегуном.
+            network = .empty(origin: Projection(origin: g).geo(-here))
+            if phase == .running { run?.adopt(network) } else { rebuild(at: here) }
+        }
+        if phase == .home {
+            let p = network.projection.meters(g); here = p; place = p
+            if let s = run?.start, simd_distance(s, p) > 40 { rebuild(at: p) }
+        }
+        loadIfNeeded()
+    }
+    private func loadIfNeeded() {
+        guard located, loadTask == nil else { return }
+        if let l = loaded, simd_distance(l.center, here) < l.radius - 350 { return }
+        let c = here, origin = network.projection.origin, geo = network.projection.geo(c)
+        if network.playable.isEmpty { status = .loading }
+        loadTask = Task { await load(around: geo, center: c, origin: origin) }
+    }
+    /// Сначала ближние дорожки, потом дальние. При ошибке пробуем снова, а бег в это время идёт в свободном режиме.
+    private func load(around g: GeoPoint, center: P2, origin: GeoPoint) async {
+        defer { if !Task.isCancelled { loadTask = nil } }
+        // Кампус вшит в приложение и работает без интернета.
+        if simd_length(Projection(origin: Self.campus).meters(g)) < 700, let url = Bundle.main.url(forResource: "cmu", withExtension: "json"), let d = try? Data(contentsOf: url) {
+            if await show(d, origin) { loaded = (Projection(origin: origin).meters(Self.campus), 1100); return }
+        }
         // Округляем примерно до 100 м: точное место серверу не нужно, а повторный запуск берёт кеш.
         let o = GeoPoint(lat: (g.lat * 1000).rounded() / 1000, lon: (g.lon * 1000).rounded() / 1000)
-        let file = URL.cachesDirectory.appending(path: "paths_\(o.lat)_\(o.lon).json")
-        loading = .loading
-        do {
-            let data: Data
-            if let cached = try? Data(contentsOf: file) { data = cached } else { data = try await Self.download(o); try? data.write(to: file) }
-            try await show(data, origin: o, at: g)
-        } catch {
-            // На кампусе работаем и без интернета: дорожки уже внутри приложения.
-            let km = simd_length(Projection(origin: Self.sample).meters(g)) / 1000
-            if km < 0.7, let url = Bundle.main.url(forResource: "cmu", withExtension: "json"), let data = try? Data(contentsOf: url), (try? await show(data, origin: Self.sample, at: g)) != nil { return }
-            loading = .failed("Не удалось загрузить дорожки. Проверь интернет.")
+        func file(_ r: Int) -> URL { URL.cachesDirectory.appending(path: "ways2_\(o.lat)_\(o.lon)_\(r).json") }
+        while !Task.isCancelled {
+            var done = 0
+            for r in [350, 900] {
+                if r == 350, FileManager.default.fileExists(atPath: file(900).path) { continue }
+                guard let d = await fetch(o, r, cache: file(r)), !Task.isCancelled, await show(d, origin) else { break }
+                done = r
+            }
+            if done == 900 { loaded = (center, 900); return }
+            if done == 0, network.playable.isEmpty { status = .offline }
+            try? await Task.sleep(for: .seconds(15))
         }
     }
-    private func show(_ data: Data, origin o: GeoPoint, at g: GeoPoint) async throws {
-        let net = try await Task.detached { try PathNetwork(json: data, origin: o) }.value
-        guard !net.playable.isEmpty else { loading = .failed("Рядом нет размеченных дорожек."); return }
-        network = net; place = net.projection.meters(g); here = place
-        run = Run(network: net, seed: Self.today, start: place); loading = .ready
-    }
-    private static func download(_ o: GeoPoint) async throws -> Data {
-        var last: Error = URLError(.badServerResponse)
-        for host in ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"] {
-            var rq = URLRequest(url: URL(string: host)!, timeoutInterval: 25)
+    private func fetch(_ o: GeoPoint, _ radius: Int, cache: URL) async -> Data? {
+        if let d = try? Data(contentsOf: cache) { return d }
+        if forcedOffline { return nil }
+        let d = try? await PathLoader.load(around: o, radius: radius) { server, query in
+            var rq = URLRequest(url: server, timeoutInterval: 14)
             rq.httpMethod = "POST"; rq.setValue("trek-prototype/0.1", forHTTPHeaderField: "User-Agent")
             var form = CharacterSet.alphanumerics; form.insert(charactersIn: "-._")
-            rq.httpBody = Data(("data=" + PathNetwork.query(around: o).addingPercentEncoding(withAllowedCharacters: form)!).utf8)
-            do { let (d, r) = try await URLSession.shared.data(for: rq); if (r as? HTTPURLResponse)?.statusCode == 200 { return d } } catch { last = error }
+            rq.httpBody = Data(("data=" + query.addingPercentEncoding(withAllowedCharacters: form)!).utf8)
+            let (d, r) = try await URLSession.shared.data(for: rq)
+            guard (r as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            return d
         }
-        throw last
+        if let d { try? d.write(to: cache) }
+        return d
     }
-    func retry() { if let g = userOrigin { Task { await loadPaths(at: g) } } else { loading = .loading; location.startUpdatingLocation() } }
-    /// Раскладка меняется каждый день: на том же маршруте ноты лежат иначе.
-    private static var today: UInt64 { UInt64(Date.now.timeIntervalSince1970 / 86400) }
+    private func show(_ data: Data, _ origin: GeoPoint) async -> Bool {
+        guard let net = try? await Task.detached(operation: { try PathNetwork(json: data, origin: origin) }).value, !Task.isCancelled else { return false }
+        // Новый участок пуст, а старый ещё под ногами: оставляем старый.
+        guard !net.playable.isEmpty || network.playable.isEmpty else { return true }
+        network = net; status = net.playable.isEmpty ? .noPaths : .ready
+        if phase == .running { run?.adopt(net) } else { rebuild(at: here) }
+        return true
+    }
 
     // MARK: пробежка
 
-    func startReal() {
-        guard let net = network, loading == .ready else { return }
-        isDemo = false; begin(net, start: here, seed: Self.today)
-        location.allowsBackgroundLocationUpdates = true; location.pausesLocationUpdatesAutomatically = false; location.startUpdatingLocation()
+    func start() {
+        isDemo = false; begin()
+        if location.authorizationStatus == .authorizedWhenInUse || location.authorizationStatus == .authorizedAlways {
+            // Нужно, чтобы игра шла с заблокированным экраном.
+            location.allowsBackgroundLocationUpdates = true; location.showsBackgroundLocationIndicator = true
+            location.pausesLocationUpdatesAutomatically = false; location.startUpdatingLocation()
+        }
         if CMPedometer.isCadenceAvailable() {
             pedometer.startUpdates(from: .now) { [weak self] d, _ in
                 let c = d?.currentCadence?.doubleValue
-                Task { @MainActor in if let self, let c { self.cadence = c * 60; self.stepsAt = CACurrentMediaTime() } }
+                Task { @MainActor in if let self, let c { self.steps = (c * 60, self.clock) } }
             }
         }
     }
     func startDemo() {
-        loadSample()
-        guard let net = network, let d = Demo(network: net) else { return }
-        location.stopUpdatingLocation()
-        demo = d; isDemo = true; begin(net, start: d.bot.position, seed: UInt64.random(in: 0...9999))
+        loadTask?.cancel(); loadTask = nil; location.stopUpdatingLocation()
+        guard let url = Bundle.main.url(forResource: "cmu", withExtension: "json"), let data = try? Data(contentsOf: url),
+              let net = try? PathNetwork(json: data, origin: Self.campus), let d = Demo(network: net) else { return }
+        network = net; status = .ready; demo = d; isDemo = true; rebuild(at: d.position); begin()
     }
-    private func begin(_ net: PathNetwork, start: P2, seed: UInt64) {
-        run = Run(network: net, seed: seed, start: start)
-        aligner = Aligner(); here = start; place = start; level = 0; score = 0; caught = 0; speed = 0; cadence = 0; lastPlace = nil; lastAR = 0; drive = Drive(); showMap = false; playingBack = false
+    private func begin() {
+        aligner = Aligner(); drive = Drive(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; lastPing = 0
+        level = 0; score = 0; caught = 0; speed = 0; knownRares = []; camera = false; playingBack = false; warp = 1
         let s = Synth(sampleRate: audio.sampleRate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970)); synth = s; audio.play(s)
         phase = .running; UIApplication.shared.isIdleTimerDisabled = true; lastStep = CACurrentMediaTime()
-        timer = Timer.scheduledTimer(withTimeInterval: 1 / 15, repeats: true) { [weak self] _ in
-            // Пока экран рисуется, шаги идут от кадров. Таймер нужен, когда телефон в кармане.
-            MainActor.assumeIsolated { guard let self, CACurrentMediaTime() - self.lastStep > 0.1 else { return }; self.step() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // С камерой шаги идут от её кадров. Без неё и с погасшим экраном - от таймера.
+                let idle = CACurrentMediaTime() - self.lastStep
+                if idle > (self.camera ? 0.1 : UIApplication.shared.applicationState == .active ? 0.01 : 0.06) { self.step() }
+            }
         }
-        say("Беги к ближайшей ноте")
+        say(network.playable.isEmpty ? "Беги, ноты появятся впереди" : "Беги к ближайшей ноте")
     }
     func finish() {
         timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
-        demo = nil; onCollect = nil; audio.stop(); toast = nil; phase = .done; UIApplication.shared.isIdleTimerDisabled = false
+        demo = nil; onCollect = nil; audio.stop(); toast = nil; camera = false; phase = .done; UIApplication.shared.isIdleTimerDisabled = false
     }
     func togglePlayback() {
         guard let s = synth else { return }
@@ -158,12 +238,19 @@ import UIKit
         if playingBack { s.update { $0.effort = 1; $0.bpm = max(150, $0.bpm) }; audio.play(s) } else { audio.stop() }
     }
     func home() {
-        audio.stop(); synth = nil; playingBack = false; phase = .home; loading = .idle; run = nil; network = nil; userOrigin = nil; isDemo = false; boot()
+        audio.stop(); synth = nil; playingBack = false; phase = .home; toast = nil
+        if isDemo { isDemo = false; located = false; loaded = nil; loadTask?.cancel(); loadTask = nil; network = .empty(origin: Self.campus); status = .locating; here = .zero }
+        rebuild(at: here); bootAt = .now; findPlace()
+    }
+    func toggleCamera() {
+        if camera { camera = false; return }
+        if !isDemo, [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)) { say("Камера выключена в Настройках"); return }
+        aligner = Aligner(); arPosition = nil; lastAR = -10; camera = true
     }
 
     /// Поза камеры из ARKit (или симуляции) в метрах мира AR.
     func arMoved(to p: P2, heading: Double, tracking: Bool, dt: Double) {
-        if tracking { aligner.moved(to: p, dt: dt); lastAR = CACurrentMediaTime() }
+        if tracking { aligner.moved(to: p, dt: dt); arPosition = p; lastAR = clock }
         look = heading + aligner.angle
     }
 
@@ -171,105 +258,103 @@ import UIKit
     func step() {
         let now = CACurrentMediaTime(), dt = min(0.5, now - lastStep); lastStep = now
         guard phase == .running, dt > 0 else { return }
-        let arFresh = now - lastAR < 0.6
-        if arFresh, aligner.ready, let ar = arPosition { here = aligner.toMap(ar) }
-        else if let g = gps { here += (g - here) * min(1, dt * 1.5); if let c = gpsCourse, !arFresh { look = c } }
+        for _ in 0..<(isDemo ? warp : 1) { tick(dt) }
+        if clock - lastUI > 0.1 * Double(warp) {
+            lastUI = clock; place = here; score = run?.score ?? 0; speed = track.speed; accuracy = track.accuracy; bySteps = track.bySteps
+            let lv = Stage.level(score); if lv != level { level = lv; say(Stage.all[lv].name); UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        }
+    }
+    private func tick(_ dt: Double) {
+        clock += dt
+        if var d = demo {
+            if let g = d.advance(dt: dt, kmh: demoSpeed) { gpsFix(g.gps, accuracy: 5, speed: d.speed, course: g.course) }
+            demo = d
+        }
+        let cadence = clock - steps.at < 5 ? steps.cadence : 0
+        track.advance(dt, cadence: cadence)
+        if camera, clock - lastAR < 0.6, aligner.ready, let ar = arPosition { here = aligner.toMap(ar) }
+        else { here = track.position; if let c = track.course, track.speed > 0.7, clock - lastAR > 0.6 { look = c } }
 
-        if let l = lastPlace, now - l.t > 0.5 {
-            let v = simd_distance(here, l.p) / (now - l.t); speed += (min(8, v) - speed) * 0.45; lastPlace = (here, now)
-        } else if lastPlace == nil { lastPlace = (here, now) }
+        let v = track.speed
         // Нет данных о шагах - оцениваем каденс по скорости.
-        if isDemo || now - stepsAt > 4 { cadence = speed < 0.5 ? 0 : min(186, max(90, 60 + speed * 38)) }
-
+        drive.update(speed: v, cadence: cadence > 0 ? cadence : v < 0.5 ? 0 : min(186, max(90, 60 + v * 46)), dt: dt)
         for p in run?.move(to: here, dt: dt) ?? [] { collected(p) }
-        let sc = run?.score ?? 0, lv = Stage.level(sc)
-        drive.update(speed: speed, cadence: cadence, dt: dt)
+        let sc = run?.score ?? 0
         synth?.update { c in
-            c.level = lv; c.fraction = Stage.fraction(sc); c.lift = Stage.lift(sc); c.rares = Set(run?.sounds ?? [])
+            c.level = Stage.level(sc); c.fraction = Stage.fraction(sc); c.lift = Stage.lift(sc); c.rares = Set(run?.sounds ?? [])
             c.bpm = drive.bpm; c.effort = drive.effort
         }
-        if now - lastUI > 0.1 {
-            lastUI = now; place = here; score = sc
-            if lv != level { level = lv; say(Stage.all[lv].name); UINotificationFeedbackGenerator().notificationOccurred(.success) }
-        }
-        if now - lastPing > 1.6, speed > 0.4, let t = nearest() { lastPing = now; synth?.ping(pan: pan(to: t.position), near: max(0, 1 - simd_distance(t.position, here) / 60)) }
+        for r in run?.visibleRares ?? [] where !knownRares.contains(r.id) { knownRares.insert(r.id); say("Рядом редкая нота: \(r.sound.name)") }
+        if clock - lastPing > 1.6, v > 0.4, let t = nearest() { lastPing = clock; synth?.ping(pan: pan(to: t.position), near: max(0, 1 - simd_distance(t.position, here) / 60)) }
     }
-    @ObservationIgnored var arPosition: P2?
     /// Фаза доли 0...1 для анимации.
     func beat() -> Double { phase == .running || playingBack ? synth?.beat.phase ?? 1 : 1 }
     private func collected(_ p: Pickup) {
         if case .rare(let s) = p.kind { synth?.collect(rare: s); say("Редкая нота: \(s.name)") }
         else { synth?.collect(index: caught, pan: pan(to: p.position), record: p.kind == .record); caught += 1 }
-        UIImpactFeedbackGenerator(style: p.kind == .record ? .heavy : .light).impactOccurred(); onCollect?(p)
+        UIImpactFeedbackGenerator(style: p.kind == .note ? .light : .heavy).impactOccurred(); onCollect?(p)
         if p.kind == .record { say("Пластинка: +\(p.value)") }
     }
     /// Угол до точки относительно взгляда, вправо положительный.
     func bearing(to p: P2) -> Double { let d = p - here; return angleDiff(look, atan2(d.y, d.x)) }
     private func pan(to p: P2) -> Double { max(-0.9, min(0.9, sin(bearing(to: p)) * 1.2)) }
     /// Ближайшая нота, с предпочтением тех, что впереди.
-    func nearest() -> Pickup? {
-        run?.near(here, radius: 120).min { a, b in cost(a) < cost(b) }
-    }
+    func nearest() -> Pickup? { run?.near(here, radius: 120).min { a, b in cost(a) < cost(b) } }
     private func cost(_ p: Pickup) -> Double { simd_distance(p.position, here) * (1.4 - 0.6 * cos(bearing(to: p.position))) }
     private func say(_ t: String) {
         toast = t; toastTask?.cancel()
-        toastTask = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { toast = nil } }
+        toastTask = Task { try? await Task.sleep(for: .seconds(2.5)); if !Task.isCancelled { toast = nil } }
     }
 
     /// Точка GPS в метрах карты.
-    func gpsFix(_ p: P2, accuracy: Double, course: Double?) {
-        let s = network?.snap(p, course: course, within: 12); gps = s?.point ?? p; gpsCourse = course
-        if CACurrentMediaTime() - lastAR < 0.6 { aligner.fix(p, accuracy: accuracy, course: course, network: network) }
+    private func gpsFix(_ p: P2, accuracy a: Double, speed v: Double?, course: Double?) {
+        track.fix(p, accuracy: a, speed: v, course: course, network: network)
+        if camera, clock - lastAR < 0.6 { aligner.fix(p, accuracy: a, course: course, network: network) }
     }
 }
 
 extension RunModel: CLLocationManagerDelegate {
     nonisolated func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
-        MainActor.assumeIsolated {
-            guard phase == .home else { return }
-            switch m.authorizationStatus {
-            case .denied, .restricted: loadSample(); loading = .failed("Нет доступа к геопозиции. Включить можно в Настройках.")
-            case .notDetermined: break
-            default: m.startUpdatingLocation()
-            }
-        }
+        MainActor.assumeIsolated { if !isDemo { checkAuthorization() } }
     }
     nonisolated func locationManager(_ m: CLLocationManager, didUpdateLocations ls: [CLLocation]) {
         MainActor.assumeIsolated {
-            guard !isDemo || phase == .home, let l = ls.last, l.horizontalAccuracy > 0 else { return }
-            let g = GeoPoint(lat: l.coordinate.latitude, lon: l.coordinate.longitude)
-            // Дорожки грузим один раз на первой точной точке, дальше только двигаем метку.
-            if phase == .home, network == nil, userOrigin == nil, l.horizontalAccuracy < 100 {
-                userOrigin = g; isDemo = false; Task { await loadPaths(at: g) }; return
-            }
-            guard let net = network, loading == .ready else { return }
-            let p = net.projection.meters(g)
-            if phase == .running { gpsFix(p, accuracy: l.horizontalAccuracy, course: l.course >= 0 && l.speed > 1 ? (90 - l.course) * .pi / 180 : nil) } else { here = p; place = p }
+            guard !isDemo, phase != .done, let l = ls.last, l.horizontalAccuracy > 0 else { return }
+            let g = GeoPoint(lat: l.coordinate.latitude, lon: l.coordinate.longitude), a = l.horizontalAccuracy
+            located(at: g, accuracy: a)
+            guard phase == .running, located else { return }
+            gpsFix(network.projection.meters(g), accuracy: a, speed: l.speed >= 0 ? l.speed : nil, course: l.course >= 0 && l.speed > 1 ? (90 - l.course) * .pi / 180 : nil)
         }
     }
-    nonisolated func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {
-        MainActor.assumeIsolated { if phase == .home, network == nil, (e as? CLError)?.code != .locationUnknown { loadSample(); loading = .failed("Геопозиция недоступна.") } }
+    nonisolated func locationManager(_ m: CLLocationManager, didUpdateHeading h: CLHeading) {
+        MainActor.assumeIsolated {
+            guard h.headingAccuracy >= 0, !isDemo else { return }
+            let a = (90 - (h.trueHeading >= 0 ? h.trueHeading : h.magneticHeading)) * .pi / 180
+            track.facing = a; if !camera, track.speed < 0.7 { look = a }
+        }
     }
+    nonisolated func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}
 }
 
 /// Симуляция: бегун на реальных дорожках, но датчики врут так же, как на улице.
 /// GPS гуляет на несколько метров, компас повёрнут на 10 градусов. Выравнивание работает по-настоящему.
 struct Demo {
-    var bot: PathBot
+    private var bot: PathBot
+    var position: P2 { bot.position }
     let twist = 10.0 * .pi / 180
     private(set) var ar = P2.zero
     private(set) var heading: Double
     private(set) var bob = 0.0
     private var bias = P2(2.5, -2)
     private var clock = 0.0
-    private var v = 0.0
+    private(set) var speed = 0.0
     private var r = SeededRandom(4)
     private var started: P2
-    init?(network: PathNetwork) { guard let b = PathBot(network: network, near: P2(51, 327)) else { return nil }; bot = b; heading = b.course; started = b.position }
+    init?(network: PathNetwork) { guard let b = PathBot(network: network, near: P2(284, 100)) else { return nil }; bot = b; heading = b.course; started = b.position }
     /// Мир AR -> настоящая карта.
     var truth: (angle: Double, shift: P2) { (twist, started) }
     mutating func advance(dt: Double, kmh: Double) -> (gps: P2, course: Double)? {
-        v += (kmh / 3.6 - v) * min(1, dt * 2); bot.advance(v * dt); bob += v * dt
+        speed += (kmh / 3.6 - speed) * min(1, dt * 2); bot.advance(speed * dt); bob += speed * dt
         heading += angleDiff(bot.course, heading) * min(1, dt * 2.2)
         let d = bot.position - started; ar = P2(d.x * cos(-twist) - d.y * sin(-twist), d.x * sin(-twist) + d.y * cos(-twist))
         clock += dt; guard clock > 1 else { return nil }; clock = 0

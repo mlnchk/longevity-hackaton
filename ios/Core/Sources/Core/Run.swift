@@ -32,13 +32,13 @@ public let beginnerPace = 1000.0 / 480
 public struct Stage: Sendable {
     public let name: String, need: Int
     public static let all: [Stage] = [
-        .init(name: "Воздух", need: 0), .init(name: "Пульс", need: 3), .init(name: "Щелчки", need: 11),
-        .init(name: "Бас", need: 22), .init(name: "Хлопки", need: 34), .init(name: "Аккорды", need: 47),
-        .init(name: "Прямая бочка", need: 62), .init(name: "Арпеджио", need: 78), .init(name: "Рейв-бас", need: 96),
-        .init(name: "Мелодия", need: 117), .init(name: "Полный газ", need: 140),
+        .init(name: "Воздух", need: 0), .init(name: "Пульс", need: 3), .init(name: "Щелчки", need: 14),
+        .init(name: "Бас", need: 29), .init(name: "Хлопки", need: 46), .init(name: "Аккорды", need: 65),
+        .init(name: "Прямая бочка", need: 86), .init(name: "Арпеджио", need: 108), .init(name: "Рейв-бас", need: 132),
+        .init(name: "Мелодия", need: 159), .init(name: "Полный газ", need: 188),
     ]
     /// После «Полного газа» трек поднимается ещё три раза. Третий подъём - финал.
-    public static let lift = 16, lifts = 3
+    public static let lift = 18, lifts = 3
     public static func level(_ score: Int) -> Int { all.lastIndex { score >= $0.need } ?? 0 }
     public static func lift(_ score: Int) -> Int { min(lifts, max(0, score - all.last!.need) / lift) }
     /// Имя того, что звучит сейчас.
@@ -64,7 +64,7 @@ public struct Stage: Sendable {
 /// Одна пробежка: ноты на дорожках, сбор, счёт.
 public struct Run: Sendable {
     /// Радиус сбора. Обогнуть коляску или пробежать по краю дорожки можно, нота всё равно твоя.
-    public static let reach = 6.0
+    public static let reach = 8.0
     /// Дальше этого по дорожкам редкую ноту не показываем: около 5 минут бега новичка.
     public static let rareReach = 600.0
     /// Когда появляются редкие ноты, секунды от старта.
@@ -72,7 +72,9 @@ public struct Run: Sendable {
     /// С этой минуты редкие ноты ведут обратно к старту.
     static let turnBack = 600.0
     /// Собранная нота возвращается через это время, чтобы второй круг у озера не был пустым.
-    static let regrow = 180.0
+    static let regrow = 90.0
+    /// Дальше этого от дорожек включается свободный режим: ноты появляются впереди по ходу бега.
+    static let offPath = 25.0
 
     public let start: P2
     public private(set) var pickups: [Int: Pickup] = [:]
@@ -82,36 +84,51 @@ public struct Run: Sendable {
     public private(set) var score = 0, notes = 0, records = 0
     public private(set) var distance = 0.0, moving = 0.0, elapsed = 0.0
     public private(set) var trail: [(p: P2, level: Int)] = []
-    private let network: PathNetwork, spots: [P2], fromStart: Reach
+    private var network: PathNetwork, fromStart: Reach, playable: [Way] = []
+    private let seed: UInt64
+    private var cells: [SIMD2<Int>: Set<Int>] = [:], loose: [Int: Double] = [:], looseCount = 0
     private var gone: [(note: Pickup, at: Double)] = [], random: SeededRandom, spawned = 0, checked = -10.0
     private var last: P2?
     public var level: Int { Stage.level(score) }
 
     public init(network: PathNetwork, seed: UInt64, start: P2) {
-        self.network = network; self.start = start; random = SeededRandom(seed ^ 0xA11CE)
-        let home = network.reach(from: start); fromStart = home
-        var taken: [P2] = [], spots: [P2] = []
-        for w in network.playable {
-            var r = SeededRandom(seed ^ UInt64(bitPattern: Int64(w.id)))
-            // Фразы по 3-6 нот через 11 м, между фразами пауза. У старта пауз нет, чтобы первый звук открылся сразу.
-            var s = min(4 + r.unit() * 14, w.length / 2)
-            while s < w.length - 2 {
-                let n = 3 + Int(r.unit() * 4)
-                for k in 0..<n where s < w.length - 2 {
-                    let p = Self.point(w.points, at: s)
-                    if simd_distance(p, start) > 14, !taken.contains(where: { simd_distance($0, p) < 8 }) {
-                        let big = k == n - 1 && r.unit() < 0.16
-                        let id = pickups.count
-                        pickups[id] = Pickup(id: id, kind: big ? .record : .note, position: p); taken.append(p)
-                    }
-                    s += 11
-                }
-                if (home.distance(to: Self.point(w.points, at: s)) ?? .infinity) > 150 { s += 12 + r.unit() * 25 }
-            }
-            for s in stride(from: 5, to: w.length, by: 20) { spots.append(Self.point(w.points, at: s)) }
-        }
-        self.spots = spots
+        self.network = network; self.seed = seed; self.start = start; random = SeededRandom(seed ^ 0xA11CE)
+        fromStart = network.reach(from: start); layOut()
     }
+
+    /// Дорожки догрузились или бегун ушёл в новый район. Счёт, голоса и след остаются.
+    public mutating func adopt(_ n: PathNetwork) {
+        network = n; fromStart = n.reach(from: start); pickups = [:]; cells = [:]; loose = [:]; layOut()
+        // Только что собранное не должно вырасти заново под ногами.
+        for g in gone { for p in near(g.note.position, radius: 9) where pickups[p.id] != nil { take(p.id) } }
+    }
+
+    private mutating func layOut() {
+        playable = network.playable(near: start)
+        var taken: [SIMD2<Int>: [(p: P2, way: Int)]] = [:]
+        for w in playable {
+            var r = SeededRandom(seed ^ UInt64(bitPattern: Int64(w.id)))
+            // Фразы по 4-7 нот через 12 м с короткой паузой: пусто на тихих улицах не бывает.
+            var s = min(3 + r.unit() * 9, w.length / 2), k = 0
+            while s < w.length - 2, k < 1000 {
+                let n = 4 + Int(r.unit() * 4)
+                for i in 0..<n where s < w.length - 2 {
+                    let p = Self.point(w.points, at: s), c = Self.cell(p), big = i == n - 1 && r.unit() < 0.3
+                    // Параллельные дорожки и улицы не должны давать двойной ряд нот.
+                    let crowded = Self.around(c).contains { taken[$0]?.contains { let d = simd_distance($0.p, p); return d < ($0.way == w.id ? 8 : 10) } ?? false }
+                    // Тихая улица упирается в крупную: на самом перекрёстке ноты нет.
+                    let traffic = w.kind != .path && network.nearest(p, in: network.majors, within: 10) != nil
+                    if simd_distance(p, start) > 14, !crowded, !traffic { put(Pickup(id: w.id * 1000 + k, kind: big ? .record : .note, position: p)); taken[c, default: []].append((p, w.id)) }
+                    k += 1; s += 12
+                }
+                s += 8
+            }
+        }
+    }
+    private static func cell(_ p: P2) -> SIMD2<Int> { SIMD2(Int((p.x / 25).rounded(.down)), Int((p.y / 25).rounded(.down))) }
+    private static func around(_ c: SIMD2<Int>) -> [SIMD2<Int>] { (-1...1).flatMap { x in (-1...1).map { c &+ SIMD2(x, $0) } } }
+    private mutating func put(_ p: Pickup) { pickups[p.id] = p; cells[Self.cell(p.position), default: []].insert(p.id) }
+    private mutating func take(_ id: Int) { if let p = pickups.removeValue(forKey: id) { cells[Self.cell(p.position)]?.remove(id) }; loose[id] = nil }
     static func point(_ pts: [P2], at s: Double) -> P2 {
         var left = s
         for (a, b) in zip(pts, pts.dropFirst()) { let d = simd_distance(a, b); if left <= d, d > 0 { return a + (b - a) * (left / d) }; left -= d }
@@ -128,12 +145,14 @@ public struct Run: Sendable {
         }
         last = p
         if trail.last.map({ simd_distance($0.p, p) > 3 }) ?? true { trail.append((p, level)) }
-        while let g = gone.first, elapsed - g.at > Self.regrow { pickups[g.note.id] = g.note; gone.removeFirst() }
+        while let g = gone.first, elapsed - g.at > Self.regrow { put(g.note); gone.removeFirst() }
         if elapsed - checked > 2 { checked = elapsed; updateRares(at: p) }
 
+        roam(at: p)
+
         let close = { (q: P2) in simd_distance_squared(q, p) < Self.reach * Self.reach }
-        var got = pickups.values.filter { close($0.position) }.sorted { $0.id < $1.id }
-        for g in got { pickups[g.id] = nil; gone.append((g, elapsed)); score += g.value; if g.kind == .note { notes += 1 } else { records += 1 } }
+        var got = near(p, radius: Self.reach * 1.5).filter { close($0.position) || loose[$0.id] != nil }.filter { pickups[$0.id] != nil }.sorted { $0.id < $1.id }
+        for g in got { if loose[g.id] == nil { gone.append((g, elapsed)) }; take(g.id); score += g.value; if g.kind == .note { notes += 1 } else { records += 1 } }
         for r in rares where r.expires > elapsed && close(r.position) { got.append(r.pickup); sounds.append(r.sound) }
         rares.removeAll { r in r.expires <= elapsed || got.contains { $0.id == r.id } }
         return got
@@ -142,7 +161,29 @@ public struct Run: Sendable {
     public var visibleRares: [Rare] { rares.filter(\.inReach) }
     /// Всё, что видно вокруг точки, вместе с редкими нотами.
     public func near(_ p: P2, radius: Double) -> [Pickup] {
-        (Array(pickups.values) + visibleRares.map(\.pickup)).filter { simd_distance_squared($0.position, p) < radius * radius }
+        let a = Self.cell(p - P2(radius, radius)), b = Self.cell(p + P2(radius, radius)), inside = { (q: P2) in simd_distance_squared(q, p) < radius * radius }
+        var out = visibleRares.map(\.pickup).filter { inside($0.position) }
+        for x in a.x...b.x { for y in a.y...b.y { for id in cells[SIMD2(x, y)] ?? [] { if let k = pickups[id], inside(k.position) { out.append(k) } } } }
+        return out
+    }
+
+    /// Свободный режим. Вдали от дорожек держим впереди цепочку нот, она поворачивает вместе с бегуном.
+    private mutating func roam(at p: P2) {
+        for (id, born) in loose where elapsed - born > 60 { take(id) }
+        guard trail.count > 2, network.nearest(p, in: playable, within: Self.offPath) == nil else { return }
+        let d = p - trail[max(0, trail.count - 5)].p
+        guard simd_length(d) > 5 else { return }
+        let dir = simd_normalize(d)
+        let ahead = near(p, radius: 60).filter { let v = $0.position - p; return simd_dot(v, dir) > 0.7 * simd_length(v) }.map { simd_distance($0.position, p) }.max() ?? 5
+        guard ahead < 45 else { return }
+        var q = p + dir * (ahead + 15)
+        // Крупная дорога рядом: отодвигаем ноту на ту сторону, где бегун.
+        if let road = network.nearest(q, in: network.majors, within: 14) {
+            var side = P2(-sin(road.direction), cos(road.direction)); if simd_dot(p - road.point, side) < 0 { side = -side }
+            q = road.point + side * 14
+        }
+        guard !near(q, radius: 6).contains(where: { _ in true }) else { return }
+        looseCount += 1; put(Pickup(id: -looseCount, kind: looseCount % 18 == 0 ? .record : .note, position: q)); loose[-looseCount] = elapsed
     }
 
     private mutating func updateRares(at p: P2) {
@@ -157,9 +198,11 @@ public struct Run: Sendable {
         }
         guard due else { return }
         let back = elapsed >= Self.turnBack
-        var found: [(p: P2, d: Double, home: Double)] = spots.compactMap { q in
-            guard let d = field.distance(to: q), d >= (back ? 150 : 250), d <= Self.rareReach - 60, !rares.contains(where: { simd_distance($0.position, q) < 150 }) else { return nil }
-            return (q, d, fromStart.distance(to: q) ?? .infinity)
+        let calm = Set(playable.map(\.id))
+        var found: [(p: P2, d: Double, home: Double)] = network.spots.compactMap { s in
+            let q = s.p
+            guard calm.contains(s.way), let d = field.distance(to: s), d >= (back ? 150 : 250), d <= Self.rareReach - 60, !rares.contains(where: { simd_distance($0.position, q) < 150 }) else { return nil }
+            return (q, d, fromStart.distance(to: s) ?? .infinity)
         }
         // Некуда положить: попробуем снова, когда бегун сдвинется.
         guard !found.isEmpty else { return }

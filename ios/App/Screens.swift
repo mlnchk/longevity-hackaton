@@ -26,7 +26,7 @@ struct RunMap: View {
     @State private var camera = MapCameraPosition.automatic
     var body: some View {
         Map(position: $camera, interactionModes: mode == .mini || mode == .follow ? [] : .all) {
-            if let net = m.network, let run = m.run {
+            let net = m.network; if let run = m.run {
                 if mode != .trail {
                     ForEach(run.near(m.place, radius: mode == .overview ? 420 : mode == .mini ? 90 : 230)) { p in
                         MapCircle(center: net.projection.geo(p.position).cl, radius: (p.kind == .note ? 3 : 5) * (mode == .overview ? 1.5 : 1))
@@ -45,11 +45,10 @@ struct RunMap: View {
         }
         .mapStyle(.standard(elevation: .realistic, emphasis: mode == .overview ? .automatic : .muted, pointsOfInterest: .excludingAll)).mapControlVisibility(.hidden)
         .onChange(of: m.place, initial: true) { follow() }
-        .onChange(of: m.network?.ways.count, initial: true) { follow() }
+        .onChange(of: m.network.projection.origin) { follow() }
     }
     private func follow() {
-        guard let net = m.network else { return }
-        let c = net.projection.geo(m.place).cl, course = 90 - m.look * 180 / .pi
+        let net = m.network, c = net.projection.geo(m.place).cl, course = 90 - m.look * 180 / .pi
         switch mode {
         case .overview: camera = .camera(MapCamera(centerCoordinate: c, distance: 900, heading: 20, pitch: 50))
         case .follow: withAnimation(.linear(duration: 0.15)) { camera = .camera(MapCamera(centerCoordinate: c, distance: 260, heading: course, pitch: 62)) }
@@ -68,29 +67,34 @@ struct RunMap: View {
 
 struct HomeView: View {
     @Environment(RunModel.self) private var m
-    private var real: Bool { m.loading == .ready && ARWorldTrackingConfiguration.isSupported }
     var body: some View {
         ZStack(alignment: .bottom) {
             RunMap(mode: .overview).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 14) {
                 Text("Трек").font(.wide(54, .black))
                 Text(status).font(.system(size: 17)).fixedSize(horizontal: false, vertical: true)
-                if real { Button("Побежали") { m.startReal() }.buttonStyle(Big(fill: sun)) }
-                else if case .failed = m.loading { Button("Повторить") { m.retry() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white)) }
-                Button("Симуляция: кампус CMU") { m.startDemo() }.buttonStyle(Big(fill: real ? .white.opacity(0.16) : sun, ink: real ? .white : .black))
+                Button("Побежали") { m.start() }.buttonStyle(Big(fill: sun))
+                if let fix { Button(fix) { m.retry() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white)) }
+                Button("Симуляция: кампус CMU") { m.startDemo() }.buttonStyle(Big(fill: .white.opacity(0.16), ink: .white))
                 Text("Дорожки © участники OpenStreetMap").font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
             }
             .padding(22).frame(maxWidth: .infinity, alignment: .leading).background(night.clipShape(.rect(topLeadingRadius: 28, topTrailingRadius: 28)).ignoresSafeArea())
         }
     }
+    /// Что происходит прямо сейчас. Бежать можно в любом случае.
     private var status: String {
-        switch m.loading {
-        case .loading: "Ищу дорожки вокруг тебя..."
-        case .failed(let t): t + " Можно попробовать симуляцию."
-        case .ready where !ARWorldTrackingConfiguration.isSupported: "Дорожки загружены, но это устройство не умеет AR."
-        default: "Ноты уже лежат на дорожках вокруг. Беги куда хочешь: чем больше соберёшь, тем мощнее трек."
+        let ahead = "Беги куда хочешь: ноты появятся впереди."
+        return switch m.status {
+        case .locating: "Ищу GPS" + (m.accuracy.map { ", пока с точностью \(Int($0)) м" } ?? "") + ". Можно уже бежать: ноты появятся впереди."
+        case .imprecise: "Выключена «Точная геопозиция», дорожки не найти. \(ahead)"
+        case .denied: "Нет доступа к геопозиции, считаю по шагам. \(ahead)"
+        case .loading: "Загружаю дорожки рядом. Можно уже бежать."
+        case .noPaths: "На карте здесь нет дорожек. \(ahead)"
+        case .offline: "Дорожки не загрузились: сервер карт не отвечает. Пробую снова каждые 15 секунд. \(ahead)"
+        case .ready: "Ноты лежат на дорожках и тихих улицах вокруг. Чем больше соберёшь, тем мощнее трек."
         }
     }
+    private var fix: String? { switch m.status { case .imprecise, .denied: "Открыть Настройки"; case .offline: "Загрузить дорожки сейчас"; default: nil } }
 }
 struct Big: ButtonStyle {
     var fill: Color, ink = Color.black
@@ -102,19 +106,19 @@ struct RunView: View {
     var body: some View {
         @Bindable var m = m
         ZStack {
-            WorldView(model: m).ignoresSafeArea()
-            if m.showMap { RunMap(mode: .follow).ignoresSafeArea().transition(.opacity) }
+            if m.camera { WorldView(model: m).ignoresSafeArea() } else { RunMap(mode: .follow).ignoresSafeArea() }
+            
             VStack(spacing: 0) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(Stage.all[m.level].name).font(.wide(27, .heavy)).contentTransition(.numericText())
+                        Text(Stage.title(m.score)).font(.wide(27, .heavy)).contentTransition(.numericText())
                         Text(next).font(.system(size: 16, weight: .medium))
                     }
                     Spacer()
-                    Button { withAnimation(.easeInOut(duration: 0.25)) { m.showMap.toggle() } } label: {
-                        Group { if m.showMap { Label("Камера", systemImage: "camera.fill").labelStyle(.iconOnly).font(.system(size: 24)).frame(width: 64, height: 64).background(night) } else { RunMap(mode: .mini).frame(width: 112, height: 112).allowsHitTesting(false) } }
+                    Button { withAnimation(.easeInOut(duration: 0.25)) { m.toggleCamera() } } label: {
+                        Group { if !m.camera { Label("Камера", systemImage: "camera.fill").labelStyle(.iconOnly).font(.system(size: 24)).frame(width: 64, height: 64).background(night) } else { RunMap(mode: .mini).frame(width: 112, height: 112).allowsHitTesting(false) } }
                             .clipShape(.circle).overlay(Circle().stroke(.white, lineWidth: 2.5))
-                    }.accessibilityLabel(m.showMap ? "Показать камеру" : "Показать карту")
+                    }.accessibilityLabel(!m.camera ? "Показать камеру" : "Показать карту")
                 }
                 if let t = m.toast { Text(t).font(.wide(30, .black)).multilineTextAlignment(.center).padding(.top, 60).transition(.scale(scale: 0.8).combined(with: .opacity)) }
                 Spacer()
@@ -130,8 +134,8 @@ struct RunView: View {
         }.foregroundStyle(.white)
     }
     private var next: String {
-        guard m.level + 1 < Stage.all.count else { return "Собрано \(m.score). Трек на максимуме" }
-        let n = Stage.all[m.level + 1]; return "Ещё \(n.need - m.score) до ступени «\(n.name)»"
+        guard let n = Stage.next(m.score) else { return "Собрано \(m.score). Это финал" }
+        return "Ещё \(n.left) до «\(n.name)»"
     }
 }
 struct Meter: View {

@@ -30,19 +30,27 @@ public struct Drive: Sendable {
     }
 }
 
-/// Где бегун, когда камера выключена и телефон в кармане: только GPS, притянутый к дорожкам.
+/// Где бегун, когда камера выключена и телефон в кармане: GPS, притянутый к дорожкам.
+/// Если GPS пропал или слишком грубый (дом, тоннель), двигаемся по шагам, чтобы музыка не вставала.
 public struct GroundTrack: Sendable {
     public private(set) var position: P2, speed = 0.0, course: Double?
-    /// Ошибка последней точки в метрах.
-    public private(set) var accuracy = 0.0
+    /// Ошибка последней точки в метрах, `nil`, пока точек не было.
+    public private(set) var accuracy: Double?
+    /// Куда смотрит телефон по компасу. Нужно, только пока ведут шаги.
+    public var facing: Double?
+    /// Сейчас позиция считается по шагам.
+    public private(set) var bySteps = false
     private var goal: P2, way: Int?, lastFix: (p: P2, at: Double)?, clock = 0.0
     public init(at p: P2) { position = p; goal = p }
+    private var blind: Bool { lastFix.map { clock - $0.at > 8 } ?? true || (accuracy ?? 99) > 25 }
 
     /// `speed` от приёмника точнее, чем разница двух точек. `nil`, если приёмник её не знает.
     public mutating func fix(_ p: P2, accuracy a: Double, speed v: Double?, course c: Double?, network: PathNetwork?) {
         accuracy = a
         guard a < 50 else { return }
-        if let v { speed = v } else if let l = lastFix, clock - l.at > 0.2 { speed += (min(6, simd_distance(p, l.p) / (clock - l.at)) - speed) * 0.4 }
+        // Грубая точка не спорит с шагами, пока мы внутри её круга ошибки.
+        if bySteps, a > 25, simd_distance(p, goal) < a * 1.5 { lastFix = (p, clock); return }
+        if let v { speed = v } else if a <= 25, let l = lastFix, clock - l.at > 0.2 { speed += (min(6, simd_distance(p, l.p) / (clock - l.at)) - speed) * 0.4 }
         lastFix = (p, clock); course = c ?? course
         let s = network?.snap(p, course: speed > 1 ? c : nil, prefer: way, within: max(12, min(25, a * 1.5)))
         way = s?.way
@@ -50,10 +58,15 @@ public struct GroundTrack: Sendable {
         if speed < 0.5, simd_distance(p, goal) < max(12, a * 1.5) { return }
         goal = s?.point ?? p
     }
-    public mutating func advance(_ dt: Double) {
+    /// `cadence` - свежий каденс от шагомера, 0, если данных нет.
+    public mutating func advance(_ dt: Double, cadence: Double = 0) {
         clock += dt
+        bySteps = blind && cadence > 60
+        if bySteps {
+            speed = cadence / 60 * (cadence > 140 ? 0.8 : 0.65)
+            let c = facing ?? course ?? .pi / 2; course = c
+            goal += P2(cos(c), sin(c)) * speed * dt
+        } else if blind { speed *= exp(-dt) }
         position += (goal - position) * (1 - exp(-dt * 1.5))
-        // Точек давно нет, значит о скорости мы больше ничего не знаем.
-        if let l = lastFix, clock - l.at > 8 { speed *= exp(-dt) }
     }
 }

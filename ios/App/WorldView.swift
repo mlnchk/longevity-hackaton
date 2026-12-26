@@ -34,13 +34,13 @@ struct WorldView: UIViewRepresentable {
         view = v; v.scene.addAnchor(root)
         if model.isDemo {
             ground = 0; v.scene.addAnchor({ let a = AnchorEntity(world: .zero); camera.camera.fieldOfViewInDegrees = 62; a.addChild(camera); return a }())
-            if let net = model.network, let d = model.demo { let s = Scenery(net, truth: d.truth); scenery = s; root.addChild(s.root); s.light(v) }
+            if let d = model.demo { let s = Scenery(model.network, truth: d.truth); scenery = s; root.addChild(s.root); s.light(v) }
         } else { startAR(v) }
         sub = v.scene.subscribe(to: SceneEvents.Update.self) { [weak self] e in self?.frame(e.deltaTime) }
         model.onCollect = { [weak self] p in self?.collect(p) }
     }
     func detach(_ v: ARView) {
-        sub?.cancel()
+        sub?.cancel(); model.onCollect = nil
         #if !targetEnvironment(simulator)
         v.session.pause()
         #endif
@@ -64,21 +64,19 @@ struct WorldView: UIViewRepresentable {
         guard let v = view, model.phase == .running else { return }
         time += dt
         var cam = SIMD3<Float>(0, 1.6, 0)
-        if var d = model.demo {
-            if let g = d.advance(dt: dt, kmh: model.demoSpeed) { model.demo = d; model.gpsFix(g.gps, accuracy: 5, course: g.course) } else { model.demo = d }
-            // В симуляции первая точка GPS приходит сразу.
-            if !model.aligner.ready { model.arMoved(to: d.ar, heading: d.heading - d.twist, tracking: true, dt: dt); model.gpsFix(d.bot.position + P2(2.5, -2), accuracy: 5, course: d.bot.course) }
+        model.step()
+        if let d = model.demo {
             let h = d.heading - d.twist
             cam = SIMD3(Float(d.ar.x), 1.62 + Float(abs(sin(d.bob * 2.9))) * 0.045, Float(-d.ar.y))
             camera.position = cam; camera.orientation = simd_quatf(angle: Float(h - .pi / 2), axis: [0, 1, 0]) * simd_quatf(angle: 0.06, axis: [1, 0, 0])
-            model.arPosition = d.ar; model.arMoved(to: d.ar, heading: h, tracking: true, dt: dt)
+            model.arMoved(to: d.ar, heading: h, tracking: true, dt: dt)
             scenery?.update(dt)
         } else {
             #if !targetEnvironment(simulator)
             guard let f = v.session.currentFrame else { return }
             let m = f.camera.transform, z = m.columns.2; cam = SIMD3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
             var ok = false; if case .normal = f.camera.trackingState { ok = true }
-            let p = P2(Double(cam.x), Double(-cam.z)); if ok { model.arPosition = p }
+            let p = P2(Double(cam.x), Double(-cam.z))
             model.arMoved(to: p, heading: atan2(Double(z.z), Double(-z.x)), tracking: ok, dt: dt)
             if time - lastRay > 0.4 {
                 lastRay = time
@@ -88,7 +86,7 @@ struct WorldView: UIViewRepresentable {
             }
             #endif
         }
-        model.step(); place(cam)
+        place(cam)
         flying = flying.filter { f in
             let t = time - f.t; if t > 0.55 { f.e.removeFromParent(); return false }
             let k = Float(t / 0.55), to = cam + [0, 0.5, 0]

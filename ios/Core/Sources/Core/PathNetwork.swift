@@ -2,23 +2,26 @@ import Foundation
 import simd
 
 public struct Way: Sendable {
-    public enum Kind: Sendable { case path, crossing, steps, street, road }
+    public enum Kind: Sendable { case path, crossing, steps, street, road, tertiary, major }
     public let id: Int, kind: Kind, nodes: [Int], points: [P2], length: Double
 }
 
 /// Сеть реальных дорожек вокруг бегуна из OpenStreetMap.
 public struct PathNetwork: Sendable {
     public let projection: Projection
+    /// Всё, по чему можно спокойно бежать.
     public let ways: [Way]
-    /// Пути, где можно класть ноты: без переходов через дорогу и без лестниц.
+    /// Пути, где лежат ноты: дорожки и тихие улицы. Без переходов через дорогу, лестниц и крупных дорог.
     public let playable: [Way]
     public let trees: [P2]
     public let buildings: [[P2]]
     public let water: [[P2]]
     let links: [Int: [(way: Int, index: Int)]]
-    /// Дороги с машинами: ноты на них не лежат, но они замыкают круги, поэтому нужны для маршрутов и карты.
-    public let streets: [Way]
-    /// Граф для расчёта расстояний: дорожки вместе с улицами.
+    /// Крупные дороги: только для карты и чтобы не положить на них ноту.
+    public let majors: [Way]
+    /// Места для редких нот через каждые 20 м, с соседними узлами графа.
+    let spots: [(p: P2, a: Int, b: Int, way: Int)]
+    /// Граф для расчёта расстояний: дорожки вместе с тихими улицами.
     let nodes: [P2], edges: [[(to: Int, d: Double)]], segments: [(a: Int, b: Int)]
 
     private struct Response: Decodable {
@@ -26,11 +29,15 @@ public struct PathNetwork: Sendable {
         let elements: [Element]
     }
 
-    public static func query(around c: GeoPoint, radius: Int = 900) -> String {
-        """
-        [out:json][timeout:25];way(around:\(radius),\(c.lat),\(c.lon))["highway"~"^(footway|path|pedestrian|track|living_street|residential|cycleway|steps|service|unclassified)$"]["service"!~"driveway|parking_aisle"]["access"!~"private|no"]["foot"!="no"]["indoor"!="yes"];out geom;way(around:\(radius),\(c.lat),\(c.lon))["natural"="water"];out geom;way(around:500,\(c.lat),\(c.lon))["building"];out geom;
+    /// Дорожки и вода вокруг точки. Крупные дороги нужны, чтобы не класть на них ноты.
+    public static func query(around c: GeoPoint, radius: Int) -> String {
+        let at = "around:\(radius),\(c.lat),\(c.lon)"
+        return """
+        [out:json][timeout:12];way(\(at))["highway"~"^(footway|path|pedestrian|track|living_street|residential|cycleway|steps|service|unclassified|tertiary|secondary|primary|trunk|motorway)(_link)?$"]["access"!~"private|no"]["foot"!="no"]["indoor"!="yes"];out geom;way(\(at))["natural"="water"];out geom;
         """
     }
+    /// Место, где дорожек нет или они ещё не загрузились.
+    public static func empty(origin: GeoPoint) -> PathNetwork { try! PathNetwork(json: Data(#"{"elements":[]}"#.utf8), origin: origin) }
 
     public init(json: Data, origin: GeoPoint) throws {
         let elements = try JSONDecoder().decode(Response.self, from: json).elements
@@ -44,17 +51,23 @@ public struct PathNetwork: Sendable {
             if tags["building"] != nil { buildings.append(pts); continue }
             if tags["natural"] == "water" { water.append(pts); continue }
             guard let h = tags["highway"], let nodes = e.nodes, nodes.count == pts.count else { continue }
-            let kind: Way.Kind = tags["footway"] == "crossing" ? .crossing : h == "steps" ? .steps : h == "residential" || h == "living_street" ? .street : h == "service" || h == "unclassified" ? .road : .path
+            let kind: Way.Kind = switch h {
+            case _ where tags["footway"] == "crossing": .crossing
+            case "steps": .steps
+            case "residential", "living_street": .street
+            case "service", "unclassified": .road
+            case "tertiary", "tertiary_link": .tertiary
+            case "footway", "path", "pedestrian", "track", "cycleway", "bus_stop": .path
+            default: .major
+            }
             ways.append(Way(id: e.id, kind: kind, nodes: nodes, points: pts, length: zip(pts, pts.dropFirst()).reduce(0) { $0 + simd_distance($1.0, $1.1) }))
         }
         projection = pr; self.trees = trees; self.buildings = buildings; self.water = water
-        let paths = ways.filter { $0.kind == .path }
-        // В городе без размеченных тротуаров остаются только тихие жилые улицы.
-        let enough = paths.reduce(0) { $0 + $1.length } > 1500
-        playable = enough ? paths : ways.filter { $0.kind == .path || $0.kind == .street }
-        let isStreet = { (w: Way) in w.kind == .road || (enough && w.kind == .street) }
-        self.ways = ways.filter { !isStreet($0) }
-        streets = ways.filter(isStreet)
+        majors = ways.filter { $0.kind == .major }
+        ways = ways.filter { $0.kind != .major }
+        self.ways = ways
+        // Сначала дорожки: если улица идёт вплотную, ноты достанутся дорожке.
+        playable = ways.filter { $0.kind == .path } + ways.filter { $0.kind == .street } + ways.filter { $0.kind == .road }
         var index: [Int: Int] = [:], nodes: [P2] = [], edges: [[(to: Int, d: Double)]] = [], segments: [(a: Int, b: Int)] = []
         for w in ways {
             var prev: Int?
@@ -65,19 +78,40 @@ public struct PathNetwork: Sendable {
             }
         }
         self.nodes = nodes; self.edges = edges; self.segments = segments
+        var spots: [(p: P2, a: Int, b: Int, way: Int)] = []
+        for w in ways where w.kind != .crossing && w.kind != .steps {
+            var next = 5.0, s = 0.0
+            for k in 1..<w.points.count {
+                let a = w.points[k - 1], b = w.points[k], d = simd_distance(a, b)
+                while next < s + d { spots.append((a + (b - a) * ((next - s) / d), index[w.nodes[k - 1]]!, index[w.nodes[k]]!, w.id)); next += 20 }
+                s += d
+            }
+        }
+        self.spots = spots
         var links: [Int: [(way: Int, index: Int)]] = [:]
         for (i, w) in self.ways.enumerated() { for (k, n) in w.nodes.enumerated() { links[n, default: []].append((i, k)) } }
         self.links = links
     }
 
+    /// Где лежат ноты для бегуна в этой точке. В старых городах `tertiary` часто обычный переулок,
+    /// поэтому берём и его, если бегун стоит на нём или рядом нет ничего тише.
+    func playable(near p: P2) -> [Way] {
+        let lanes = ways.filter { $0.kind == .tertiary }
+        guard nearest(p, in: lanes, within: 30) != nil || nearest(p, in: playable, within: 60) == nil else { return playable }
+        return playable + lanes.filter { w in w.points.contains { simd_distance($0, p) < 400 } }
+    }
+
     public struct Snap: Sendable { public let point: P2, distance: Double, way: Int, direction: Double }
 
     /// Ближайшая дорожка. Учитывает курс бега, чтобы не перескакивать на пересекающую, и держится за текущую.
-    public func snap(_ p: P2, course: Double? = nil, prefer: Int? = nil, within: Double = 15, roads: Bool = true) -> Snap? {
+    public func snap(_ p: P2, course: Double? = nil, prefer: Int? = nil, within: Double = 15) -> Snap? {
+        nearest(p, in: ways, course: course, prefer: prefer, within: within)
+    }
+    func nearest(_ p: P2, in ways: [Way], course: Double? = nil, prefer: Int? = nil, within: Double) -> Snap? {
         var best: Snap?, bestCost = Double.infinity
-        for w in roads ? ways + streets : ways {
+        for w in ways {
             // Дорога часто идёт вплотную к дорожке. Без явного перевеса считаем, что бегун на дорожке.
-            let handicap = w.kind == .path ? 0.0 : w.kind == .road ? 5 : 1
+            let handicap = w.kind == .path ? 0.0 : w.kind == .street ? 2 : 5
             for (a, b) in zip(w.points, w.points.dropFirst()) {
                 if min(a.x, b.x) - within > p.x || max(a.x, b.x) + within < p.x || min(a.y, b.y) - within > p.y || max(a.y, b.y) + within < p.y { continue }
                 let ab = b - a, l2 = simd_length_squared(ab)
@@ -87,7 +121,7 @@ public struct PathNetwork: Sendable {
                 let dir = atan2(ab.y, ab.x)
                 var cost = d + handicap
                 if let course { cost += 9 * abs(sin(angleDiff(dir, course))) }
-                if w.id == prefer { cost -= 2 }
+                if w.id == prefer { cost -= 5 }
                 if cost < bestCost { bestCost = cost; best = Snap(point: q, distance: d, way: w.id, direction: dir) }
             }
         }
@@ -120,6 +154,10 @@ public struct Reach: Sendable {
     }
     /// Метры по дорожкам, `nil`, если дойти нельзя.
     public func distance(to p: P2) -> Double? { end(p)?.d }
+    func distance(to s: (p: P2, a: Int, b: Int, way: Int)) -> Double? {
+        let d = min(dist[s.a] + simd_distance(net.nodes[s.a], s.p), dist[s.b] + simd_distance(net.nodes[s.b], s.p))
+        return d.isFinite ? d : nil
+    }
     public func route(to p: P2) -> [P2] {
         guard let h = home, let e = end(p) else { return [] }
         var back = [p, e.q], n = e.node ?? -1
@@ -149,7 +187,7 @@ public struct PathBot: Sendable {
 
     public init?(network: PathNetwork, near p: P2) {
         net = network
-        guard let s = network.snap(p, within: 400, roads: false), let wi = network.ways.firstIndex(where: { $0.id == s.way }) else { return nil }
+        guard let s = network.snap(p, within: 400), let wi = network.ways.firstIndex(where: { $0.id == s.way }) else { return nil }
         let pts = network.ways[wi].points
         let k = (0..<pts.count - 1).min { simd_distance((pts[$0] + pts[$0 + 1]) / 2, s.point) < simd_distance((pts[$1] + pts[$1 + 1]) / 2, s.point) } ?? 0
         way = wi; seg = k + 1; forward = true; position = pts[k]

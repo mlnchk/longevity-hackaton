@@ -6,7 +6,7 @@ let package = Package(
     products: [.library(name: "Core", targets: ["Core"])],
     targets: [
         .target(name: "Core", swiftSettings: [.unsafeFlags(["-O"])]),
-        .testTarget(name: "CoreTests", dependencies: ["Core"]),
+        .testTarget(name: "CoreTests", dependencies: ["Core"], exclude: ["chiangmai-old-city.json"]),
     ],
     swiftLanguageModes: [.v5]
 )

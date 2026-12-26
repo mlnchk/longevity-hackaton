@@ -14,7 +14,7 @@ import UIKit
         root.position = root.orientation.act(SIMD3(Float(-s.x), 0, Float(s.y)))
         add(.generatePlane(width: 2400, depth: 2400), UIColor(red: 0.36, green: 0.5, blue: 0.27, alpha: 1), y: -0.3)
         ribbons(net.ways.filter { $0.kind == .path || $0.kind == .steps }.map(\.points), width: 3.2, UIColor(red: 0.72, green: 0.68, blue: 0.62, alpha: 1), y: 0.0)
-        ribbons(net.ways.filter { $0.kind == .street || $0.kind == .crossing }.map(\.points), width: 5.5, UIColor(white: 0.36, alpha: 1), y: -0.012)
+        ribbons((net.ways + net.majors).filter { [.street, .crossing, .road, .tertiary, .major].contains($0.kind) }.map(\.points), width: 5.5, UIColor(white: 0.36, alpha: 1), y: -0.012)
         for w in net.water { if let m = polygon(w, height: 0) { add(m, UIColor(red: 0.35, green: 0.52, blue: 0.62, alpha: 1), y: -0.15, rough: 0.05) } }
         var r = SeededRandom(3)
         for b in net.buildings { let h = 7 + r.unit() * 9; if let m = polygon(b, height: Float(h)) { let t = 0.55 + r.unit() * 0.2; add(m, UIColor(red: t + 0.08, green: t, blue: t - 0.06, alpha: 1), y: 0) } }

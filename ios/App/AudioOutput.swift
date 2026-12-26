@@ -1,5 +1,6 @@
 import AVFoundation
 import Core
+import UIKit
 
 final class AudioOutput {
     private let engine = AVAudioEngine()
@@ -8,7 +9,7 @@ final class AudioOutput {
 
     init() {
         let nc = NotificationCenter.default
-        observers = [AVAudioSession.interruptionNotification, .AVAudioEngineConfigurationChange].map { name in
+        observers = [AVAudioSession.interruptionNotification, .AVAudioEngineConfigurationChange, AVAudioSession.mediaServicesWereResetNotification, UIApplication.willEnterForegroundNotification].map { name in
             nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
                 if name == AVAudioSession.interruptionNotification, n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt != 0 { return }
                 self?.resume()

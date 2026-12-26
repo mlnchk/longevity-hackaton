@@ -97,3 +97,94 @@ let step = 0.25
     }
     #expect(run.distance < 15); #expect(run.score == 0)
 }
+
+// MARK: любая точка мира
+
+let oldCity = GeoPoint(lat: 18.7880, lon: 98.9930)
+/// Квартал в центре Чиангмая, настоящие данные OpenStreetMap, радиус 350 м.
+func block() throws -> PathNetwork {
+    try PathNetwork(json: Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "chiangmai-old-city.json")), origin: oldCity)
+}
+@Test func cityBlockHasNotesAroundEveryDoorstep() throws {
+    let n = try block()
+    var first: [Double] = [], around: [Int] = []
+    for w in n.playable where simd_length(w.points[0]) < 200 {
+        let start = w.points[0], run = Run(network: n, seed: 1, start: start)
+        first.append(run.near(start, radius: 150).map { simd_distance($0.position, start) }.min() ?? 999); around.append(run.near(start, radius: 150).count)
+        // Ни одной ноты на проезжей части крупной дороги.
+        for p in run.pickups.values { #expect((n.nearest(p.position, in: n.majors, within: 5) == nil) || n.nearest(p.position, in: n.ways.filter { $0.kind == .path }, within: 1) != nil) }
+    }
+    first.sort(); around.sort()
+    print("квартал: до первой ноты медиана \(first[first.count / 2]) м, максимум \(first.last!); нот в 150 м минимум \(around[0]), медиана \(around[around.count / 2])")
+    #expect(first[first.count / 2] < 25); #expect(first.last! < 35); #expect(around[0] >= 25)
+}
+@Test func startOnATertiaryLanePutsNotesOnThatLane() throws {
+    let n = try block(), lanes = n.ways.filter { $0.kind == .tertiary }
+    var far: [Double] = []
+    for w in lanes where w.length > 60 {
+        // Берём точку улицы внутри загруженного круга.
+        guard let start = stride(from: 20.0, to: w.length - 20, by: 20).map({ Run.point(w.points, at: $0) }).first(where: { simd_length($0) < 300 }) else { continue }
+        let run = Run(network: n, seed: 1, start: start)
+        far.append(run.near(start, radius: 100).filter { n.nearest($0.position, in: lanes, within: 12) != nil }.map { simd_distance($0.position, start) }.min() ?? 999)
+    }
+    print("старт на tertiary: \(far.count) мест, до ноты на этой же улице", far.map { Int($0) })
+    #expect(far.count > 2); #expect(far.allSatisfy { $0 < 30 })
+}
+/// Когда и какие ступени открылись за 30 минут в темпе новичка.
+func grow(_ run: inout Run, _ next: (Double) -> P2) -> [String: Double] {
+    var opened: [String: Double] = [:]
+    while run.elapsed < 30 * 60 {
+        let before = Stage.title(run.score); _ = run.move(to: next(beginnerPace * step), dt: step)
+        if Stage.title(run.score) != before { opened[Stage.title(run.score)] = run.elapsed / 60 }
+    }
+    print(opened.sorted { $0.value < $1.value }.map { "\($0.key) \(String(format: "%.1f", $0.value))" }.joined(separator: ", ")); return opened
+}
+@Test(arguments: [UInt64(1), 2, 3]) func cityBlockRunGrowsTheTrackToo(seed: UInt64) throws {
+    let n = try block()
+    // Круг по кварталу: четыре угла примерно в 150 м от центра.
+    var me = Runner(n, through: [P2(-150, -150), P2(150, -150), P2(150, 150), P2(-150, 150), P2(-150, -150)]), run = Run(network: n, seed: seed, start: me.position)
+    print("круг \(Int(me.length)) м"); let t = grow(&run) { me.advance($0); return me.position }
+    #expect(try #require(t["Пульс"]) < 1); #expect((15.5...23).contains(try #require(t["Полный газ"])))
+}
+/// OSM ответил пустым списком: карты нет, а музыка есть. Бегун петляет и пару раз резко сворачивает.
+@Test func placeWithoutAnyPathsStillGrowsTheTrack() throws {
+    var run = Run(network: .empty(origin: origin), seed: 1, start: .zero), p = P2.zero, a = 0.0, ran = 0.0
+    let t = grow(&run) { d in ran += d; a += ran.truncatingRemainder(dividingBy: 800) > 760 ? 0.03 : 0.001; p += P2(cos(a), sin(a)) * d; return p }
+    #expect(try #require(t["Пульс"]) < 1); #expect((15.5...23).contains(try #require(t["Полный газ"])))
+}
+@Test func pathsArrivingMidRunKeepEverythingCollected() throws {
+    let n = try park(); var me = Runner(n, through: routes["Ang Kaew"]!), run = Run(network: .empty(origin: origin), seed: 1, start: me.position)
+    while run.elapsed < 5 * 60 { me.advance(beginnerPace * step); _ = run.move(to: me.position, dt: step) }
+    let score = run.score, distance = run.distance; #expect(score > 25)
+    run.adopt(n); #expect(run.score == score); #expect(run.distance == distance)
+    while run.elapsed < 10 * 60 { me.advance(beginnerPace * step); _ = run.move(to: me.position, dt: step) }
+    #expect(run.score > score + 25); #expect(!run.visibleRares.isEmpty || !run.rares.isEmpty)
+}
+@Test func notesNeverLieOnABigRoadEvenWithoutPaths() throws {
+    // Есть только шоссе, бегун бежит по его краю.
+    let json = #"{"elements":[{"type":"way","id":1,"tags":{"highway":"primary"},"nodes":[1,2],"geometry":[{"lat":18.8054,"lon":98.93},{"lat":18.8054,"lon":98.97}]}]}"#
+    var run = Run(network: try PathNetwork(json: Data(json.utf8), origin: origin), seed: 1, start: P2(0, 9)), p = P2(0, 9)
+    while run.elapsed < 5 * 60 { p.x += beginnerPace * step; _ = run.move(to: p, dt: step); #expect(run.pickups.values.allSatisfy { abs($0.position.y) > 11 }) }
+    #expect(run.score > 20)
+}
+@Test func indoorsWithoutGPSStepsKeepTheTrackGoing() {
+    var t = GroundTrack(at: .zero), run = Run(network: .empty(origin: origin), seed: 1, start: .zero)
+    // Дом: точки грубые и прыгают, шагомер работает.
+    for i in 0..<(3 * 60 * 10) { if i % 30 == 0 { t.fix(P2(i % 60 == 0 ? 12 : -9, 6), accuracy: 40, speed: nil, course: nil, network: nil) }; t.advance(0.1, cadence: 110); _ = run.move(to: t.position, dt: 0.1) }
+    #expect(run.score >= 10); let d = run.distance
+    for _ in 0..<300 { t.advance(0.1, cadence: 0); _ = run.move(to: t.position, dt: 0.1) }
+    #expect(run.distance - d < 15, "встал, и метры не бегут")
+}
+
+/// Сервер карт недоступен, молчит, ругается или отвечает вторым.
+@Test(.timeLimit(.minutes(1))) func loadingPathsAlwaysEndsQuickly() async throws {
+    let good = Data(#"{"elements":[]}"#.utf8), busy = Data(#"{"elements":[],"remark":"runtime error: Query timed out"}"#.utf8)
+    func load(_ f: @escaping PathLoader.Fetch) async throws -> Data { try await PathLoader.load(around: origin, radius: 350, timeout: 1, patience: 0.1, fetch: f) }
+    let clock = ContinuousClock()
+    await #expect(throws: (any Error).self, "нет сети") { try await load { _, _ in throw URLError(.notConnectedToInternet) } }
+    let hang = await clock.measure { await #expect(throws: (any Error).self, "сервер молчит") { try await load { _, _ in try await Task.sleep(for: .seconds(60)); return good } } }
+    #expect(hang < .seconds(3))
+    await #expect(throws: (any Error).self, "сервер перегружен") { try await load { _, _ in busy } }
+    let second = try await load { s, _ in if s == PathLoader.servers[0] { return busy }; return good }
+    #expect(second == good)
+}

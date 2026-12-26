@@ -21,15 +21,15 @@ func park() throws -> PathNetwork {
     print("нот и пластинок: \(run.pickups.count)")
     #expect(run.pickups.count > 200)
     for p in run.pickups.values {
-        let s = try #require(n.snap(p.position, within: 1)); #expect(s.distance < 0.05)
+        #expect(n.playable.contains { w in (n.nearest(p.position, in: [w], within: 1)?.distance ?? 1) < 0.05 })
     }
-    #expect(n.playable.allSatisfy { $0.kind == .path })
+    #expect(n.playable.allSatisfy { [.path, .street, .road].contains($0.kind) })
 }
 
 @Test func collectingWorksOffCentre() throws {
     let n = try park(); var run = Run(network: n, seed: 1, start: .zero)
     let t = try #require(run.pickups.values.first { $0.kind == .note })
-    #expect(run.move(to: t.position + P2(4, 2), dt: 0.1).contains { $0.id == t.id })
+    #expect(run.move(to: t.position + P2(5, 3), dt: 0.1).contains { $0.id == t.id })
     #expect(run.score >= 1)
 }
 
@@ -62,6 +62,6 @@ func park() throws -> PathNetwork {
     errs.sort(); raw.sort()
     print("GPS \(noise) м, компас \(headingErr)°: вбок медиана \(String(format: "%.1f", errs[errs.count / 2])) м, 90% \(String(format: "%.1f", errs[errs.count * 9 / 10])) м; без выравнивания медиана \(String(format: "%.1f", raw[raw.count / 2])) м")
     #expect(errs[errs.count / 2] < raw[raw.count / 2])
-    // Между домами GPS ошибается на 8 м и больше: там точность заметно хуже, чем в парке.
-    #expect(errs[errs.count / 2] < (noise > 5 ? 3.5 : 2.5))
+    // Между домами GPS ошибается на 8 м и больше: там точность заметно хуже, чем в парке, а рядом бывает чужая улица.
+    #expect(errs[errs.count / 2] < (noise > 5 ? 4 : 2.5))
 }
