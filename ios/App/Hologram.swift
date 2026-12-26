@@ -13,6 +13,8 @@ import UIKit
     /// Каждая стоит времени кадра.
     private static let most = 2
     private var shown: [Int: Projector] = [:], fading: [(e: Projector, t: Double)] = [], aim = Aim()
+    /// Скорость камеры по земле, сглаженная за шаг: по ней видно, куда бегут.
+    private var last: SIMD2<Float>?, speed = SIMD2<Float>.zero
     private let ring = AimRing()
 
     required init() { super.init(); addChild(ring) }
@@ -23,7 +25,15 @@ import UIKit
 
     /// `look` - куда смотрит камера. `opened` получает номер голограммы в миг, когда бегун её открыл. Исчезли из списка - гаснут.
     func update(_ items: [Item], camera: SIMD3<Float>, look: SIMD3<Float>, time: Double, dt: Double, opened: (Int) -> Void) {
+        let me = SIMD2(camera.x, camera.z)
+        // Рывок дальше шага за кадр - это новое начало мира AR, а не бег.
+        if let last, dt > 0, simd_distance(last, me) < 1 { speed += ((me - last) / Float(dt) - speed) * Float(min(1, dt / 0.7)) } else { speed = .zero }
+        last = me
         func far(_ i: Item) -> Float { simd_distance(SIMD2(i.at.x, i.at.z), SIMD2(camera.x, camera.z)) }
+        func aside(_ i: Item) -> Double? {
+            let to = SIMD2(i.at.x, i.at.z) - me; guard simd_length(speed) > 0.8, simd_length(to) > 0.1 else { return nil }
+            return Double(acos(min(1, max(-1, simd_dot(simd_normalize(to), simd_normalize(speed))))))
+        }
         // Та, что осталась за спиной, места не занимает.
         func rank(_ i: Item) -> Float { let to = i.at - camera, d = far(i); return d + (d > 6 && to.x * look.x + to.z * look.z < 0 ? Self.lose : 0) }
         let near = items.sorted { rank($0) < rank($1) }
@@ -35,7 +45,7 @@ import UIKit
             let e = shown[i.id] ?? { let n = Projector(meme: i.meme, seed: Float(abs(i.id % 89)), open: i.open, time: time); addChild(n); shown[i.id] = n; return n }()
             if i.open { e.open(time) }
             e.place(i.at, camera, far(i))
-            if !e.isOpen { seen.append(.init(id: i.id, angle: e.angle(from: camera, look), distance: Double(far(i)))) }
+            if !e.isOpen { seen.append(.init(id: i.id, angle: e.angle(from: camera, look), distance: Double(far(i)), aside: aside(i))) }
         }
         if let id = aim.look(at: seen, dt: dt), let e = shown[id] {
             e.open(time); opened(id)

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Core
 
@@ -32,6 +33,13 @@ struct AimTests {
     @Test func neighbourInTheFrameDoesNotStealTheAim() {
         var aim = Aim(); _ = hold(&aim, [seen(1, degrees: 5), seen(2, degrees: 9)], for: 0.4)
         #expect(hold(&aim, [seen(1, degrees: 9), seen(2, degrees: 5)], for: 0.3)?.id == 1)
+    }
+    @Test func runnerLookingStraightAheadDoesNotOpenHologramsByTheRoad() {
+        // Узкая дорожка: голограмма в 5,5 м сбоку. Бежит на неё с 45 м, камера смотрит вперёд или на голограмму.
+        func run(turning: Bool) -> Int? {
+            var aim = Aim(); for x in stride(from: 45.0, to: 1, by: -2.6 * frame) { let aside = atan2(5.5, x); if let id = aim.look(at: [.init(id: 3, angle: turning ? 0.05 : aside, distance: hypot(x, 5.5), aside: aside)], dt: frame) { return id } }; return nil
+        }
+        #expect(run(turning: false) == nil); #expect(run(turning: true) == 3)
     }
     @Test func frozenFrameDoesNotOpenAHologram() {
         var aim = Aim(); #expect(aim.look(at: [seen()], dt: 3) == nil)

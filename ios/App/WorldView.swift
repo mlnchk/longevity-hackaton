@@ -299,7 +299,8 @@ private struct WorldCanvas: UIViewRepresentable {
     private func placeHolograms(_ run: Run, _ cam: SIMD3<Float>, _ me: P2, _ al: Aligner, _ dt: Double) -> Set<Int> {
         guard let v = view else { return [] }
         var keep: Set<Int> = [], items: [Holograms.Item] = []
-        for h in run.holograms where simd_distance(h.position, model.here) < Double(Holograms.load) {
+        let near = run.holograms.filter { simd_distance($0.position, model.here) < Double(Holograms.load) }
+        for h in near {
             let key = "голограмма \(h.id)".hashValue; keep.insert(key)
             guard let at = glide.move(key, to: pins.place(key, at: h.position, direction: h.side, me: me, by: al), me: me, dt: dt) else { continue }
             var g = glimpses[h.id] ?? (Sight(), -1)
@@ -307,7 +308,7 @@ private struct WorldCanvas: UIViewRepresentable {
             guard g.sight.clear else { continue }
             items.append(.init(id: h.id, meme: h.meme, at: onGround(at.at), open: run.isOpen(h.id)))
         }
-        glimpses = glimpses.filter { k, _ in run.holograms.contains { $0.id == k } }
+        glimpses = glimpses.filter { k, _ in near.contains { $0.id == k } }
         holograms.update(items, camera: cam, look: v.cameraTransform.rotation.act([0, 0, -1]), time: time, dt: dt) { [model] in model.reveal($0) }
         return keep
     }
