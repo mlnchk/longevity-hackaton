@@ -68,8 +68,8 @@ extension Genre {
 
 /// Ворота-арка: столбы за краями дороги, на дороге ничего нет. Стоит началом координат на дороге, проход вдоль Z.
 @MainActor final class Ring: Entity {
-    private let form: RingForm, half: Float, height: Float, model = ModelEntity(), sign: Entity?
-    private var fine: Skin?, coarse: Skin?, near = false, skip = true, seed: Float, post: Float = 0, shades: [Entity] = []
+    private let form: RingForm, paint: RingPaint, arc: [Float], half: Float, height: Float, model = ModelEntity(), sign: Entity?
+    private var detailed: Skin?, coarse: Skin?, near = false, skip = true, dressed = false, seed: Float, post: Float = 0, shades: [Entity] = []
     /// Как бегун движется вдоль оси арки, метров за кадр, и откуда полетят лепестки.
     private var pace: Float = 0, last: Float?, from: Float?
 
@@ -86,26 +86,49 @@ extension Genre {
         return Ring(g.genre.ring.form, g.isRare ? .rare : g.genre.ring.paint, half: half, height: height, seed: Float(abs(g.id % 97)), sign: nil)
     }
     /// Готовит шейдер заранее, чтобы первая арка не задержало кадр.
-    static func warm() { Task.detached(priority: .utility) { _ = RingShader.shared } }
+    static func warm() {
+        Task.detached(priority: .utility) { _ = RingShader.shared }
+        // Сетки делаем до старта и потом передаём от пройденной арки к новой: при шаге 5 м новая нужна каждые две секунды.
+        guard spare.isEmpty else { return }
+        for (n, m, count) in [(112, 18, 10), (280, 40, 3), (280, 72, 3)] { for _ in 0..<count { if let s = Skin(segments: n, sides: m) { spare.append(s) } } }
+    }
+    private static var spare: [Skin] = []
+    private static func skin(_ segments: Int, _ sides: Int) -> Skin? {
+        if let i = spare.firstIndex(where: { $0.segments == segments && $0.sides == sides }) { return spare.remove(at: i) }
+        return Skin(segments: segments, sides: sides)
+    }
+    /// Арка больше не нужна: сетки достанутся следующей.
+    func retire() { model.model = nil; Self.spare += [detailed, coarse].compactMap { $0 }; detailed = nil; coarse = nil }
 
-    private init(_ f: RingForm, _ paint: RingPaint, half w: Float, height h: Float, seed n: Float, sign s: Entity?) {
-        form = f; half = w; height = h; seed = n; sign = s; coarse = nil; fine = nil
+    private init(_ f: RingForm, _ p: RingPaint, half w: Float, height h: Float, seed n: Float, sign s: Entity?) {
+        form = f; paint = p; half = w; height = h; seed = n; sign = s; arc = Self.byLength(w + 0.6, h + 0.3)
         super.init()
-        addChild(model); post = half + f.thickness * 0.75
-        fine = Skin(segments: 280, sides: f.sides, paint: paint, half: half, height: height)
+        addChild(model); post = half + f.thickness * 0.75; near = s == nil
         if let s {
-            addChild(s); coarse = Skin(segments: 112, sides: 18, paint: paint, half: half, height: height); show(coarse)
+            addChild(s)
             for x in [-post, post] { let e = Props.shade(2.6, 0.5); e.position = [x, 0.012, 0]; addChild(e); shades.append(e) }
-        } else { near = true; show(fine) }
+        }
+    }
+    /// Углы 64 точек, которые делят арку на равные по длине куски.
+    private static func byLength(_ w: Float, _ h: Float) -> [Float] {
+        let n = 720, p = (0...n).map { i -> SIMD2<Float> in let a = Float(i) / Float(n) * .pi, c = cos(a), s = sin(a); return SIMD2(c, s) * pow(pow(abs(c) / w, 2.7) + pow(abs(s) / h, 2.7), -1 / 2.7) }
+        var sum: [Float] = [0]; for i in 1...n { sum.append(sum[i - 1] + simd_distance(p[i], p[i - 1])) }
+        var k = 0; return (0..<64).map { j in let want = sum[n] * Float(j) / 63; while k < n - 1, sum[k + 1] < want { k += 1 }; return (Float(k) + (want - sum[k]) / max(sum[k + 1] - sum[k], 1e-6)) / Float(n) * .pi }
     }
     @available(*, unavailable) required init() { fatalError() }
-    private func show(_ s: Skin?) { if let s { model.model = ModelComponent(mesh: s.mesh, materials: s.materials) } }
+    /// Сетка нужной подробности: берётся, когда понадобилась впервые.
+    private func dress() -> Skin? {
+        if near, detailed == nil { detailed = Self.skin(280, form.sides) }; if !near, coarse == nil { coarse = Self.skin(112, 18) }
+        let s = near ? detailed : coarse
+        if !dressed, let s, let look = RingShader.look(paint) { model.model = ModelComponent(mesh: s.mesh, materials: look); dressed = true }
+        return s
+    }
 
     /// Кадр арки. `camera` в мире, `burst` 0...1 - насколько она раскрылась после прохода. Обратный ход собирает арку из лепестков.
-    /// `flying` - раскрываясь, летит вперёд.
-    func update(time: Double, sound: SoundLevel, camera: SIMD3<Float>, burst: Float = 0, flying: Bool = true) {
-        let calm = UIAccessibility.isReduceMotionEnabled, eye = convert(position: camera, from: nil), d = simd_length(eye), want = sign == nil || d < (near ? 34 : 30)
-        if want != near { near = want; show(near ? fine : coarse) }
+    /// `flying` - раскрываясь, летит вперёд. `fine` - можно ли тратить на неё подробную сетку.
+    func update(time: Double, sound: SoundLevel, camera: SIMD3<Float>, burst: Float = 0, flying: Bool = true, fine: Bool = true) {
+        let calm = UIAccessibility.isReduceMotionEnabled, eye = convert(position: camera, from: nil), d = simd_length(eye), want = sign == nil || fine && d < (near ? 34 : 30)
+        if want != near { near = want; dressed = false; if !want, let f = detailed { Self.spare.append(f); detailed = nil } }
         // Раскрываясь, арка улетает вперёд, иначе бегун, стоящий прямо в нём, ничего не увидит.
         // GPS засчитывает проход и с опозданием: если арка уже за спиной, лепестки стартуют от бегуна.
         if burst == 0 || !flying { if let last { pace += (eye.z - last - pace) * 0.1 }; last = eye.z }
@@ -114,9 +137,9 @@ extension Genre {
             model.position.z = start + ahead * 12 * burst * (2 - burst)
         }
         // Вдали хватает половины кадров: движение там меньше точки экрана.
-        skip.toggle(); if !near, burst == 0, skip { return }
+        skip.toggle(); if !near, burst == 0, dressed, skip { return }
         var u = RingFrame(half: half, height: height, time: Float(time.truncatingRemainder(dividingBy: 3600)), seed: seed, burst: calm ? 0 : burst, calm: calm ? 1 : 0, bold: min(1, max(0, (d - 12) / 40)), delay: sound.delay, eye: (eye.x, eye.y, eye.z - model.position.z))
-        (near ? fine : coarse)?.draw(form, &u, sound.history)
+        dress()?.draw(form, &u, sound.history, arc)
         // Табличка сидит на арке и подпрыгивает, когда удар доходит до верха.
         let hit = calm ? 0 : sound.history[min(SoundLevel.count - 1, Int(sound.delay) + 26)].x, size = 1 + 0.45 * u.bold
         if let sign { place(sign, height: height + form.thickness * size * 1.6 + 0.8 * size + 0.1 + form.swell * 0.7 * hit, size: size * (1 - min(1, burst * 7)), eye) }
@@ -132,38 +155,37 @@ extension Genre {
 
     /// Сетка одной подробности: тело, тёмный контур вокруг него и ореол.
     @MainActor private final class Skin {
-        let mesh: MeshResource, materials: [any RealityKit.Material]
-        private let low: LowLevelMesh, segments: Int, sides: Int, arc: [Float]
+        let mesh: MeshResource, segments: Int, sides: Int
+        private let low: LowLevelMesh
+        /// Порядок вершин у сеток одного размера одинаковый, считаем его один раз.
+        private static var orders: [Int: [UInt32]] = [:]
 
-        init?(segments n: Int, sides m: Int, paint: RingPaint, half: Float, height: Float) {
-            segments = n; sides = m; arc = Self.byLength(half + 0.6, height + 0.3)
+        init?(segments n: Int, sides m: Int) {
+            segments = n; sides = m
             let row = m + 1, shell = (n + 1) * row, tris = n * m * 6, halo = n * 12
             var d = LowLevelMesh.Descriptor()
             d.vertexCapacity = shell * 2 + (n + 1) * 3; d.indexCapacity = tris * 2 + halo; d.indexType = .uint32
             d.vertexAttributes = [.init(semantic: .position, format: .float3, offset: 0), .init(semantic: .uv0, format: .float2, offset: 12)]
             d.vertexLayouts = [.init(bufferIndex: 0, bufferStride: 20)]
-            guard let l = try? LowLevelMesh(descriptor: d), let look = RingShader.look(paint) else { return nil }
+            guard let l = try? LowLevelMesh(descriptor: d) else { return nil }
             l.withUnsafeMutableIndices { raw in
-                let p = raw.bindMemory(to: UInt32.self); var k = 0
+                let p = raw.bindMemory(to: UInt32.self)
+                if let o = Self.orders[n * 1000 + m] { o.withUnsafeBufferPointer { p.baseAddress!.update(from: $0.baseAddress!, count: o.count) }; return }
+                var k = 0
                 func quad(_ a: Int, _ b: Int, _ c: Int, _ d: Int) { for v in [a, b, c, a, c, d] { p[k] = UInt32(v); k += 1 } }
                 for i in 0..<n { for j in 0..<m { let a = i * row + j; quad(a, a + row, a + row + 1, a + 1) } }
                 // Контур вывернут наизнанку: виден только его край за телом.
                 for i in 0..<n { for j in 0..<m { let a = shell + i * row + j; quad(a, a + 1, a + row + 1, a + row) } }
                 for i in 0..<n { for j in 0..<2 { let a = shell * 2 + i * 3 + j; quad(a, a + 3, a + 4, a + 1) } }
+                Self.orders[n * 1000 + m] = Array(p.prefix(k))
             }
-            // С запасом на раскрытие, иначе арка пропадёт у края кадра.
-            let box = BoundingBox(min: [-half * 3 - 4, -1, -5], max: [half * 3 + 4, height * 3 + 4, 5])
+            // С запасом на раскрытие самой большой арки, иначе она пропадёт у края кадра.
+            let box = BoundingBox(min: [-20, -1, -6], max: [20, 23, 6])
             l.parts.replaceAll([.init(indexOffset: 0, indexCount: tris * 2, materialIndex: 0, bounds: box), .init(indexOffset: tris * 2 * 4, indexCount: halo, materialIndex: 1, bounds: box)])
             guard let r = try? MeshResource(from: l) else { return nil }
-            low = l; mesh = r; materials = look
+            low = l; mesh = r
         }
-        /// Углы 64 точек, которые делят арку на равные по длине куски.
-        private static func byLength(_ w: Float, _ h: Float) -> [Float] {
-            let n = 720, p = (0...n).map { i -> SIMD2<Float> in let a = Float(i) / Float(n) * .pi, c = cos(a), s = sin(a); return SIMD2(c, s) * pow(pow(abs(c) / w, 2.7) + pow(abs(s) / h, 2.7), -1 / 2.7) }
-            var sum: [Float] = [0]; for i in 1...n { sum.append(sum[i - 1] + simd_distance(p[i], p[i - 1])) }
-            var k = 0; return (0..<64).map { j in let want = sum[n] * Float(j) / 63; while k < n - 1, sum[k + 1] < want { k += 1 }; return (Float(k) + (want - sum[k]) / max(sum[k + 1] - sum[k], 1e-6)) / Float(n) * .pi }
-        }
-        func draw(_ form: RingForm, _ frame: inout RingFrame, _ sound: [SIMD2<Float>]) {
+        func draw(_ form: RingForm, _ frame: inout RingFrame, _ sound: [SIMD2<Float>], _ arc: [Float]) {
             guard let s = RingShader.shared, let b = s.queue.makeCommandBuffer() else { return }
             let out = low.replace(bufferIndex: 0, using: b)
             guard let e = b.makeComputeCommandEncoder() else { return }
@@ -197,7 +219,7 @@ extension Genre {
         near += (want - near) * Float(min(1, dt * 12))
         guard near > 0.01 else { clear(); return }
         if let gate, gate.id != shown || view != v {
-            ring?.removeFromParent(); view = v; shown = gate.id
+            ring?.removeFromParent(); ring?.retire(); view = v; shown = gate.id
             let r = gate.genre.ring.form.thickness
             ring = Ring.edge(gate, half: far * v.x - r * 0.75, height: 2 * far * v.y - r * 0.4); if let ring { addChild(ring) }
         }
@@ -206,7 +228,7 @@ extension Genre {
     private func place(_ open: Float) { ring?.scale = .one * size * open; ring?.position = [0, -far * view.y * size * open, -far * size] }
     /// Бегун проходит сквозь ворота.
     func pass(_ g: Int, time: Double) { if shown == g, opened == nil, near > 0.4 { opened = time } }
-    private func clear() { ring?.removeFromParent(); ring = nil; shown = nil; opened = nil; near = 0 }
+    private func clear() { ring?.removeFromParent(); ring?.retire(); ring = nil; shown = nil; opened = nil; near = 0 }
 }
 
 /// Данные кадра, повторяют `Frame` в шейдере.
@@ -222,7 +244,7 @@ struct RingShader: @unchecked Sendable {
     static let shared: RingShader? = {
         guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { return nil }
         do { return RingShader(queue: q, pipeline: try d.makeComputePipelineState(function: d.makeLibrary(source: source, options: nil).makeFunction(name: "ring")!)) }
-        catch { print("Арка не собралась:", error); return nil }
+        catch { print("Arch shader failed:", error); return nil }
     }()
 
     @MainActor private static var looks: [String: [any RealityKit.Material]] = [:]
@@ -348,15 +370,13 @@ extension Props {
             c.scaleBy(x: 1, y: r.height / r.width); c.drawRadialGradient(g, startCenter: CGPoint(x: r.width / 2, y: r.width / 2), startRadius: 0, endCenter: CGPoint(x: r.width / 2, y: r.width / 2), endRadius: r.width / 2, options: [])
         }]); return e
     }
-    /// Табличка на верху арки: жанр дороги, а у редких ворот - значок и имя голоса. Проход под ней открыт.
+    /// Табличка на верху арки: жанр дороги, а у редкой арки - «rare». Проход под ней открыт.
     static func ringSign(_ g: Gate, _ p: RingPaint) -> Entity {
-        let rare: RareSound? = if case .rare(let s) = g.kind { s } else { nil }, name = rare?.name ?? g.genre.title
-        let e = board(4.6, 1.4, picture("ring sign \(name) \(p.key)", size: CGSize(width: 1104, height: 336)) { r in
+        let name = g.isRare ? "rare" : g.genre.title
+        let e = board(4.6, 1.4, picture("ring sign \(name)", size: CGSize(width: 1104, height: 336)) { r in
             UIColor(red: 0.03, green: 0.03, blue: 0.04, alpha: 1).setFill(); UIBezierPath(roundedRect: r, cornerRadius: r.height / 2).fill()
             p.tint.setStroke(); let b = UIBezierPath(roundedRect: r.insetBy(dx: 23, dy: 23), cornerRadius: r.height / 2 - 23); b.lineWidth = 18; b.stroke()
-            var room = r.insetBy(dx: 90, dy: 80)
-            if let rare { icon(rare.icon, in: CGRect(x: 80, y: 78, width: 180, height: 180), p.tint); room = CGRect(x: 285, y: 80, width: r.width - 375, height: 176) }
-            text(name, in: room)
+            text(name, in: r.insetBy(dx: 90, dy: 80))
         }); for c in e.children { c.position.z *= 0.1 }
         return e
     }

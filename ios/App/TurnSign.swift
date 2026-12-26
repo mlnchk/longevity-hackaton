@@ -4,7 +4,7 @@ import UIKit
 
 /// Начало координат на дороге. Бегун подходит со стороны +Z, прямо — вдоль −Z.
 @MainActor final class TurnSign: Entity {
-    enum Direction { case left, right, straight, uTurn }
+    enum Direction { case left, right, straight }
 
     private static var arrows: [Direction: TextureResource] = [:]
     private static var names: [Genre: MeshResource] = [:]
@@ -74,15 +74,6 @@ import UIKit
                 path.move(to: CGPoint(x: 42, y: 202))
                 line(222, 40); line(222, 145); line(438, 145); line(438, 460)
                 line(324, 460); line(324, 259); line(222, 259); line(222, 364)
-            case .uTurn:
-                path.move(to: CGPoint(x: 446, y: 446))
-                line(446, 212)
-                path.addArc(withCenter: CGPoint(x: 272, y: 212), radius: 174,
-                            startAngle: 0, endAngle: -.pi, clockwise: false)
-                line(98, 302); line(38, 302); line(150, 464); line(262, 302); line(202, 302); line(202, 212)
-                path.addArc(withCenter: CGPoint(x: 272, y: 212), radius: 70,
-                            startAngle: -.pi, endAngle: 0, clockwise: true)
-                line(342, 446)
             }
             path.close()
             path.lineJoinStyle = .round
