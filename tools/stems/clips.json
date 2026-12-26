@@ -1,5 +1,6 @@
 {
 "pads": {"garageRock": "modes/pads/garage_rock-pad.wav", "hyperpop": "modes/pads/hyperpop-pad.wav", "orchestral": "modes/pads/orchestral-pad.wav"},
+"keys": {"funk": "E minor", "garageRock": "E minor", "hyperpop": "F minor", "industrialRock": "C# minor", "orchestral": "C major"},
 "clips": {
   "funk-1": {"genre": "funk", "bpm": 160, "file": "genres/funk.wav", "title": "Corner Store", "lead": "Horns"},
   "garage-1": {"genre": "garageRock", "bpm": 150, "file": "free/02-switchback.wav", "title": "Switchback", "lead": "Guitar", "sections": [
@@ -43,10 +44,10 @@
     {"name": "Night Shift D", "first_bar": 17, "bars": 4, "density": 5},
     {"name": "Night Shift E", "first_bar": 21, "bars": 4, "density": 5}
   ]},
-  "orchestral-1": {"genre": "orchestral", "bpm": 156, "file": "genres/orchestral.wav", "split": "attacks", "ride": true, "title": "First Light", "lead": "Horns", "sections": [
-    {"name": "First Light A", "first_bar": 1, "bars": 4, "density": 2.5},
-    {"name": "First Light B", "first_bar": 5, "bars": 4, "density": 4},
-    {"name": "First Light C", "first_bar": 9, "bars": 3, "density": 5}
+  "orchestral-1": {"genre": "orchestral", "bpm": 156, "file": "genres/orchestral.wav", "split": "attacks", "ride": true, "title": "Daybreak", "lead": "Horns", "sections": [
+    {"name": "Daybreak A", "first_bar": 1, "bars": 4, "density": 2.5},
+    {"name": "Daybreak B", "first_bar": 5, "bars": 4, "density": 4},
+    {"name": "Daybreak C", "first_bar": 9, "bars": 3, "density": 5}
   ]},
   "orchestral-2": {"genre": "orchestral", "bpm": 156, "file": "family/orchestral-2.wav", "split": "attacks", "ride": true, "title": "Open Sky", "lead": "Clarinet", "sections": [
     {"name": "Open Sky A", "first_bar": 1, "bars": 4, "density": 2.5},

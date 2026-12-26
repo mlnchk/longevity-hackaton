@@ -9,7 +9,7 @@ private func clip(_ id: String, _ g: Genre, bpm: Double = 150, _ parts: [StemTra
 }
 private let library = [clip("garage-1", .garageRock), clip("garage-2", .garageRock), clip("hyper-1", .hyperpop, bpm: 160), clip("hyper-2", .hyperpop, bpm: 160)]
 /// Соло в темпе garage rock: 8 тактов, группы в клипе нет.
-private let sax = StemTrack(id: "sax", genre: .garageRock, bpm: 150, bars: (0...8).map { Double($0) * 1.6 }, parts: [.init(name: "Red Light", first: 0, bars: 8, layers: [.solo])], lead: "Sax")
+private let sax = StemTrack(id: "sax", genre: .garageRock, bpm: 150, bars: (0...16).map { Double($0) * 1.6 }, parts: [0, 8].map { .init(name: "Red Light", first: $0, bars: 8, layers: [.solo]) }, lead: "Sax")
 
 private func pace(_ cadence: Double) -> Movement { Movement(gait: cadence == 0 ? .standing : cadence < 132 ? .walking : .running, cadence: cadence, energy: MovementMeter.energy(cadence: cadence)) }
 
@@ -95,10 +95,22 @@ private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawVal
     var s = Session(); s.play(8); s.arch(1, rare: true); s.play(100); #expect(s.beats.filter { $0.lead != nil }.count == 64)
 }
 
-@Test func recordedSoloPlaysOverTheThemeWhenTheGenreHasOne() {
-    var s = Session(library + [sax]); s.play(8); s.arch(1); s.play(16)
-    #expect(s.last.lead == .solo && s.last.leadName == "Sax"); #expect(level(s.last, .solo) > 1.1); #expect(level(s.last, .band) < 0.6)
-    s.play(30); #expect(level(s.last, .solo) == 0); #expect(s.beats.allSatisfy { !s.tracks[$0.track].parts[$0.part].layers.contains(.solo) }, "соло никогда не становится темой")
+@Test func recordedSoloReplacesTheMelodyAndEachArchPlaysTheNextPhrase() {
+    var s = Session(library + [sax]); let own = library.count
+    /// Такты соло, которые прозвучали, по порядку.
+    func heard(_ from: Int) -> [Int] { s.beats[from...].filter { $0.lead == .solo }.map { $0.spots[Layer.solo.rawValue].beat / 4 }.reduce(into: []) { if $0.last != $1 { $0.append($1) } } }
+    s.play(8); s.arch(1); s.play(16)
+    #expect(s.last.lead == .solo && s.last.leadName == "Sax" && s.last.spots[Layer.solo.rawValue].track == own); #expect(level(s.last, .solo) > 1.1)
+    #expect(level(s.last, .band) == 0, "мелодия одна"); #expect(level(s.last, .drums) > 0.7 && level(s.last, .bass) > 0.7 && level(s.last, .pad) > 0.4)
+    s.play(30); #expect(level(s.last, .solo) == 0 && level(s.last, .band) > 0.6); let first = heard(0)
+    let second = s.beats.count; s.arch(2); s.play(40); #expect(Set(first + heard(second)) == Set(0..<16), "вторая арка играет другую фразу")
+    let third = s.beats.count; s.arch(3, rare: true); s.play(80); #expect(heard(third) == Array(0..<16), "редкая арка играет обе")
+    #expect(s.beats.allSatisfy { $0.track != own }, "соло никогда не становится темой")
+}
+
+@Test func soloInAnotherKeyStaysSilent() {
+    let theme = StemTrack(id: "a", genre: .garageRock, bpm: 150, bars: (0...8).map { Double($0) * 1.6 }, parts: [.init(name: "A", first: 0, bars: 8)], key: "E minor")
+    var s = Session([theme, sax]); s.play(8); s.arch(1); s.play(16); #expect(s.last.lead != nil && s.last.lead != .solo)
 }
 
 @Test func archOfAnotherGenreChangesItOnTheBarWithoutLosingTheBeat() {
@@ -115,9 +127,22 @@ private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawVal
 private func themes(_ s: Session) -> [Int] { var out: [Int] = []; for b in s.beats { let k = b.track * 100 + b.part; if out.last != k { out.append(k) } }; return out }
 
 @Test(arguments: 1...4 as ClosedRange<UInt64>, [0, 45]) func aThemeReturnsOnlyAfterAllTheOthers(seed: UInt64, archEvery: Int) {
-    var s = Session(seed: seed); for i in 0..<4 * 4 * 40 { if archEvery > 0, i % archEvery == archEvery - 1 { s.arch(i) }; s.play(1) }; let t = themes(s)
+    var s = Session(seed: seed); for i in 0..<4 * 4 * 50 { if archEvery > 0, i % archEvery == archEvery - 1 { s.arch(i) }; s.play(1) }; let t = themes(s)
     for i in stride(from: 0, to: 40, by: 10) { #expect(Set(t[i..<i + 10]).count == 10, "круг \(i / 10): \(t[i..<i + 10])") }
     #expect(zip(t, t.dropFirst()).allSatisfy { $0 != $1 })
+}
+
+@Test func onTheSecondRoundAThemeGetsAnotherBassThatFitsIt() {
+    let parts = (0..<3).map { i in StemTrack.Part(name: "\(i)", first: i * 4, bars: 4, basses: i == 0 ? ["two:1"] : nil) }
+    var s = Session([clip("one", .garageRock, parts), clip("two", .garageRock)]); s.play(4 * 4 * 40)
+    let pairs = s.beats.map { b in [b.track * 100 + b.part, b.spots[1].track * 100 + b.spots[1].beat / 16] }
+    #expect(pairs.contains([0, 101])); #expect(pairs.allSatisfy { $0[0] == $0[1] || $0 == [0, 101] }, "неподходящий бас не звучит")
+    #expect(pairs.first { $0[0] == 0 } == [0, 0], "сначала свой")
+}
+
+@Test func whenAllThemesHavePlayedTheBeatAndBassHoldTheFloorAlone() {
+    var s = Session(); s.play(4 * 4 * 26); let quiet = s.beats[4...].filter { level($0, .band) == 0 }
+    #expect((12...32).contains(quiet.count), "\(quiet.count) долей"); #expect(quiet.allSatisfy { level($0, .drums) + level($0, .plain) >= 0.9 && level($0, .bass) >= 0.9 })
 }
 
 @Test(arguments: [0, 45, 90]) func theSameDrumPatternNeverRunsLongerThanSixteenBars(every: Int) {

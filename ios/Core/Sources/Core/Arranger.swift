@@ -29,8 +29,10 @@ public struct StemTrack: Decodable, Sendable {
         public let shine: [String: Double]
         /// Кто здесь ведёт мелодию, если не тот, кто в остальном клипе.
         public let lead: String?
-        public init(name: String, first: Int, bars: Int, energy: Double = 3, layers: Set<Layer> = [.drums, .bass, .band], groove: String = "", shine: [String: Double] = [:], lead: String? = nil) {
-            self.lead = lead; self.name = name; self.first = first; self.bars = bars; self.energy = energy; self.layers = layers; self.groove = groove; self.shine = shine
+        /// Чей ещё бас подходит к этой мелодии: `клип:кусок`. Пары отбирает измерением `prepare.py`.
+        public let basses: [String]?
+        public init(name: String, first: Int, bars: Int, energy: Double = 3, layers: Set<Layer> = [.drums, .bass, .band], groove: String = "", shine: [String: Double] = [:], lead: String? = nil, basses: [String]? = nil) {
+            self.lead = lead; self.basses = basses; self.name = name; self.first = first; self.bars = bars; self.energy = energy; self.layers = layers; self.groove = groove; self.shine = shine
         }
         var end: Int { first + bars }
         func shine(_ l: Layer) -> Double { layers.contains(l) ? shine["\(l)"] ?? 0.5 : -1 }
@@ -43,7 +45,10 @@ public struct StemTrack: Decodable, Sendable {
     public let lead: String
     /// Сколько тактов в круге подложки.
     public let loop: Int
-    public init(id: String, genre: Genre, bpm: Double, bars: [Double], parts: [Part], lead: String = "Guitar", loop: Int? = nil) {
+    /// Тональность. Соло и подложка звучат только с темами в своей.
+    public let key: String
+    public init(id: String, genre: Genre, bpm: Double, bars: [Double], parts: [Part], lead: String = "Guitar", loop: Int? = nil, key: String = "") {
+        self.key = key
         self.id = id; self.genre = genre; self.bpm = bpm; self.bars = bars; self.parts = parts; self.lead = lead; self.loop = loop ?? bars.count - 1
     }
     /// В клипе только соло, без группы.
@@ -65,7 +70,7 @@ public struct StemLibrary: Decodable, Sendable {
 /// Решает, что звучит на каждой доле: плеер берёт доли по одной через `next`.
 /// Тело решает «сколько»: чем быстрее человек, тем больше слоёв, ярче звук и плотнее бит.
 /// Арка решает «что»: своего жанра - соло на 8 тактов и потом другая тема, чужого - смена жанра.
-/// Барабаны идут отдельно от темы: их рисунок меняется, даже если тем мало.
+/// Барабаны идут отдельно от темы: их рисунок меняется, даже если тем мало. Бас на втором круге тоже бывает чужой.
 public struct Arranger: Sendable {
     /// Обработка поверх слоёв. Обычное значение звук не меняет.
     public struct Tone: Sendable, Equatable {
@@ -105,6 +110,8 @@ public struct Arranger: Sendable {
     static let perBar = 4
     /// Длина соло и длинного соло в тактах. Один рисунок барабанов звучит не дольше `sameGroove`.
     static let solo = 8, longSolo = 16, sameGroove = 16
+    /// Сколько тактов бит и бас играют одни, когда темы жанра пошли по новому кругу.
+    static let rest = 4
 
     /// Ступени от стоянки до быстрого бега: каждые 15 шагов в минуту слышно новое.
     private struct Stage { let drums, bass, band, plain, pad, bright, tops, drive: Double }
@@ -127,15 +134,18 @@ public struct Arranger: Sendable {
 
     /// Кусок и доля от его начала.
     private struct Place: Equatable { var track: Int, part: Int, beat = 0; var key: Int { track * 1000 + part } }
-    private var theme: Place, groove: Place, pad: (track: Int, beat: Int), solo: Place?
+    private var theme: Place, groove: Place, low: Place, pad: (track: Int, beat: Int), solo: Place?
     private var movement = Movement(), random: SeededRandom
     private var count = 0, levels: [Double], goals: [Double], fades: [Int], tone = Tone()
     /// Что уже сыграно в этом круге по жанрам: тема возвращается, только когда сыграны остальные.
     private var played: [Genre: Set<Int>] = [:], lastPart: [Genre: Int] = [:], soloed: [Genre: Set<Int>] = [:]
     /// Какие барабаны уже звучали с этой темой: на втором круге пара другая.
     private var pairs: Set<Int> = []
-    private var grooveBars = 0, breather = 0
-    private var lead: Layer?, leadName: String?, leadBars = 0, leads: [Layer] = []
+    private var grooveBars = 0, breather = 0, restBars = 0
+    /// Подходящий чужой бас для каждой темы и пары, которые уже звучали.
+    private let basses: [Int: [Place]]
+    private var lows: Set<Int> = []
+    private var lead: Layer?, leadName: String?, leadBars = 0, longLead = false, leads: [Layer] = []
     private struct Arch { let id: Int, rare: Bool }
     private var arch: Arch?, nextGenre: Genre?
     private var plain = false, arc: (rising: Bool, left: Int, whole: Int)?, answered = Movement.Trend.even
@@ -143,10 +153,14 @@ public struct Arranger: Sendable {
     /// В `tracks` есть хотя бы один клип с группой. Нет клипов нужного жанра - звучит первый попавшийся.
     public init(tracks: [StemTrack], genre: Genre, seed: UInt64) {
         self.tracks = tracks; random = SeededRandom(seed)
+        var names: [String: Place] = [:], fits: [Int: [Place]] = [:]
+        for (t, x) in tracks.enumerated() { for p in x.parts.indices { names["\(x.id):\(p)"] = Place(track: t, part: p) } }
+        for (t, x) in tracks.enumerated() { for (p, y) in x.parts.enumerated() { fits[Place(track: t, part: p).key] = (y.basses ?? []).compactMap { names[$0] } } }
+        basses = fits
         let n = Layer.allCases.count, band = tracks.indices.filter { !tracks[$0].isSolo }, own = band.filter { tracks[$0].genre == genre }, t = (own.isEmpty ? band : own)[0]
         levels = .init(repeating: 0, count: n); goals = levels; fades = .init(repeating: 0, count: n)
-        theme = Place(track: t, part: 0); groove = theme; pad = (t, 0); bpm = tracks[t].bpm
-        move(to: pickTheme(tracks[t].genre, bright: false)); groove = pickGroove(); pad = (theme.track, 0); bpm = tracks[theme.track].bpm
+        theme = Place(track: t, part: 0); groove = theme; low = theme; pad = (t, 0); bpm = tracks[t].bpm
+        move(to: pickTheme(tracks[t].genre, bright: false)); groove = pickGroove(); low = pickLow(); pad = (theme.track, 0); bpm = tracks[theme.track].bpm
     }
 
     // MARK: игра
@@ -176,7 +190,7 @@ public struct Arranger: Sendable {
         let inBar = count % Self.perBar, first = count == 0
         var fresh = Set<Layer>()
         if !first {
-            theme.beat += 1; groove.beat += 1; pad.beat = (pad.beat + 1) % (tracks[pad.track].loop * Self.perBar); solo?.beat += 1
+            theme.beat += 1; groove.beat += 1; low.beat += 1; pad.beat = (pad.beat + 1) % (tracks[pad.track].loop * Self.perBar); solo?.beat += 1
             if inBar == 0 { fresh = turn() }
         }
         feel(inBar)
@@ -191,7 +205,8 @@ public struct Arranger: Sendable {
         let spots = Layer.allCases.map { l -> Spot in
             let new = first || fresh.contains(l)
             return switch l {
-            case .bass, .band: Spot(track: theme.track, beat: at, fresh: new)
+            case .bass: Spot(track: low.track, beat: place(low), fresh: new)
+            case .band: Spot(track: theme.track, beat: at, fresh: new)
             case .drums, .plain: Spot(track: groove.track, beat: place(groove), fresh: new)
             case .pad: Spot(track: pad.track, beat: pad.beat, fresh: new)
             case .solo: solo.map { Spot(track: $0.track, beat: place($0), fresh: new) } ?? Spot(track: theme.track, beat: at, fresh: false)
@@ -209,12 +224,16 @@ public struct Arranger: Sendable {
         var fresh = Set<Layer>()
         grooveBars += 1; if breather > 0 { breather -= 1; if breather == 0 { grooveBars = 0 } }
         if leadBars > 0 { leadBars -= 1 }
+        let was = theme, resting = restBars > 0; if resting { restBars -= 1 }
         let changed = nextGenre != nil, themeOver = theme.beat >= part(theme).bars * Self.perBar
-        if let g = nextGenre { nextGenre = nil; endSolo(); move(to: pickTheme(g, bright: arch != nil)); fresh = [.bass, .band, .pad]; pad = (theme.track, 0) }
+        if let g = nextGenre { nextGenre = nil; restBars = 0; endSolo(); move(to: pickTheme(g, bright: arch != nil)); fresh = [.bass, .band, .pad]; pad = (theme.track, 0) }
         if let a = arch { arch = nil; fresh.formUnion(startSolo(a, sameTheme: changed)) }
         else if lead != nil, leadBars == 0 {
-            // Соло кончилось: группа возвращается с другой темой.
-            endSolo(); if !changed { move(to: pickTheme(genre, bright: false)); fresh.formUnion([.bass, .band]) }
+            // Соло кончилось: группа возвращается с другой темой, после длинного - с самой яркой.
+            let bright = longLead; endSolo(); if !changed { move(to: pickTheme(genre, bright: bright)); fresh.formUnion([.bass, .band]) }
+        } else if resting, !changed, lead == nil {
+            // Отбивка кончилась: тема вступает со своего начала.
+            if restBars == 0 { theme.beat = 0; low.beat = 0; fresh.formUnion([.bass, .band]) }
         } else if themeOver, !changed, stage == 0, lead == nil {
             // Пока человек стоит, тему не слышно: она ждёт его и не считается сыгранной.
             theme.beat = 0; fresh.formUnion([.bass, .band])
@@ -222,15 +241,31 @@ public struct Arranger: Sendable {
             // Следующий по клипу кусок звучит без стыка, если его ещё не было.
             let t = tracks[theme.track]
             if lead == nil, let n = t.parts.firstIndex(where: { $0.first == part(theme).end }), !(played[genre] ?? []).contains(theme.track * 1000 + n) { move(to: Place(track: theme.track, part: n)) }
-            else { move(to: lead == .band || lead == .bass || lead == .drums ? pickSolo(lead!, long: false) : pickTheme(genre, bright: false)); fresh.formUnion([.bass, .band]) }
+            else {
+                if lead == nil, stage > 1, pairs.count > 1, exhausted(genre) { restBars = Self.rest }
+                move(to: lead == .band || lead == .bass || lead == .drums ? pickSolo(lead!, long: false) : pickTheme(genre, bright: false)); fresh.formUnion([.bass, .band]) }
         }
-        if let s = solo, s.beat >= part(s).bars * Self.perBar { solo?.beat = 0; fresh.insert(.solo) }
+        // Вторая фраза соло продолжает первую без стыка.
+        if let s = solo, s.beat >= part(s).bars * Self.perBar {
+            if let n = next(after: s) { solo = n; soloed[genre, default: []].insert(n.key) } else { solo?.beat = 0; fresh.insert(.solo) }
+        }
+        // Подложка держится своей тональности и меняется вместе с темой.
+        if tracks[pad.track].key != tracks[theme.track].key { pad = (theme.track, 0); fresh.insert(.pad) }
+        // Во время записанного соло тема чужой тональности не вступает.
+        if let s = solo, tracks[s.track].key != tracks[theme.track].key { endSolo() }
+        // Бас: с новой темой свой или подходящий чужой, внутри темы без стыка.
+        if fresh.contains(.band), !(resting && theme == was) { low = pickLow(); fresh.insert(.bass) }
+        else if theme != was, theme.beat == 0 {
+            if low.track == was.track, low.part == was.part { low = theme }
+            else if !fits(low) { low = theme; fresh.insert(.bass) }
+        }
+        if low.beat >= part(low).bars * Self.perBar { low.beat = 0; fresh.insert(.bass) }
         // Барабаны: свой счёт. Новый рисунок с новой темой, если прежний уже наигрался.
         let over = groove.beat >= part(groove).bars * Self.perBar
         if changed || grooveBars >= Self.sameGroove && breather == 0 || (breather == 0 && fresh.contains(.band) && grooveBars >= Self.sameGroove / 2) {
-            let old = part(groove).groove, was = groove; groove = pickGroove(); fresh.formUnion([.drums, .plain])
+            let old = part(groove).groove, from = groove; groove = pickGroove(); fresh.formUnion([.drums, .plain])
             if changed || part(groove).groove != old { grooveBars = 0; breather = 0 }
-            else if grooveBars >= Self.sameGroove { breather = 4; if was == groove { groove.beat = 0 } }
+            else if grooveBars >= Self.sameGroove { breather = 4; if from == groove { groove.beat = 0 } }
         } else if over { groove = nextGroove(); fresh.formUnion([.drums, .plain]) }
         return fresh
     }
@@ -242,6 +277,19 @@ public struct Arranger: Sendable {
     // MARK: выбор
 
     private func parts(_ g: Genre) -> [Place] { tracks.indices.filter { tracks[$0].genre == g && !tracks[$0].isSolo }.flatMap { t in tracks[t].parts.indices.map { Place(track: t, part: $0) } } }
+    private func exhausted(_ g: Genre) -> Bool { parts(g).allSatisfy { !part($0).layers.contains(.band) || (played[g] ?? []).contains($0.key) } }
+    /// Кусок, который в клипе идёт сразу за этим.
+    private func next(after p: Place) -> Place? { tracks[p.track].parts.firstIndex { $0.first == part(p).end }.map { Place(track: p.track, part: $0) } }
+    private func fits(_ l: Place) -> Bool { l.key == theme.key || basses[theme.key]?.contains { $0.key == l.key } == true }
+    /// Бас к теме: в первый раз её собственный, потом пары, которых ещё не было.
+    private mutating func pickLow() -> Place {
+        var own = theme; own.beat = 0
+        if lead == .bass { return own }
+        let all = [own] + (basses[theme.key] ?? []); var left = all.filter { !lows.contains(theme.key * 1_000_000 + $0.key) }
+        if left.isEmpty { lows.subtract(all.map { theme.key * 1_000_000 + $0.key }); left = all }
+        let new = left[0] == own ? own : best(left.map { ($0, 0) })
+        lows.insert(theme.key * 1_000_000 + new.key); return new
+    }
     /// Темы, которых ещё не было в этом круге. Когда сыграны все, круг начинается заново, но не с той же самой.
     private mutating func unheard(_ g: Genre) -> [Place] {
         let all = parts(g).filter { part($0).layers.contains(.band) }, pool = all.isEmpty ? parts(g) : all
@@ -253,7 +301,7 @@ public struct Arranger: Sendable {
         let left = unheard(g)
         // Чем быстрее бежим, тем плотнее тема. Клип по возможности другой, чем только что.
         let want = bright ? 6 : 1.5 + Double(stage) / 2
-        return best(left.map { ($0, abs(part($0).energy - want) * 0.4 + ($0.track == theme.track ? 0.5 : 0)) })
+        return best(left.map { ($0, abs(part($0).energy - want) * 0.4 + ($0.track == theme.track ? 0.5 : 0) + (tracks[$0.track].key == tracks[theme.track].key ? 0 : solo == nil ? 0.8 : 10)) })
     }
     /// Самый дешёвый вариант. Немного случайности, чтобы пробежки отличались.
     private mutating func best(_ from: [(place: Place, cost: Double)]) -> Place {
@@ -280,16 +328,16 @@ public struct Arranger: Sendable {
     // MARK: соло
 
     private mutating func startSolo(_ a: Arch, sameTheme: Bool) -> Set<Layer> {
-        leadBars = a.rare ? Self.longSolo : Self.solo
-        // Записанное соло звучит поверх темы, если оно есть у жанра.
-        let clips = tracks.indices.filter { tracks[$0].genre == genre && tracks[$0].isSolo }.flatMap { t in tracks[t].parts.indices.map { Place(track: t, part: $0) } }
+        leadBars = a.rare ? Self.longSolo : Self.solo; longLead = a.rare; restBars = 0
+        // Записанное соло, если оно есть у жанра, звучит вместо мелодии темы. Обычной арке - фраза, редкой - соло целиком.
+        let key = tracks[theme.track].key, clips = tracks.indices.filter { tracks[$0].genre == genre && tracks[$0].isSolo && tracks[$0].key == key }.flatMap { t in tracks[t].parts.indices.map { Place(track: t, part: $0) } }
         if !clips.isEmpty {
             var left = clips.filter { !(soloed[genre] ?? []).contains($0.key) }
-            if left.isEmpty { soloed[genre] = []; left = clips.filter { $0 != solo }; if left.isEmpty { left = clips } }
-            let s = best(left.map { ($0, part($0).bars >= leadBars ? 0 : 0.5) })
+            if left.isEmpty { soloed[genre] = []; left = clips.filter { $0.key != solo?.key }; if left.isEmpty { left = clips } }
+            let done = soloed[genre] ?? [], whole = clips.filter { next(after: $0) != nil && part($0).first == 0 }
+            let s = a.rare && !whole.isEmpty ? best(whole.map { ($0, (done.contains($0.key) ? 2 : 0) + (done.contains(next(after: $0)!.key) ? 1 : 0)) }) : best(left.map { ($0, 0) })
             soloed[genre, default: []].insert(s.key); solo = s; set(.solo, tracks[s.track].lead)
-            guard a.rare, !sameTheme else { return [.solo] }
-            move(to: pickTheme(genre, bright: true)); return [.solo, .bass, .band]
+            return [.solo]
         }
         // Иначе выходит вперёд один из слоёв: тот, что ярче всего звучит в этом жанре и давно не солировал.
         solo = nil
@@ -315,7 +363,7 @@ public struct Arranger: Sendable {
         let left = unheard(genre)
         return best(left.map { ($0, -part($0).shine(l) * 2 - (long ? part($0).energy * 0.4 : 0)) })
     }
-    private mutating func endSolo() { lead = nil; leadName = nil; leadBars = 0; solo = nil }
+    private mutating func endSolo() { lead = nil; leadName = nil; leadBars = 0; longLead = false; solo = nil }
 
     // MARK: плотность
 
@@ -350,10 +398,14 @@ public struct Arranger: Sendable {
         // Сбитый шаг и передышка: тот же бит, но ровный и простой.
         if plain || breather > 0, s.drums > 0 { set(.plain, max(s.drums, s.plain)); set(.drums, 0) }
         if let arc, !arc.rising { all[Layer.drums.rawValue] *= 0.6; all[Layer.bass.rawValue] *= 0.8; all[Layer.band.rawValue] *= 0.75; set(.pad, max(s.pad, 0.5)) }
+        // Отбивка между кругами тем: мелодия молчит, бит и бас идут.
+        if restBars > 0 { set(.band, 0); set(.pad, max(s.pad, 0.3)) }
         guard let lead else { return all }
         // Солист впереди на любой ступени, но на ходьбе не громче бега. Остальные отступают, но бит и бас идут.
         for l in [Layer.bass, .band, .pad] where l != lead { all[l.rawValue] *= l == .bass ? 0.75 : 0.5 }
         for l in [Layer.drums, .plain] where lead != .drums { all[l.rawValue] *= 0.8 }
+        // Две мелодии сразу не звучат: под записанным соло вместо группы подложка.
+        if lead == .solo { set(.band, 0); set(.pad, max(all[Layer.pad.rawValue], 0.5)) }
         if lead == .drums { if plain { set(.plain, 1.2) } else { set(.drums, 1.3); set(.plain, 0) } } else { set(lead, 0.85 + 0.07 * Double(stage)) }
         return all
     }
