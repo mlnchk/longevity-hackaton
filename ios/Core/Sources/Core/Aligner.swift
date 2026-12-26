@@ -12,6 +12,8 @@ public struct Aligner: Sendable {
     private var samples: [Sample] = []
     private var travelled = 0.0, lastAR: P2?
     private var goalAngle = 0.0, goalShift = P2.zero
+    /// Поворот, который уже узнали: от него отталкиваемся, когда след начинается заново.
+    private var known = 0.0
     public private(set) var angle = 0.0, shift = P2.zero
     public private(set) var ready = false
     public private(set) var way: Int?
@@ -27,7 +29,7 @@ public struct Aligner: Sendable {
             let d = simd_distance(ar, l)
             if d > 3 {
                 // Место на карте остаётся прежним, ворота не пропадают, следующие точки GPS всё уточнят.
-                let keep = toMap(l); samples = []; goalAngle = angle; shift = keep - Self.rot(ar, angle); goalShift = shift
+                restart(at: toMap(l), ar: ar)
             } else { travelled += d }
         }
         lastAR = ar
@@ -38,6 +40,10 @@ public struct Aligner: Sendable {
         let target = Self.rot(ar, goalAngle) + goalShift
         shift = here + (target - here) * k - Self.rot(ar, angle)
     }
+
+    /// Камера отдыхала, а бегун бежал дальше. Поворот прежний, место берём с карты.
+    public mutating func resume(at map: P2, ar: P2) { if ready { restart(at: map, ar: ar) }; lastAR = ar }
+    private mutating func restart(at map: P2, ar: P2) { samples = []; known = goalAngle; angle = goalAngle; shift = map - Self.rot(ar, angle); goalShift = shift }
 
     /// Первое грубое совмещение: бегун стоит в `map`, поворот берём с компаса ARKit.
     public mutating func seed(at map: P2) {
@@ -70,7 +76,7 @@ public struct Aligner: Sendable {
             c += w * simd_dot(a, m); s += w * (a.x * m.y - a.y * m.x)
         }
         // Компасу верим с разбросом около 12 градусов: пока след короткий, поворот почти не трогаем.
-        goalAngle = atan2(s, c + 1 / 0.044)
+        goalAngle = atan2(s + sin(known) / 0.044, c + cos(known) / 0.044)
         goalShift = cm - Self.rot(ca, goalAngle)
     }
 }

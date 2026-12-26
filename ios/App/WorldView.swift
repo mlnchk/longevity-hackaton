@@ -7,7 +7,7 @@ import SwiftUI
 
 /// Камера с воротами на реальных дорожках. В симуляции вместо камеры рисуется тот же парк по данным карты.
 struct WorldView: UIViewRepresentable {
-    let model: RunModel
+    let model: RunModel, lens: RunModel.Lens
     func makeCoordinator() -> WorldScene { WorldScene(model) }
     func makeUIView(context: Context) -> ARView {
         #if targetEnvironment(simulator)
@@ -17,11 +17,11 @@ struct WorldView: UIViewRepresentable {
         #endif
         context.coordinator.attach(v); return v
     }
-    func updateUIView(_ v: ARView, context: Context) {}
+    func updateUIView(_ v: ARView, context: Context) { context.coordinator.set(lens, v) }
     static func dismantleUIView(_ v: ARView, coordinator: WorldScene) { coordinator.detach(v) }
 }
 
-@MainActor final class WorldScene {
+@MainActor final class WorldScene: NSObject {
     private let model: RunModel
     private weak var view: ARView?
     private var sub: (any Cancellable)?
@@ -29,7 +29,7 @@ struct WorldView: UIViewRepresentable {
     /// Дальше этого ворота не рисуем: их уже не разглядеть.
     static let sight = 110.0
     private var shown: [Int: Entity] = [:], signs: [Int: (e: Entity, arrow: Entity)] = [:], bursting: [(e: Entity, t: Double)] = []
-    private var geo = false, lastGeo = 0.0
+    private var geo = false, lastGeo = 0.0, lens = RunModel.Lens.live, lastPose = 0.0
     private var ground: Float = -1.35, time = 0.0, lastRay = 0.0
     private var scenery: Scenery?
     init(_ m: RunModel) { model = m }
@@ -50,24 +50,48 @@ struct WorldView: UIViewRepresentable {
         #endif
     }
 
-    private func startAR(_ v: ARView) {
+    /// Камера под картой. Отдых: кадр не рисуется, но ARKit следит за местом, поэтому ворота после подъёма стоят там же.
+    /// Сон: сессия выключена, после него ARKit начинает заново.
+    func set(_ next: RunModel.Lens, _ v: ARView) {
+        guard next != lens else { return }
+        let was = lens; lens = next
+        v.isHidden = next != .live; root.isEnabled = next == .live
         #if !targetEnvironment(simulator)
+        guard !model.isDemo else { return }
+        switch next {
+        case .live: if was == .asleep { startAR(v) } else if !geo { v.session.run(world(v, light: false)) }
+        case .resting: if !geo, was == .live { v.session.run(world(v, light: true)) }
+        case .asleep: v.session.pause()
+        }
+        #endif
+    }
+
+    #if !targetEnvironment(simulator)
+    /// `light` - только слежение за местом: без людей, плоскостей и сетки окружения.
+    private func world(_ v: ARView, light: Bool) -> ARWorldTrackingConfiguration {
         let c = ARWorldTrackingConfiguration()
         c.worldAlignment = .gravityAndHeading
+        if light { return c }
         c.planeDetection = [.horizontal]; c.environmentTexturing = .automatic
         // Прохожие закрывают собой ворота, которые стоят за ними.
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentationWithDepth) { c.frameSemantics.insert(.personSegmentationWithDepth) }
         // На iPhone с LiDAR ворота прячутся ещё и за деревьями и столбами.
         if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) { c.sceneReconstruction = .mesh; v.environment.sceneUnderstanding.options.insert(.occlusion) }
+        return c
+    }
+    #endif
+    private func startAR(_ v: ARView) {
+        #if !targetEnvironment(simulator)
+        geo = false; model.arRestarted(); v.session.delegate = self
         v.renderOptions.insert(.disableMotionBlur)
-        v.session.run(c, options: [.resetTracking, .removeExistingAnchors])
+        v.session.run(world(v, light: false), options: [.resetTracking, .removeExistingAnchors])
         // Где Apple умеет узнавать улицу по камере, точность около метра. Где не умеет, остаётся GPS.
         guard ARGeoTrackingConfiguration.isSupported else { return }
         let g = model.network.projection.geo(model.here)
         ARGeoTrackingConfiguration.checkAvailability(at: CLLocationCoordinate2D(latitude: g.lat, longitude: g.lon)) { [weak self, weak v] ok, error in
             print("Привязка Apple по камере здесь:", ok ? "доступна" : "недоступна", error?.localizedDescription ?? "")
             Task { @MainActor in
-                guard ok, let self, let v, self.view === v, self.model.camera else { return }
+                guard ok, let self, let v, self.view === v, self.lens == .live, !self.geo else { return }
                 let c = ARGeoTrackingConfiguration(); c.planeDetection = [.horizontal]; c.environmentTexturing = .automatic
                 if ARGeoTrackingConfiguration.supportsFrameSemantics(.personSegmentationWithDepth) { c.frameSemantics.insert(.personSegmentationWithDepth) }
                 self.geo = true; v.session.run(c)
@@ -77,7 +101,7 @@ struct WorldView: UIViewRepresentable {
     }
 
     private func frame(_ dt: Double) {
-        guard let v = view, model.phase == .running else { return }
+        guard let v = view, model.phase == .running, lens == .live else { return }
         time += dt
         var cam = SIMD3<Float>(0, 1.6, 0)
         model.step()
@@ -90,23 +114,7 @@ struct WorldView: UIViewRepresentable {
         } else {
             #if !targetEnvironment(simulator)
             guard let f = v.session.currentFrame else { return }
-            let m = f.camera.transform, z = m.columns.2; cam = SIMD3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
-            var ok = false
-            switch f.camera.trackingState {
-            case .normal: ok = true; model.trackingIssue = nil
-            case .limited(.excessiveMotion): ok = true; model.trackingIssue = "Телефон сильно трясёт. Держи камеру ровнее"
-            case .limited(.insufficientFeatures): model.trackingIssue = "Камере не за что зацепиться. Направь её на дорогу впереди"
-            case .limited(.relocalizing): model.trackingIssue = "Вспоминаю место. Направь камеру туда же, куда раньше"
-            case .limited: model.trackingIssue = "Осматриваюсь. Наведи камеру на дорогу и сделай пару шагов"
-            case .notAvailable: model.trackingIssue = "Камера ещё не готова"
-            @unknown default: break
-            }
-            if geo, f.geoTrackingStatus?.state == .localized, time - lastGeo > 1 {
-                lastGeo = time
-                v.session.getGeoLocation(forPoint: cam) { [weak self] at, _, error in if error == nil { Task { @MainActor in self?.model.geoFix(GeoPoint(lat: at.latitude, lon: at.longitude)) } } }
-            }
-            let p = P2(Double(cam.x), Double(-cam.z))
-            model.arMoved(to: p, heading: atan2(Double(z.z), Double(-z.x)), tracking: ok, dt: dt)
+            cam = follow(f, v, dt)
             if time - lastRay > 0.4 {
                 lastRay = time
                 let y = v.raycast(from: CGPoint(x: v.bounds.midX, y: v.bounds.height * 0.88), allowing: .estimatedPlane, alignment: .horizontal).first?.worldTransform.columns.3.y
@@ -123,6 +131,31 @@ struct WorldView: UIViewRepresentable {
             b.e.scale = .one * (1 + k * 0.9); b.e.components.set(OpacityComponent(opacity: 1 - k)); return true
         }
     }
+
+    #if !targetEnvironment(simulator)
+    /// Поза из кадра ARKit уходит в игру, рисует её кто-нибудь или нет.
+    private func follow(_ f: ARFrame, _ v: ARView, _ dt: Double) -> SIMD3<Float> {
+        let m = f.camera.transform, z = m.columns.2, cam = SIMD3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+        var ok = false
+        switch f.camera.trackingState {
+        case .normal: ok = true; model.trackingIssue = nil
+        case .limited(.excessiveMotion): ok = true; model.trackingIssue = "Телефон сильно трясёт. Держи камеру ровнее"
+        case .limited(.insufficientFeatures): model.trackingIssue = "Камере не за что зацепиться. Направь её на дорогу впереди"
+        case .limited(.relocalizing): model.trackingIssue = "Вспоминаю место. Направь камеру туда же, куда раньше"
+        case .limited: model.trackingIssue = "Осматриваюсь. Наведи камеру на дорогу и сделай пару шагов"
+        case .notAvailable: model.trackingIssue = "Камера ещё не готова"
+        @unknown default: break
+        }
+        if geo, f.geoTrackingStatus?.state == .localized, time - lastGeo > 1 {
+            lastGeo = time
+            v.session.getGeoLocation(forPoint: cam) { [weak self] at, _, error in if error == nil { Task { @MainActor in self?.model.geoFix(GeoPoint(lat: at.latitude, lon: at.longitude)) } } }
+        }
+        // Камера смотрит в землю - направление берём по верхнему краю телефона.
+        let x = m.columns.0, side = SIMD2(Double(-z.x - x.x), Double(z.z + x.z))
+        model.arMoved(to: P2(Double(cam.x), Double(-cam.z)), heading: atan2(side.y, side.x), tracking: ok, dt: dt)
+        return cam
+    }
+    #endif
 
     /// Точка карты на земле мира AR и поворот для предмета, который смотрит вдоль `direction`.
     private func spot(_ p: P2) -> SIMD3<Float> { let a = model.aligner.toAR(p); return SIMD3(Float(a.x), ground, Float(-a.y)) }
@@ -167,6 +200,22 @@ struct WorldView: UIViewRepresentable {
         for (id, s) in signs where !keep.contains(id) { s.e.removeFromParent(); signs[id] = nil }
     }
     private func burst(_ g: Gate) { if let x = shown.removeValue(forKey: g.id) { bursting.append((x, time)) } }
+}
+
+extension WorldScene: ARSessionDelegate {
+    /// Пока камера отдыхает, кадров сцены нет, и позу берём отсюда, десять раз в секунду.
+    nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        #if !targetEnvironment(simulator)
+        MainActor.assumeIsolated {
+            guard lens == .resting, let v = view, model.phase == .running, frame.timestamp - lastPose > 0.1 else { return }
+            let dt = min(0.5, frame.timestamp - lastPose); lastPose = frame.timestamp; time += dt; _ = follow(frame, v, dt)
+        }
+        #endif
+    }
+    /// Экран гас или звонили: бегун убежал, и узнать прежнее место ARKit не сможет. Начинаем заново.
+    nonisolated func sessionInterruptionEnded(_ session: ARSession) {
+        MainActor.assumeIsolated { if let v = view, lens != .asleep { startAR(v); if lens == .resting { lens = .live; set(.resting, v) } } }
+    }
 }
 
 /// Предметы мира. Цвета не зависят от освещения: на солнце они остаются яркими.

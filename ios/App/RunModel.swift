@@ -1,3 +1,4 @@
+import ARKit
 import AVFoundation
 import Core
 import CoreLocation
@@ -52,8 +53,15 @@ import UIKit
     /// Ошибка GPS в метрах, `nil`, пока точек нет.
     private(set) var accuracy: Double?
     private(set) var bySteps = false
-    /// Камера с AR вместо карты.
-    private(set) var camera = false
+    /// Панель с картой поверх камеры.
+    private(set) var panel = Panel()
+    /// Палец держит панель: камера просыпается сразу, не дожидаясь нового уровня.
+    @ObservationIgnored var pulling = false
+    /// Камера под панелью. Отдыхает: ничего не рисует, но помнит, где она. Спит: выключена совсем.
+    enum Lens { case live, resting, asleep }
+    private(set) var lens = Lens.live
+    /// Есть чем смотреть: камера разрешена и ARKit работает на этом устройстве.
+    private(set) var canSee = false
     /// Тестовая раскладка: редкие ворота рядом, ступени открываются быстро.
     var testLayout = UserDefaults.standard.bool(forKey: "testLayout") { didSet { UserDefaults.standard.set(testLayout, forKey: "testLayout"); rebuild(at: here) } }
     /// Скорость симуляции, км/ч.
@@ -77,6 +85,10 @@ import UIKit
     @ObservationIgnored private let audio = AudioOutput()
     @ObservationIgnored private let location = CLLocationManager()
     @ObservationIgnored private let pedometer = CMPedometer()
+    @ObservationIgnored private let motion = CMMotionManager()
+    @ObservationIgnored private var grip = Grip()
+    @ObservationIgnored private var coveredAt: Double?
+    @ObservationIgnored private var heated = false
     @ObservationIgnored private var track = GroundTrack(at: .zero)
     @ObservationIgnored private var drive = Drive()
     @ObservationIgnored private var clock = 0.0
@@ -118,7 +130,8 @@ import UIKit
         location.activityType = .fitness
         rebuild(at: .zero); bootAt = .now; lastRun = Recorder.last()
         #if DEBUG
-        // Для проверки из терминала: simctl launch ... -demo YES -kmh 16 -camera YES -warp 10 -finish 20
+        // Для проверки из терминала: simctl launch ... -demo YES -kmh 16 -panel low|mid|top -warp 10 -finish 20. -camera YES то же, что -panel low.
+        // -hot YES включает перегрев, -blind YES отбирает камеру.
         let d = UserDefaults.standard, end = d.integer(forKey: "finish")
         // -finish 20 -play YES -seek 60 открывает итог и играет запись, -again YES возвращается на карту и стартует снова.
         if end > 0 { Task {
@@ -130,7 +143,6 @@ import UIKit
         if d.bool(forKey: "last") { openLast(); return }
         if d.bool(forKey: "demo") {
             startDemo(); warp = max(1, d.integer(forKey: "warp"))
-            if d.bool(forKey: "camera") { toggleCamera() }
             if d.integer(forKey: "kmh") > 0 { demoSpeed = Double(d.integer(forKey: "kmh")) }
             return
         }
@@ -264,24 +276,30 @@ import UIKit
     }
     private func begin() {
         aligner = Aligner(); drive = Drive(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; geoAt = -10; lastPing = 0
-        target = nil; level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; camera = false; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
+        target = nil; level = 0; score = 0; seconds = 0; caught = 0; speed = 0; knownRares = []; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
         let rate = audio.sampleRate, s = Synth(sampleRate: rate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970), usual: isDemo ? beginnerPace : Self.usual); synth = s; jam = s.jam; ahead = nil; fork = nil
         recorder = Recorder(sampleRate: rate); audio.play(s, into: recorder, rate: rate)
+        panel = Panel(); grip = Grip(); pulling = false; coveredAt = nil; heated = false; lens = .live; trackingIssue = nil; arPosition = nil
+        #if DEBUG
+        let d = UserDefaults.standard
+        if let l = ["low": Panel.Level.low, "mid": .mid, "top": .top][d.string(forKey: "panel") ?? (d.bool(forKey: "camera") ? "low" : "")] { panel = Panel(l) }
+        #endif
+        watchCamera(); watchHands()
         phase = .running; UIApplication.shared.isIdleTimerDisabled = true; lastStep = CACurrentMediaTime()
         timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                // С камерой шаги идут от её кадров. Без неё и с погасшим экраном - от таймера.
+                // Пока камера рисует, шаги идут от её кадров. Без неё и с погасшим экраном - от таймера.
                 let idle = CACurrentMediaTime() - self.lastStep
-                if idle > (self.camera ? 0.1 : UIApplication.shared.applicationState == .active ? 0.01 : 0.06) { self.step() }
+                if idle > (self.canSee && self.lens == .live ? 0.1 : UIApplication.shared.applicationState == .active ? 0.01 : 0.06) { self.step() }
             }
         }
-        say(network.playable.isEmpty ? "Беги, ворота появятся впереди" : "Беги к ближайшим воротам")
+        say(!canSee ? "Камеры нет, играем по карте" : network.playable.isEmpty ? "Беги, ворота появятся впереди" : "Беги к ближайшим воротам")
     }
     func finish() {
         timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
         if !isDemo, let v = synth?.jam.usual { Self.usual = v }
-        demo = nil; onPass = nil; mark(); audio.stop(); recorder?.close(); toast = nil; camera = false; UIApplication.shared.isIdleTimerDisabled = false
+        demo = nil; onPass = nil; mark(); audio.stop(); recorder?.close(); toast = nil; motion.stopDeviceMotionUpdates(); UIApplication.shared.isIdleTimerDisabled = false
         playback = recorder.flatMap { Playback($0.folder) }; finished = recorder?.log ?? RunLog(); recorder = nil; phase = .done
     }
     /// Прошлая пробежка из файла.
@@ -295,21 +313,56 @@ import UIKit
         if isDemo { isDemo = false; located = false; loaded = nil; loadTask?.cancel(); loadTask = nil; network = .empty(origin: Self.campus); status = .locating; here = .zero }
         rebuild(at: here); bootAt = .now; findPlace()
     }
-    func toggleCamera() {
-        if camera { camera = false; return }
-        if !isDemo, [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)) { say("Камера выключена в Настройках"); return }
-        aligner = Aligner(); arPosition = nil; lastAR = -10; geoAt = -10; trackingIssue = nil; camera = true
+    // MARK: панель и камера
+
+    func pull(to l: Panel.Level) { panel.pull(to: l); watchCamera() }
+    /// Подняли телефон - панель вниз, опустили - вверх. Без датчика панель двигают только руками.
+    private func watchHands() {
+        guard !isDemo, motion.isDeviceMotionAvailable else { return }
+        motion.deviceMotionUpdateInterval = 0.05
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] d, _ in
+            guard let g = d?.gravity else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.phase == .running, !self.pulling, let h = self.grip.update(gravity: SIMD3(g.x, g.y, g.z), dt: 0.05) else { return }
+                self.panel.held(h); self.watchCamera()
+            }
+        }
+    }
+    /// Решает, работает ли камера: под картой она отдыхает, через 45 секунд засыпает, на перегретом телефоне спит.
+    private func watchCamera() {
+        var can = isDemo || ARWorldTrackingConfiguration.isSupported && ![.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)), heat = ProcessInfo.processInfo.thermalState
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "blind") { can = false }
+        if UserDefaults.standard.bool(forKey: "hot") { heat = .serious }
+        #endif
+        if can != canSee || clock == 0 { canSee = can; if !can { say("Камеры нет, играем по карте") } }
+        // Просыпается, только когда телефон остыл по-настоящему, а не на границе.
+        let hotNow = heated ? heat != .nominal && heat != .fair : heat == .serious || heat == .critical
+        if hotNow != heated { heated = hotNow; say(hotNow ? "Телефон нагрелся, камера отдыхает" : "Телефон остыл, камера снова работает") }
+        let locked = !can || heated
+        if locked != panel.locked { panel.lock(locked); if !locked, let h = grip.hold { panel.held(h) } }
+        // Телефон в кармане с открытой камерой: смотреть ей не на что.
+        if panel.level == .mid, grip.hold == .lowered, !pulling, clock - lastAR > 30, clock > 40 { panel.pull(to: .top) }
+        var next = Lens.live
+        if locked { next = .asleep }
+        else if panel.level == .top, !pulling {
+            let since = coveredAt ?? clock; coveredAt = since
+            next = clock - since > 45 ? .asleep : clock - since > 1.2 ? .resting : lens
+        } else { coveredAt = nil }
+        if next != lens { lens = next }
     }
 
     /// Поза камеры из ARKit (или симуляции) в метрах мира AR.
     func arMoved(to p: P2, heading: Double, tracking: Bool, dt: Double) {
         if tracking {
-            // Камера долго молчала (экран был погашен): старое совмещение уже ни о чём, начинаем с места на карте.
-            if clock - lastAR > 2 { aligner = Aligner() }
+            // Камера долго молчала: поворот тот же, место берём с карты.
+            if clock - lastAR > 2 { aligner.resume(at: track.position, ar: p) }
             aligner.moved(to: p, dt: dt); aligner.seed(at: track.position); arPosition = p; lastAR = clock
         }
-        look = heading + aligner.angle
+        if tracking || clock - lastAR < 0.6 { look = heading + aligner.angle }
     }
+    /// ARKit начал с нуля: прежнее совмещение ни о чём.
+    func arRestarted() { aligner = Aligner(); arPosition = nil; geoAt = -10 }
 
     /// Точная точка от визуальной привязки Apple.
     func geoFix(_ g: GeoPoint) { geoAt = clock; aligner.fix(network.projection.meters(g), accuracy: 1, course: nil, network: nil) }
@@ -330,6 +383,7 @@ import UIKit
             let was = jam?.take; jam = synth?.jam
             // Партия дописана и закрепилась в треке.
             if was != nil, jam?.take == nil { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            watchCamera()
             fork = run?.fork(ahead: here, look: look)
             ahead = nearest().map { ($0, simd_distance($0.position, here)) }
             let lv = Stage.level(score) + Stage.lift(score); if lv != level { level = lv; if lv >= Stage.all.count - 1 { say(Stage.title(score)) } }
@@ -343,7 +397,7 @@ import UIKit
         }
         let cadence = clock - steps.at < 5 ? steps.cadence : 0
         track.advance(dt, cadence: cadence)
-        if camera, clock - lastAR < 0.6, aligner.ready, let ar = arPosition { here = aligner.toMap(ar) }
+        if clock - lastAR < 0.6, aligner.ready, let ar = arPosition { here = aligner.toMap(ar) }
         else { here = track.position; if let c = track.course, track.speed > 0.7, clock - lastAR > 0.6 { look = c } }
 
         let v = track.speed
@@ -370,10 +424,10 @@ import UIKit
     }
     private func findHint() -> String? {
         let near = nearest(), d = near.map { simd_distance($0.position, here) }
-        if camera {
+        if canSee, lens == .live, panel.level != .top {
             if clock - lastAR > 1 { return trackingIssue ?? "Включаю камеру. Наведи её на дорогу впереди" }
             guard let d else { return empty }
-            if d > WorldScene.sight { return "Ворот в кадре нет: ближайшие в \(Int(d)) м, стрелка внизу" }
+            if d > WorldScene.sight { return "Ворот в кадре нет: ближайшие в \(Int(d)) м, беги по стрелке" }
             if clock - geoAt > 5, let a = accuracy, a > 25 { return "GPS врёт на \(Int(a)) м: ворота могут стоять мимо дороги" }
             return nil
         }
@@ -418,7 +472,7 @@ import UIKit
     /// Точка GPS в метрах карты.
     private func gpsFix(_ p: P2, accuracy a: Double, speed v: Double?, course: Double?) {
         track.fix(p, accuracy: a, speed: v, course: course, network: network)
-        if camera, clock - lastAR < 0.6, clock - geoAt > 5 { aligner.fix(p, accuracy: a, course: course, network: network) }
+        if clock - lastAR < 0.6, clock - geoAt > 5 { aligner.fix(p, accuracy: a, course: course, network: network) }
     }
 }
 
@@ -439,7 +493,7 @@ extension RunModel: CLLocationManagerDelegate {
         MainActor.assumeIsolated {
             guard h.headingAccuracy >= 0, !isDemo else { return }
             let a = (90 - (h.trueHeading >= 0 ? h.trueHeading : h.magneticHeading)) * .pi / 180
-            track.facing = a; if !camera, track.speed < 0.7 { look = a }
+            track.facing = a; if clock - lastAR > 0.6, track.speed < 0.7 { look = a }
         }
     }
     nonisolated func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}

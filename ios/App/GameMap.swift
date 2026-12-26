@@ -116,12 +116,14 @@ struct GameMap: View {
     let mode: Mode, camera: MapCamera
     /// Сколько места снизу и сверху занимают панели.
     var bottom: CGFloat = 0, top: CGFloat = 0
+    /// Карту не видно: кадры не рисуем.
+    var asleep = false
     @Environment(RunModel.self) private var m
 
     var body: some View {
         // Состояние кадра живёт в `camera`, а не в @State: замыкание Canvas видит @State устаревшим,
         // и на стоянке карта оставалась пустой.
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: false)) { t in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: asleep)) { t in
             Canvas(rendersAsynchronously: false) { g, s in
                 advance(t.date.timeIntervalSinceReferenceDate, s); draw(&g, s, t.date.timeIntervalSinceReferenceDate)
             }
@@ -129,7 +131,7 @@ struct GameMap: View {
         .background(Self.grass)
         .overlay { if mode != .trail { MapTouch(camera: camera) { m.select(hit($0)) } } }
         // Часы и заряд читаются на светлой карте.
-        .overlay(alignment: .top) { if mode != .trail { LinearGradient(colors: [night.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom).frame(height: 66).allowsHitTesting(false) } }
+        .overlay(alignment: .top) { if mode == .home { LinearGradient(colors: [night.opacity(0.75), .clear], startPoint: .top, endPoint: .bottom).frame(height: 66).allowsHitTesting(false) } }
         .accessibilityElement().accessibilityLabel("Карта с воротами вокруг").accessibilityValue("ворот рядом: \(m.run?.near(m.place, radius: 150).count ?? 0)")
     }
 

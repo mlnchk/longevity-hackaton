@@ -346,3 +346,44 @@ func replayFollowsTheSound() {
     #expect(back.points[back.index(at: 15.5)!].level == 2)
     #expect(back.lineup(at: 10) == [.init(instrument: .bass, genre: .dnb), .init(instrument: .kick, genre: .lofi)]); #expect(back.lineup(at: 20) == [.init(instrument: .kick, genre: .lofi), .init(instrument: .bass, genre: .techno)])
 }
+
+// MARK: телефон в руке и панель
+
+/// Гравитация в осях телефона, когда задняя камера смотрит на `tilt` градусов выше горизонта.
+func gravity(_ tilt: Double) -> SIMD3<Double> { let a = tilt * .pi / 180; return SIMD3(0, -cos(a), sin(a)) }
+/// Держит телефон `sec` секунд, возвращает все смены положения и секунду каждой.
+func hold(_ g: inout Grip, _ sec: Double, _ at: (Double) -> SIMD3<Double>) -> [(at: Double, hold: Grip.Hold)] {
+    (0..<Int(sec / 0.05)).compactMap { i in let t = Double(i) * 0.05; return g.update(gravity: at(t), dt: 0.05).map { (t, $0) } }
+}
+@Test func raisingThePhoneShowsTheRoadAndLoweringItShowsTheMap() throws {
+    var g = Grip(), panel = Panel()
+    for h in hold(&g, 3, { _ in gravity(-65) }) { panel.held(h.hold) }; #expect(panel.level == .top)
+    let up = hold(&g, 3) { _ in gravity(-8) }; for h in up { panel.held(h.hold) }
+    #expect(panel.level == .low); #expect((0.4...1.1).contains(try #require(up.first).at), "через полсекунды, а не сразу")
+    #expect(hold(&g, 3) { _ in gravity(-35) }.isEmpty, "чуть наклонил - ничего не меняется")
+    for h in hold(&g, 2, { _ in gravity(-88) }) { panel.held(h.hold) }; #expect(panel.level == .top)
+}
+@Test(arguments: [1.3, 2.7]) func swingingTheArmDoesNotMoveThePanel(steps: Double) {
+    // Телефон в руке перед собой, кисть ходит на 30° вверх и вниз в такт шагам.
+    var g = Grip(); _ = hold(&g, 3) { _ in gravity(-15) }; #expect(g.hold == .raised)
+    #expect(hold(&g, 60) { t in gravity(-18 + 30 * sin(2 * .pi * steps * t)) }.isEmpty)
+    // Рука опущена и машет: телефон боком, камера смотрит куда попало.
+    var low = Grip(); _ = hold(&low, 3) { _ in SIMD3(-0.95, -0.2, 0.2) }; #expect(low.hold == .lowered)
+    #expect(hold(&low, 60) { t in let a = 0.7 * sin(2 * .pi * steps * t); return SIMD3(-cos(a), -0.2 + sin(a) * 0.8, 0.2) }.isEmpty)
+}
+@Test func panelPulledByHandStaysUntilThePhoneMoves() {
+    var g = Grip(), panel = Panel(); for h in hold(&g, 2, { _ in gravity(-10) }) { panel.held(h.hold) }
+    panel.pull(to: .top); for h in hold(&g, 60, { t in gravity(-10 + 12 * sin(t * 9)) }) { panel.held(h.hold) }
+    #expect(panel.level == .top, "потянул сам - панель не спорит")
+    for h in hold(&g, 2, { _ in gravity(-70) }) + hold(&g, 2, { _ in gravity(-10) }) { panel.held(h.hold) }; #expect(panel.level == .low)
+    panel.lock(true); #expect(panel.level == .top); panel.pull(to: .low); #expect(panel.level == .top, "без камеры играем по карте")
+}
+/// Панель закрыла камеру на полминуты, бегун пробежал дальше, и ARKit всё это время молчал.
+@Test func gatesStayOnTheRoadAfterTheCameraRested() throws {
+    let n = try park(); var me = Runner(n, through: routes["Ang Kaew"]!), al = Aligner()
+    let twist = 0.21, start = me.position; func ar(_ p: P2) -> P2 { let d = p - start; return P2(d.x * cos(-twist) - d.y * sin(-twist), d.x * sin(-twist) + d.y * cos(-twist)) }
+    func run(_ sec: Double) { for i in 0..<Int(sec * 10) { me.advance(beginnerPace / 10); al.moved(to: ar(me.position), dt: 0.1); al.seed(at: me.position); if i % 10 == 0 { al.fix(me.position, accuracy: 5, course: nil, network: n) } } }
+    run(90); let known = al.angle; #expect(abs(known - twist) < 0.08)
+    me.advance(beginnerPace * 30); al.resume(at: me.position, ar: ar(me.position)); run(5)
+    #expect(abs(al.angle - twist) < 0.09, "поворот, который узнали, не забыт"); #expect(simd_distance(al.toMap(ar(me.position)), me.position) < 2)
+}
