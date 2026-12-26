@@ -7,11 +7,16 @@
 Most beginners quit running because it is boring and hard. Runner DJ gives them a reason to go a little further: there is always another arch down the road, and it changes what you hear.
 
 <p>
-  <img src="docs/images/arches.jpg" height="420" alt="Two orange arches standing across a park road, the nearer one 12 metres away">
-  <img src="docs/images/map.jpg" height="420" alt="Dark map with pink, green and white streets and arches where the colours meet">
+  <img src="docs/images/home.jpg" height="440" alt="Start screen: streets by a lake coloured by genre, genre buttons and the Run button">
+  <img src="docs/images/run-arch.jpg" height="440" alt="Running along a lake towards a pink arch 22 metres away, with the map below">
+  <img src="docs/images/run-switch.jpg" height="440" alt="A green arch 17 metres away where the street changes from Hyperpop to Garage">
 </p>
 
-*Design renders: arches on a road, and the map during a run.*
+*Screenshots from the simulator. It has no camera, so the park above the map is drawn; on an iPhone you see the real road there:*
+
+<img src="docs/images/arches.jpg" height="440" alt="Two orange arches standing across a park road, the nearer one 12 metres away">
+
+*Design render of the arches on a photo of a road.*
 
 ## What it does
 
@@ -19,6 +24,7 @@ Most beginners quit running because it is boring and hard. Runner DJ gives them 
 - **Streets have genres.** Roads around you are split into coloured zones: Funk, Hyperpop, Industrial, Orchestral and Garage. You pick which ones you want before the run.
 - **Arches change the music.** Run through an arch of another colour and the track builds up, drops and switches genre. An arch in the colour of your street starts a solo. White arches with a "?" are a surprise.
 - **AR on real roads.** Raise the phone and the arches stand on the road ahead. Lower it and you get the map. Keep it in your pocket and the game still works by GPS and sound.
+- **Holograms hide memes.** Closed holograms stand by the road. Samantha notices something glowing on your left or right; point the camera at it and it opens.
 - **Samantha runs with you.** A voice companion tells you what is ahead and jokes a little. After a few minutes of steady running she asks a question and listens to how easily you answer: the "talk test", a simple way to tell whether you are going too hard.
 - **Your run becomes a track.** At the finish you see your pace as coloured bars and can play back the music you made, while a runner on the map follows it.
 
@@ -96,4 +102,4 @@ This is a hackathon prototype, built in December 2026. It has been tried on shor
 
 - Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL.
 - Music clips were generated with AI and split into layers with SCNet.
-- Road photo in the first picture: [Walking path at Lumphini Park](https://commons.wikimedia.org/wiki/File:Walking_path_at_Lumphini_Park.jpg) by Thanapas.som, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). We added the arches; the edited picture is under the same licence.
+- Road photo in the design render: [Walking path at Lumphini Park](https://commons.wikimedia.org/wiki/File:Walking_path_at_Lumphini_Park.jpg) by Thanapas.som, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). We added the arches; the edited picture is under the same licence.
