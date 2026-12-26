@@ -7,7 +7,9 @@ public final class Synth: @unchecked Sendable {
         public var level = 0, fraction = 0.0, lift = 0
         /// Каденс, шагов в минуту. Один шаг - одна доля.
         public var bpm = 160.0
-        /// 0 - стоишь, звук глухой. 1 - бежишь.
+        /// Голоса собранных редких нот, звучат до конца пробежки.
+        public var rares: Set<RareSound> = []
+        /// 0 - стоишь, звук глухой. 0,5 - идёшь, ударные мягче. 1 - бежишь.
         public var effort = 1.0
         public var volume = 1.0
     }
@@ -22,7 +24,7 @@ public final class Synth: @unchecked Sendable {
     private var shared = Control(), queue: [Hit] = [], wantBar = false
     private var beatOut = 0.0, stageOut = 0
 
-    private var c = Control(), voices = [Voice](repeating: Voice(), count: 72), nextVoice = 0
+    private var c = Control(), voices = [Voice](repeating: Voice(), count: 72 + 24), nextVoice = 0, nextRare = 0
     private var bpm = 160.0, step = -1, left = 0.0, active = 0, seed: SeededRandom, noise: UInt32 = 0x1234_5678
     private var duck = 1.0, cutoff = 300.0, lp = [Double](repeating: 0, count: 8), amount = 0.0
     private let root: Double, prog: [[Int]], arp: [Int], tune: [[Int?]], bassLine: [Int]
@@ -61,6 +63,16 @@ public final class Synth: @unchecked Sendable {
         if record { for (k, d) in [0, 2, 4, 7, 9, 11, 14].enumerated() { queue.append(Hit(kind: .bell, f: hz(ch + d, 4), amp: 0.2, pan: pan * (1 - Double(k) / 7), dur: 1.4, delay: Int(Double(k) * 0.055 * sr), bright: 1)) } }
         else { queue.append(Hit(kind: .bell, f: hz(ch + up, 4), amp: 0.2, pan: pan, dur: 0.9, delay: 0, bright: 0.6)) }
     }
+    /// Редкая нота: взлёт, удар и аккорд нового голоса.
+    public func collect(rare: RareSound) {
+        lock.lock(); defer { lock.unlock() }
+        queue.append(Hit(kind: .crash, f: 0, amp: 0.4, pan: 0, dur: 2.6, delay: 0, bright: 1))
+        queue.append(Hit(kind: .sub, f: hz(chord, 1), amp: 0.7, pan: 0, dur: 1.4, delay: 0, bright: 1))
+        for (k, d) in [0, 2, 4, 7, 9, 11, 14, 16, 18, 21].enumerated() {
+            let kind: Kind = rare == .bells ? .bell : rare == .strings ? .pluck : .lead
+            queue.append(Hit(kind: kind, f: hz(chord + d, rare == .horn ? 3 : 4), amp: 0.26, pan: Double(k % 3 - 1) * 0.6, dur: 1.2, delay: Int(Double(k) * 0.07 * sr), bright: 1))
+        }
+    }
     /// Звуковой маяк ближайшей ноты.
     public func ping(pan: Double, near: Double) { lock.lock(); queue.append(Hit(kind: .bell, f: hz(chord + 14, 4), amp: 0.03 + 0.05 * near, pan: pan, dur: 0.35, delay: 0, bright: 0.2)); lock.unlock() }
     /// Доля внутри шага 0...1 и ступень, которая реально звучит: для анимации.
@@ -76,8 +88,14 @@ public final class Synth: @unchecked Sendable {
     private var chord: Int { prog[(bar / 8) % 2][bar % 4] }
 
     private func play(_ k: Kind, _ f: Double = 0, _ amp: Double, _ dur: Double, pan: Double = 0, delay: Int = 0, bright: Double = 0.5) {
-        for _ in 0..<voices.count { nextVoice = (nextVoice + 1) % voices.count; if !voices[nextVoice].on { break } }
+        for _ in 0..<72 { nextVoice = (nextVoice + 1) % 72; if !voices[nextVoice].on { break } }
         voices[nextVoice] = Voice(kind: k, on: true, dur: dur, f: f, amp: amp, pan: pan, bright: bright, p1: seed.unit(), p2: seed.unit(), p3: seed.unit(), delay: delay)
+    }
+
+    /// Голоса редких нот живут отдельно: плотный трек их не вытесняет. Чем громче трек, тем громче и они.
+    private func playRare(_ k: Kind, _ f: Double, _ amp: Double, _ dur: Double, pan: Double, bright: Double) {
+        nextRare = (nextRare + 1) % 24
+        voices[72 + nextRare] = Voice(kind: k, on: true, dur: dur, f: f, amp: amp * (1 + 0.11 * Double(active)), pan: pan, bright: bright, p1: 0.1, p2: 0.4, p3: 0.7)
     }
 
     private func tick() {
@@ -89,23 +107,24 @@ public final class Synth: @unchecked Sendable {
             active = c.level
         }
         let L = active, ch = chord, fill = bar % 8 == 7 && i >= 12, br = Double(L) / 10
+        let hush = c.effort < 0.75 ? 0.5 : 1.0
         // 0 Воздух
         if i == 0 { for (k, d) in [0, 4, 9, 11].enumerated() { play(.pad, hz(ch + d, k == 0 ? 2 : 3), 0.07 - 0.002 * Double(L), s16 * 17, pan: Double(k) * 0.4 - 0.6, bright: br) } }
         // 1 Пульс: сначала вполсилы и вдвое медленнее, с 6-й ступени прямая бочка на каждый шаг
-        if L >= 1, L < 6, i == 0 || (i == 8 && L < 4) || (L >= 4 && i == 10) { play(.kick, 0, 0.5 + 0.07 * Double(L), 0.3, bright: br) }
-        if L >= 6, i % 4 == 0, !(fill && L < 10) { play(.kick, 0, 0.95, 0.32, bright: br) }
+        if L >= 1, L < 6, i == 0 || (i == 8 && L < 4) || (L >= 4 && i == 10) { play(.kick, 0, (0.5 + 0.07 * Double(L)) * (0.4 + 0.6 * hush), 0.3, bright: br) }
+        if L >= 6, i % 4 == 0, !(fill && L < 10) { play(.kick, 0, 0.95 * (0.4 + 0.6 * hush), 0.32, bright: br) }
         // 2 Щелчки
         if L >= 2 {
-            if i % 2 == 0 { play(.hat, 0, i % 4 == 2 ? 0.11 + 0.05 * br : 0.05, i % 4 == 2 && L >= 6 ? 0.14 : 0.035, pan: 0.2) }
-            else if L >= 5 { play(.hat, 0, 0.035 + 0.03 * br, 0.025, pan: -0.25) }
+            if i % 2 == 0 { play(.hat, 0, (i % 4 == 2 ? 0.11 + 0.05 * br : 0.05) * hush, i % 4 == 2 && L >= 6 ? 0.14 : 0.035, pan: 0.2) }
+            else if L >= 5 { play(.hat, 0, (0.035 + 0.03 * br) * hush, 0.025, pan: -0.25) }
         }
         // 3 Бас, 8 Рейв-бас
         if L >= 3, L < 8 { if i == 0 || i == 6 || i == 10 || (L >= 6 && i == 14) { play(.sub, hz(ch, 1), 0.42, s16 * (i == 0 ? 5 : 3), bright: br) } }
         if L >= 8, i % 4 != 0 { play(.bass, hz(ch + max(0, bassLine[i]), 1), 0.46, s16 * 0.95, bright: 0.4 + 0.6 * br) }
         if L >= 8, i % 4 == 2 { play(.sub, hz(ch, 1), 0.5, s16 * 2.4) }
         // 4 Хлопки
-        if L >= 4, L < 6, i == 8 { play(.clap, 0, 0.36, 0.2) }
-        if L >= 6, i == 4 || i == 12 { play(.clap, 0, 0.36, 0.2); if L >= 8 { play(.snare, 0, 0.25, 0.14) } }
+        if L >= 4, L < 6, i == 8 { play(.clap, 0, 0.36 * hush, 0.2) }
+        if L >= 6, i == 4 || i == 12 { play(.clap, 0, 0.36 * hush, 0.2); if L >= 8 { play(.snare, 0, 0.25 * hush, 0.14) } }
         if L >= 4, fill { play(.snare, 0, 0.1 + 0.06 * Double(i - 12), 0.1) }
         // 5 Аккорды
         if L >= 5, L < 8 ? (i == 0 || i == 6 || i == 11) : (i % 4 == 2 || i == 7 || i == 15) {
@@ -118,7 +137,14 @@ public final class Synth: @unchecked Sendable {
             play(.lead, hz(n + (bar % 4 == 2 ? 1 : 0), 4), 0.15, s16 * 2.6, pan: -0.1, bright: br)
             if L >= 10 { play(.lead, hz(n + 2 + (bar % 4 == 2 ? 1 : 0), 4), 0.085, s16 * 2.6, pan: 0.5, bright: 1); play(.lead, hz(n, 5), 0.05, s16 * 1.5, pan: -0.6, bright: 1) }
         }
-        if L >= 10 { play(.hat, 0, i % 4 == 2 ? 0.1 : 0.06, 0.06, pan: -0.4); if bar % 8 == 7, i == 0 { play(.riser, 0, 0.16, s16 * 16) } }
+        if L >= 10 { play(.hat, 0, (i % 4 == 2 ? 0.1 : 0.06) * hush, 0.06, pan: -0.4); if bar % (c.lift > 2 ? 4 : 8) == (c.lift > 2 ? 3 : 7), i == 0 { play(.riser, 0, 0.16, s16 * 16) } }
+        // Редкие ноты: каждая ведёт свою партию на любой ступени.
+        if c.rares.contains(.bells), [0, 3, 6, 10, 12].contains(i) { playRare(.bell, hz(ch + [0, 4, 7, 9, 11][i % 5], 4), 0.2, 0.9, pan: i % 4 == 0 ? 0.5 : -0.5, bright: 0.9) }
+        if c.rares.contains(.strings) {
+            if i == 0 { for (k, d) in [7, 11, 16].enumerated() { playRare(.pad, hz(ch + d, 3), 0.075, s16 * 16, pan: Double(k) * 0.6 - 0.6, bright: 2) } }
+            if i % 2 == 0 { playRare(.stab, hz(ch + (i % 8 < 4 ? 7 : 11), 4), 0.07, s16 * 1.4, pan: 0.4, bright: 0.8) }
+        }
+        if c.rares.contains(.horn), i == 0 || i == 6 || (i == 12 && bar % 2 == 1) { for d in [0, 4] { playRare(.lead, hz(ch + d + (i == 12 ? 2 : 0), 3), 0.15, s16 * (i == 6 ? 8 : 4.5), pan: d == 0 ? -0.3 : 0.3, bright: 0.1) } }
     }
 
     // MARK: звук

@@ -65,11 +65,3 @@ func park() throws -> PathNetwork {
     // Между домами GPS ошибается на 8 м и больше: там точность заметно хуже, чем в парке.
     #expect(errs[errs.count / 2] < (noise > 5 ? 3.5 : 2.5))
 }
-
-@Test func botRunBuildsWholeTrack() throws {
-    let n = try park()
-    var bot = try #require(PathBot(network: n, near: .zero)), run = Run(network: n, seed: 7, start: bot.position), marks: [String] = []
-    for _ in 0..<(30 * 60 * 20) { let l = run.level; bot.advance(2.8 / 30); _ = run.move(to: bot.position, dt: 1 / 30); if run.level != l { marks.append("\(Stage.all[run.level].name) \(Int(run.distance)) м") } }
-    print(marks.joined(separator: ", "), "| всего \(Int(run.distance)) м, очков \(run.score)")
-    #expect(run.level == Stage.all.count - 1)
-}

@@ -43,6 +43,7 @@ import UIKit
     @ObservationIgnored private var lastAR = 0.0
     @ObservationIgnored private var lastPing = 0.0
     @ObservationIgnored private var caught = 0
+    @ObservationIgnored private var drive = Drive()
     @ObservationIgnored private var gps: P2?
     @ObservationIgnored private var gpsCourse: Double?
     @ObservationIgnored private var lastPlace: (p: P2, t: Double)?
@@ -138,7 +139,7 @@ import UIKit
     }
     private func begin(_ net: PathNetwork, start: P2, seed: UInt64) {
         run = Run(network: net, seed: seed, start: start)
-        aligner = Aligner(); here = start; place = start; level = 0; score = 0; caught = 0; speed = 0; cadence = 0; lastPlace = nil; lastAR = 0; showMap = false; playingBack = false
+        aligner = Aligner(); here = start; place = start; level = 0; score = 0; caught = 0; speed = 0; cadence = 0; lastPlace = nil; lastAR = 0; drive = Drive(); showMap = false; playingBack = false
         let s = Synth(sampleRate: audio.sampleRate, seed: seed &+ UInt64(Date.now.timeIntervalSince1970)); synth = s; audio.play(s)
         phase = .running; UIApplication.shared.isIdleTimerDisabled = true; lastStep = CACurrentMediaTime()
         timer = Timer.scheduledTimer(withTimeInterval: 1 / 15, repeats: true) { [weak self] _ in
@@ -182,10 +183,10 @@ import UIKit
 
         for p in run?.move(to: here, dt: dt) ?? [] { collected(p) }
         let sc = run?.score ?? 0, lv = Stage.level(sc)
+        drive.update(speed: speed, cadence: cadence, dt: dt)
         synth?.update { c in
-            c.level = lv; c.fraction = Stage.fraction(sc); c.lift = max(0, sc - Stage.all.last!.need) / Stage.lift
-            if cadence > 0 { c.bpm = cadence < 130 ? cadence * 1.25 : cadence }
-            c.effort = speed < 0.5 ? 0 : min(1, 0.55 + speed / 6)
+            c.level = lv; c.fraction = Stage.fraction(sc); c.lift = Stage.lift(sc); c.rares = Set(run?.sounds ?? [])
+            c.bpm = drive.bpm; c.effort = drive.effort
         }
         if now - lastUI > 0.1 {
             lastUI = now; place = here; score = sc
@@ -197,7 +198,8 @@ import UIKit
     /// Фаза доли 0...1 для анимации.
     func beat() -> Double { phase == .running || playingBack ? synth?.beat.phase ?? 1 : 1 }
     private func collected(_ p: Pickup) {
-        synth?.collect(index: caught, pan: pan(to: p.position), record: p.kind == .record); caught += 1
+        if case .rare(let s) = p.kind { synth?.collect(rare: s); say("Редкая нота: \(s.name)") }
+        else { synth?.collect(index: caught, pan: pan(to: p.position), record: p.kind == .record); caught += 1 }
         UIImpactFeedbackGenerator(style: p.kind == .record ? .heavy : .light).impactOccurred(); onCollect?(p)
         if p.kind == .record { say("Пластинка: +\(p.value)") }
     }
