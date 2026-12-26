@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["torch", "numpy", "scipy", "soundfile", "pyyaml"]
+# ///
+"""Готовит клипы для игры: делит WAV на слои, закрывает дыры, проверяет и пишет AAC и tracks.json.
+
+    prepare.py clips.json --source <папка с WAV> --model-dir <папка модели> --work <кэш слоёв> --out ios/App/Resources/tracks
+
+Клип в clips.json: {"genre", "bpm", "file", "sections"}, счёт 4/4. Где стоит каждый такт, скрипт находит сам: живая игра уходит от ровного счёта.
+`sections` - куски, между которыми прыгает игра: {"name", "kind", "first_bar", "bars", "density"}. Без них клип режется
+на четвёрки тактов там, где есть бит. `--check` печатает уровни слоёв по тактам: по ним видно, где куски и дыры.
+`drums_from` и `bass_from` у куска - с какого такта взять ударные или бас, если своих нет: бит и бас в игре не прерываются.
+`"split": "attacks"` - для музыки без ударной установки: вместо модели делит на атаки, низ и остальное.
+Без замен сумма слоёв равна исходному клипу: всё, что не ударные и не бас, уходит в третий слой.
+
+Ещё два слоя скрипт делает сам: `plain` - ровный бит из бочки и малого этого же клипа, `pad` - подложка из мелодии.
+Готовая зацикленная подложка из поля `pad` заменяет самодельную.
+"""
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from scipy.ndimage import gaussian_filter1d, median_filter
+from scipy.signal import butter, istft, resample_poly, sosfilt, sosfiltfilt, stft
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+RATE, LAYERS, EXTRA = 48000, ("drums", "bass", "band"), ("plain", "pad")
+BITRATE = {"drums": 192000, "bass": 96000, "band": 192000, "plain": 96000, "pad": 80000}
+PAD = -21.0  # громкость подложки, дБ
+LOUDNESS, CEILING = -14.0, 2.0  # пики выше нуля мягко прижимает плеер
+PHRASE = 4  # тактов в куске, если куски не размечены
+LEAD = round(0.025 * RATE)  # за столько до удара плеер делает стык: удары бывают раньше сетки
+
+
+def db(x):
+    return 20 * np.log10(np.maximum(x, 1e-9))
+
+
+def split(name, clip, mix, args):
+    """Слои на 48 кГц. Деление долгое, поэтому результат лежит в кэше и меняется вместе с файлом клипа."""
+    if clip.get("split") == "attacks":
+        return attacks(mix)
+    cache = args.work / f"{name}-{args.model}-{hashlib.sha1(mix.tobytes()).hexdigest()[:12]}.npy"
+    if cache.exists():
+        drums, bass = np.load(cache)
+    else:
+        import separators
+        found = separators.separate(args.model, resample_poly(mix, 147, 160, axis=1).astype("f4"), args.model_dir)
+        drums, bass = (np.pad(resample_poly(found[k], 160, 147, axis=1), ((0, 0), (0, 480)))[:, :mix.shape[1]].astype("f4") for k in ("drums", "bass"))
+        np.save(cache, np.stack([drums, bass]))
+    return {"drums": drums, "bass": bass, "band": mix - drums - bass}
+
+
+def attacks(mix):
+    """Оркестр без установки: удары смычка и литавр держат пульс, низ - виолончели и контрабасы.
+    Атака на спектрограмме - вертикальная черта, тянущаяся нота - горизонтальная."""
+    _, _, z = stft(mix, RATE, nperseg=2048, noverlap=1536)
+    m = np.abs(z)
+    held, hit = median_filter(m, (1, 1, 31)), median_filter(m, (1, 31, 1))
+    mask = hit ** 2 / (hit ** 2 + held ** 2 + 1e-12)
+    drums = istft(z * mask, RATE, nperseg=2048, noverlap=1536)[1][:, :mix.shape[1]].astype("f4")
+    rest = mix - drums
+    bass = sosfiltfilt(butter(4, 200, "low", fs=RATE, output="sos"), rest).astype("f4")
+    # Атаки одни держат пульс до первых ворот, поэтому чуть громче, чем в оригинале.
+    return {"drums": drums * 1.6, "bass": bass, "band": rest - bass}
+
+
+def loudness(mix):
+    """Громкость (LUFS) и истинный пик по EBU R128."""
+    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+        sf.write(f.name, mix.T, RATE, subtype="FLOAT")
+        text = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", f.name, "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True).stderr
+    tail = text[text.rindex("Summary:"):]
+
+    def read(key):
+        return float(tail[tail.index(key) + len(key):].split()[0])
+    return read("I:"), read("Peak:")
+
+
+def rms(x, hop):
+    n = x.shape[1] // hop
+    return np.sqrt((x[:, :n * hop] ** 2).mean(0).reshape(n, hop).mean(1))
+
+
+def bar_map(drums, bpm):
+    """Кадр первой доли каждого такта и конца последнего. Для каждого такта ищется сдвиг сетки, на который ложатся удары;
+    соседние такты не могут разойтись резко, поэтому тишина и сбивки карту не уводят."""
+    x, step, env = drums.mean(0), 15000 / bpm, 0
+    for f, k in ((140, "low"), (2000, "high")):
+        e = rms(sosfilt(butter(4, f, k, fs=RATE, output="sos"), x)[None], 48)
+        level = db(e + e.max() * 0.02)
+        rise = np.maximum(0, np.concatenate([level[4:] - level[:-4], np.zeros(4)]))
+        env = env + gaussian_filter1d(np.minimum(np.roll(rise, 2), 15), 4)
+    weight, count = np.tile([1, 0.15, 0.45, 0.15], 4), int(len(x) / 48 / (step * 16) + 0.05)
+    shifts = np.arange(-110, 111)
+    score = np.zeros((count, len(shifts)))
+    for bar in range(count):
+        at = np.round((bar * 16 + np.arange(16))[:, None] * step + shifts).astype(int)
+        inside = (at >= 0) & (at < len(env))
+        score[bar] = (np.where(inside, env[np.clip(at, 0, len(env) - 1)], 0) * weight[:, None]).sum(0)
+    score /= np.maximum(score.max(1, keepdims=True), env.max() * 2)
+    stiff = ((shifts[:, None] - shifts) / 18) ** 2 * 0.25
+    best, back = score[0] - (shifts / 60) ** 2 * 0.3, []
+    for bar in range(1, count):
+        paths = best - stiff
+        back.append(paths.argmax(1))
+        best = paths.max(1) + score[bar]
+    path = [int(best.argmax())]
+    for b in back[::-1]:
+        path.append(int(b[path[-1]]))
+    off = gaussian_filter1d(shifts[path[::-1]].astype(float), 0.8, mode="nearest")
+    off = np.append(off, off[-1])
+    return np.round((np.arange(count + 1) * step * 16 + off) * 48).astype(int), off
+
+
+class Bars:
+    """Такты клипа. Кусок начинается за `LEAD` до удара, как и стыки в плеере."""
+
+    def __init__(self, stems, edges):
+        self.stems, self.edges, self.count = stems, edges, len(edges) - 1
+
+    def at(self, bar):
+        return max(0, self.edges[bar - 1] - LEAD)
+
+    def beats(self, layer, bar):
+        """Громкость самого громкого места каждой доли, дБ."""
+        x = self.stems[layer][:, self.at(bar):self.at(bar + 1)]
+        return db(rms(x, x.shape[1] // 16)[:16].reshape(4, 4).max(1))
+
+    def low(self, first, bars):
+        mix = sum(self.stems[k][:, self.at(first):self.at(first + bars)] for k in LAYERS).mean(0)
+        return float(db(sosfilt(butter(4, [40, 200], "band", fs=RATE, output="sos"), mix).std()))
+
+    def copy(self, layer, source, to, bars):
+        """Кладёт слой из других тактов на место пустых, стыки сглажены."""
+        for k in range(bars):
+            a, n = self.at(to + k), self.at(to + k + 1) - self.at(to + k)
+            b = self.edges[source + k - 1] - self.edges[to + k - 1] + a
+            if b < 0:
+                raise SystemExit(f"Такт {source + k} начинается раньше файла, возьми слой {layer} из другого")
+            x, fade = self.stems[layer], np.minimum(1, np.minimum(np.arange(n), np.arange(n)[::-1]) / 240)
+            x[:, a:a + n] = x[:, a:a + n] * (1 - fade) + x[:, b:b + n].copy() * fade
+
+    def beat_ok(self, bar, usual):
+        """Удары слышны хотя бы на трёх долях из четырёх: пауза на одну долю - ещё рисунок, а не дыра."""
+        return (self.beats("drums", bar) > usual - 24).sum() >= 3
+
+
+def plain(bars):
+    """Ровный бит: бочка на первую и третью доли, малый на вторую и четвёртую, звуки взяты из самого клипа."""
+    drums, size = bars.stems["drums"], round(0.2 * RATE)
+    x = drums.mean(0)
+    band = {k: sosfilt(butter(4, f, t, fs=RATE, output="sos"), x) for k, f, t in (("low", 130, "low"), ("high", 1500, "high"))}
+    e = {k: rms(v[None], 480) for k, v in band.items()}  # по 10 мс
+    total = e["low"] + e["high"]
+    hits = [i for i in range(3, len(total) - 22) if total[i:i + 2].max() > total.max() * 0.35 and total[i:i + 2].max() > 2.5 * total[i - 3:i - 1].max() and total[i] >= total[i - 1]]
+    if not hits:
+        return np.zeros_like(drums)
+
+    def sound(main, other):
+        # Самый чистый удар: много своего, мало чужого, и следующий удар не наезжает на хвост.
+        def rate(i):
+            tail = total[i + 10:i + 20].max() / total[i:i + 4].max()
+            return e[main][i:i + 4].max() / (e[other][i:i + 4].max() * (1 if main == "low" else 0.7) + total.max() * 0.05) - tail
+        at = max(hits, key=rate) * 480 - 240
+        n = np.arange(size)
+        return drums[:, at:at + size] * np.minimum(1, n / 96) * np.clip((size - n) / (size * 0.6), 0, 1) ** 2
+
+    kick, snare = sound("low", "high"), sound("high", "low")
+    kick, snare = (s / np.abs(s).max() * np.percentile(np.abs(x), 99.7) for s in (kick, snare))
+    out = np.zeros((2, drums.shape[1] + size), "f4")
+    for bar in range(bars.count):
+        a, b = bars.edges[bar], bars.edges[bar + 1]
+        for beat, s in enumerate((kick, snare, kick, snare)):
+            at = round(a + (b - a) * beat / 4) - 240
+            if at >= 0:
+                out[:, at:at + size] += s
+    return out[:, :drums.shape[1]]
+
+
+def pad(bars, ready):
+    """Подложка без пульса: низ и середина мелодии, размазанные длинным залом. Громкость ровная, края клипа сшиты по кругу."""
+    n, first, last = bars.stems["band"].shape[1], bars.at(1), bars.at(bars.count + 1)
+    if ready is not None:
+        x = np.tile(ready, (1, n // ready.shape[1] + 1))[:, :n]
+        return (x / np.sqrt((ready ** 2).mean()) * 10 ** (PAD / 20)).astype("f4")
+    source = bars.stems["band"][:, first:last]
+    source = sosfiltfilt(butter(2, [90, 1100], "band", fs=RATE, output="sos"), source)
+    source = source / np.maximum(gaussian_filter1d(np.abs(source).mean(0), RATE // 2, mode="wrap"), 10 ** (-50 / 20))
+    length = source.shape[1]
+    t = np.arange(min(length, RATE * 6)) / RATE
+    room = np.random.default_rng(1).standard_normal((2, len(t))) * np.exp(-t * 1.3) * np.minimum(1, t / 0.4)
+    room = sosfilt(butter(1, 1500, "low", fs=RATE, output="sos"), room)
+    loop = np.fft.irfft(np.fft.rfft(source, axis=1) * np.fft.rfft(room, length, axis=1), length, axis=1)
+    x = np.zeros((2, n), "f4")
+    x[:, first:last] = loop
+    x[:, last:] = loop[:, :n - last]
+    x = x / np.maximum(np.sqrt(gaussian_filter1d((x ** 2).mean(0), RATE, mode="wrap")), 1e-6)
+    return (x * 10 ** (PAD / 20)).astype("f4")
+
+
+def sections(clip, bars, usual):
+    if clip.get("sections"):
+        return clip["sections"]
+    out, run = [], []
+    for bar in range(1, bars.count + 2):
+        if bar <= bars.count and bars.beat_ok(bar, usual):
+            run.append(bar)
+            continue
+        for k in range(0, len(run) - 1, PHRASE):
+            out.append({"name": f"Такты {run[k]}-{run[min(k + PHRASE, len(run)) - 1]}", "first_bar": run[k], "bars": min(PHRASE, len(run) - k)})
+        run = []
+    return [s for s in out if s["bars"] >= 2]
+
+
+def cut(name, clip, bars):
+    """Закрывает дыры и описывает куски для игры."""
+    usual = float(np.median([bars.beats("drums", b).max() for b in range(1, bars.count + 1)]))
+    # Второй проход: у клипа с длинным вступлением без бита медиана занижена.
+    usual = float(np.median([m for b in range(1, bars.count + 1) if (m := bars.beats("drums", b).max()) > usual - 6]))
+    found = sections(clip, bars, usual)
+    for layer in ("drums", "bass"):
+        for s in found:
+            if s.get(f"{layer}_from"):
+                bars.copy(layer, s[f"{layer}_from"], s["first_bar"], s["bars"])
+    loud = {k: max(float(bars.beats(k, b).max()) for b in range(1, bars.count + 1)) for k in LAYERS}
+    lows = [bars.low(s["first_bar"], s["bars"]) for s in found]
+    out = []
+    for s, low in zip(found, lows):
+        span = range(s["first_bar"], s["first_bar"] + s["bars"])
+        silent = [b for b in span if not bars.beat_ok(b, usual)]
+        if silent:
+            raise SystemExit(f"{name}, {s['name']}: в тактах {silent} пропадает бит, нужен drums_from")
+        a, b = bars.at(span[0]), bars.at(span[-1] + 1)
+        level = float(db(np.sqrt((sum(bars.stems[k][:, a:b] for k in LAYERS) ** 2).mean())))
+        layers = [k for k in LAYERS if np.median([bars.beats(k, b).max() for b in span]) > loud[k] - 16]
+        out.append({"name": s["name"], "kind": s.get("kind", "verse"), "first": span[0] - 1, "bars": len(span), "energy": round(s.get("density", 3.5) + (level + 14) / 6, 2),
+                    "layers": layers, "low": low > max(lows) - 6})
+    return out
+
+
+def encode(x, path, bitrate):
+    """AAC от Apple: в файле записана задержка кодека, поэтому длина после чтения та же до кадра."""
+    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+        sf.write(f.name, x.T, RATE, subtype="FLOAT")
+        subprocess.run(["afconvert", "-f", "m4af", "-d", f"aac@{RATE}", "-b", str(bitrate), "-q", "127", "-s", "2", f.name, str(path)], check=True)
+    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+        subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEF32", str(path), f.name], check=True)
+        back = sf.read(f.name, dtype="float32")[0].T
+    if back.shape != x.shape:
+        raise SystemExit(f"{path.name}: длина после AAC {back.shape[1]}, а должна быть {x.shape[1]}")
+    # Сдвиг слоя даже на кадр ломает сумму: без сдвига ошибка должна быть меньше, чем с соседними.
+    n = min(x.shape[1], RATE * 40)
+    miss = [float(((back[:, 8 + d:n - 8 + d] - x[:, 8:n - 8]) ** 2).mean()) for d in (-1, 0, 1)]
+    if np.argmin(miss) != 1:
+        raise SystemExit(f"{path.name}: слой сдвинут на {np.argmin(miss) - 1} кадр")
+
+
+def prepare(name, clip, args):
+    x, rate = sf.read(args.source / clip["file"], dtype="float32", always_2d=True)
+    if rate != RATE:
+        raise SystemExit(f"{name}: нужен WAV 48 кГц, а тут {rate}")
+    mix = np.repeat(x, 2, 1).T if x.shape[1] == 1 else x.T
+    stems = split(name, clip, mix, args)
+    edges, off = bar_map(stems["drums"], clip["bpm"])
+    lufs, peak = loudness(mix)
+    gain = min(LOUDNESS - lufs, CEILING - peak)
+    bars = Bars({k: v * 10 ** (gain / 20) for k, v in stems.items()}, edges)
+    print(f"{name}: {lufs:.1f} LUFS, пик {peak:.1f}, усиление {gain:+.1f} дБ; тактов {bars.count}, от ровной сетки {off.min():+.0f}...{off.max():+.0f} мс")
+    if args.check:
+        for b in range(1, bars.count + 1):
+            print(f"  {b:3} " + "  ".join(f"{k} {bars.beats(k, b).round().astype(int)}" for k in LAYERS) + f"  низ {bars.low(b, 1):.0f}")
+    out = cut(name, clip, bars)
+    for p in out:
+        print(f"  {p['name']}: такты {p['first'] + 1}-{p['first'] + p['bars']}, энергия {p['energy']}, слои {' '.join(p['layers'])}{'' if p['low'] else ', мало низа'}")
+    if not out:
+        raise SystemExit(f"{name}: не осталось ни одного целого куска")
+    if not args.check:
+        bars.stems["plain"] = plain(bars)
+        bars.stems["pad"] = pad(bars, sf.read(args.source / clip["pad"], dtype="float32", always_2d=True)[0].T if clip.get("pad") else None)
+        for k in LAYERS + EXTRA:
+            encode(bars.stems[k], args.out / f"{name}-{k}.m4a", BITRATE[k])
+    return {"id": name, "genre": clip["genre"], "bpm": clip["bpm"], "bars": [round(int(e) / RATE, 5) for e in edges], "parts": out}
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("clips", type=Path)
+    p.add_argument("--source", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--model", default="scnet")
+    p.add_argument("--model-dir", type=Path, required=True)
+    p.add_argument("--only", action="append", help="готовить один клип, остальные в tracks.json останутся")
+    p.add_argument("--check", action="store_true", help="только проверить, файлы не писать")
+    args = p.parse_args()
+    args.work.mkdir(parents=True, exist_ok=True)
+    args.out.mkdir(parents=True, exist_ok=True)
+    clips, library = json.loads(args.clips.read_text()), args.out / "tracks.json"
+    done = {t["id"]: t for t in json.loads(library.read_text())["tracks"]} if library.exists() else {}
+    for name, clip in clips.items():
+        if not args.only or name in args.only:
+            done[name] = prepare(name, clip, args)
+    if not args.check:
+        library.write_text(json.dumps({"rate": RATE, "tracks": [done[k] for k in sorted(done)]}, ensure_ascii=False, indent=1) + "\n")
+        print(f"всего {sum(f.stat().st_size for f in args.out.glob('*.m4a')) / 1e6:.1f} МБ, клипов {len(done)}")
+
+
+if __name__ == "__main__":
+    main()

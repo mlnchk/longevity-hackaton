@@ -1,0 +1,46 @@
+{
+  "funk-1": {"genre": "funk", "bpm": 160, "file": "genres/funk.wav"},
+  "garage-1": {"genre": "garageRock", "bpm": 150, "file": "free/02-switchback.wav", "pad": "modes/pads/garage_rock-pad.wav", "sections": [
+    {"name": "Рифф", "kind": "intro", "first_bar": 1, "bars": 4, "density": 2, "drums_from": 5, "bass_from": 15},
+    {"name": "Рифф и том", "first_bar": 5, "bars": 4, "density": 3, "bass_from": 15},
+    {"name": "Саксофон отвечает", "first_bar": 9, "bars": 4, "density": 3.5, "bass_from": 15},
+    {"name": "Погоня", "kind": "chorus", "first_bar": 15, "bars": 4, "density": 5},
+    {"name": "Погоня выше", "kind": "chorus", "first_bar": 19, "bars": 2, "density": 5}
+  ]},
+  "garage-2": {"genre": "garageRock", "bpm": 150, "file": "family/garage_rock-2.wav", "pad": "modes/pads/garage_rock-pad.wav", "sections": [
+    {"name": "Рифф", "first_bar": 1, "bars": 4, "density": 2.5, "kind": "intro", "drums_from": 5, "bass_from": 19},
+    {"name": "Рифф и том", "first_bar": 5, "bars": 4, "density": 3, "bass_from": 19},
+    {"name": "Перекличка", "first_bar": 9, "bars": 4, "density": 3.5, "bass_from": 19},
+    {"name": "Погоня", "first_bar": 15, "bars": 4, "density": 5, "kind": "chorus"},
+    {"name": "Погоня дальше", "first_bar": 19, "bars": 4, "density": 5, "kind": "chorus"}
+  ]},
+  "hyperpop-1": {"genre": "hyperpop", "bpm": 150, "file": "genres/hyperpop.wav", "pad": "modes/pads/hyperpop-pad.wav", "sections": [
+    {"name": "Хук", "first_bar": 1, "bars": 4, "density": 3, "bass_from": 13},
+    {"name": "Хук дальше", "first_bar": 5, "bars": 4, "density": 3, "bass_from": 13},
+    {"name": "Припев", "kind": "chorus", "first_bar": 13, "bars": 4, "density": 5},
+    {"name": "Припев выше", "kind": "chorus", "first_bar": 17, "bars": 4, "density": 5}
+  ]},
+  "hyperpop-2": {"genre": "hyperpop", "bpm": 150, "file": "family/hyperpop-2.wav", "pad": "modes/pads/hyperpop-pad.wav", "sections": [
+    {"name": "Хук", "first_bar": 1, "bars": 4, "density": 3.5},
+    {"name": "Хук дальше", "first_bar": 5, "bars": 4, "density": 3.5},
+    {"name": "Припев", "kind": "chorus", "first_bar": 13, "bars": 4, "density": 4.5},
+    {"name": "Припев дальше", "kind": "chorus", "first_bar": 17, "bars": 4, "density": 4.5},
+    {"name": "Припев выше", "kind": "chorus", "first_bar": 21, "bars": 4, "density": 4.5}
+  ]},
+  "industrial-1": {"genre": "industrialRock", "bpm": 160, "file": "genres/industrial_rock.wav", "sections": [
+    {"name": "Рифф", "kind": "intro", "first_bar": 1, "bars": 4, "density": 3},
+    {"name": "Рифф дальше", "first_bar": 5, "bars": 4, "density": 3.5},
+    {"name": "Нажим", "first_bar": 9, "bars": 4, "density": 4},
+    {"name": "Нажим дальше", "first_bar": 13, "bars": 4, "density": 4},
+    {"name": "Финал", "kind": "chorus", "first_bar": 21, "bars": 4, "density": 5}
+  ]},
+  "industrial-2": {"genre": "industrialRock", "bpm": 160, "file": "family/industrial_rock-2.wav", "pad": "modes/pads/industrial_rock-pad.wav", "sections": [
+    {"name": "Рифф", "kind": "intro", "first_bar": 1, "bars": 4, "density": 3},
+    {"name": "Рифф дальше", "first_bar": 5, "bars": 4, "density": 3.5},
+    {"name": "Нажим", "first_bar": 9, "bars": 4, "density": 4},
+    {"name": "Припев", "kind": "chorus", "first_bar": 17, "bars": 4, "density": 5},
+    {"name": "Припев дальше", "kind": "chorus", "first_bar": 21, "bars": 4, "density": 5}
+  ]},
+  "orchestral-1": {"genre": "orchestral", "bpm": 156, "file": "genres/orchestral.wav", "pad": "modes/pads/orchestral-pad.wav", "split": "attacks"},
+  "orchestral-2": {"genre": "orchestral", "bpm": 156, "file": "family/orchestral-2.wav", "pad": "modes/pads/orchestral-pad.wav", "split": "attacks"}
+}
