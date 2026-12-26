@@ -14,6 +14,6 @@ struct PaceRow: View {
                 Text(p.name).font(.text(17, .heavy)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(on ? night : .white)
                     .frame(maxWidth: .infinity, minHeight: 48).background { if on { Capsule().fill(.white).padding(4) } }.contentShape(.rect)
             }.buttonStyle(.plain).accessibilityLabel(p.name).accessibilityValue("\(Int(p.cadence)) steps per minute").accessibilityAddTraits(on ? .isSelected : [])
-        } }.background(night, in: .capsule)
+        } }.background(key, in: .capsule)
     }
 }

@@ -1,7 +1,7 @@
 import Core
 import SwiftUI
 
-/// Пробежка: сверху камера, снизу панель с картой. Шапка панели чёрная, пока идём, и цвета жанра, пока бежим.
+/// Пробежка: сверху камера, под ней панель с картой, в самом низу всегда на одном месте время и кнопки. Шапка панели чёрная, пока идём, и цвета жанра, пока бежим.
 struct RunView: View {
     @Environment(RunModel.self) private var m
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -9,20 +9,21 @@ struct RunView: View {
     /// На сколько палец сдвинул панель вниз.
     @State private var pull: CGFloat = 0
     @State private var head: CGFloat = 124
+    @State private var bar: CGFloat = 96
     var body: some View {
         GeometryReader { box in
             let safe = box.safeAreaInsets, height = box.size.height + safe.top + safe.bottom, level = m.panel.level
-            // Кадр камеры 3:4 на всю ширину, половина экрана остаётся карте.
+            // Кадр камеры 3:4 на всю ширину, чуть больше половины экрана остаётся карте и полосе под ней.
             let lens = box.size.width * 4 / 3, full = height - max(58, safe.top)
-            let sizes: [Panel.Level: CGFloat] = [.mid: height * 0.5, .top: full]
+            let sizes: [Panel.Level: CGFloat] = [.mid: height * 0.55, .top: full]
             let shown = m.panel.locked ? full : min(full, max(sizes[.mid]!, sizes[level]! - pull))
             ZStack(alignment: .top) {
                 night
                 // Сверху и снизу кадр срезан поровну: дорога остаётся в середине.
-                if m.canSee { WorldView(model: m, lens: m.lens).frame(height: lens).offset(y: min(0, max(height * 0.46, height - shown) - lens) / 2).animation(move, value: level).opacity(m.lens == .live ? 1 : 0).animation(.easeOut(duration: 0.25), value: m.lens) }
+                if m.canSee { WorldView(model: m, lens: m.lens).frame(height: lens).offset(y: min(0, max(height * 0.42, height - shown) - lens) / 2).animation(move, value: level).opacity(m.lens == .live ? 1 : 0).animation(.easeOut(duration: 0.25), value: m.lens) }
                 ZStack(alignment: .top) {
-                    GameMap(mode: .run, camera: map, bottom: full - shown, top: head)
-                        .overlay(alignment: .bottom) { MapTools(map: map, totals: level == .top).padding(.bottom, full - shown + max(24, safe.bottom)) }
+                    GameMap(mode: .run, camera: map, bottom: full - shown + bar, top: head)
+                        .overlay(alignment: .bottom) { MapTools(map: map).padding(.bottom, full - shown + bar + Gap.edge) }
                     PanelHead(pull: $pull) { end in
                         let want = sizes[level]! - end, next = Panel.Level.allCases.min { abs(sizes[$0]! - want) < abs(sizes[$1]! - want) }!
                         withAnimation(move) { m.pull(to: next); pull = 0 }
@@ -30,11 +31,9 @@ struct RunView: View {
                 }
                 .frame(height: full, alignment: .top).background(night)
                 .clipShape(.rect(topLeadingRadius: Corner.panel, topTrailingRadius: Corner.panel)).offset(y: height - shown).animation(move, value: level)
-                VStack(spacing: Gap.edge) {
-                    if level != .top { RunCapsule().frame(width: 290) }
-                    // Когда карта почти во весь экран, сообщения ложатся под шапку панели.
-                    Messages().padding(.top, level == .top ? head : 0).frame(maxWidth: .infinity)
-                }.padding(.horizontal, Gap.edge).padding(.top, max(62, safe.top))
+                RunBar(bottom: safe.bottom).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bar = $0 }.frame(maxHeight: .infinity, alignment: .bottom)
+                // Когда карта почти во весь экран, сообщения ложатся под шапку панели.
+                Messages().padding(.top, level == .top ? head : 0).frame(maxWidth: .infinity).padding(.horizontal, Gap.edge).padding(.top, max(62, safe.top))
                 Flash(count: m.flash.count, color: m.flash.genre.color).id(m.flash.count)
             }.frame(height: height).ignoresSafeArea()
         }.foregroundStyle(.white).statusBarHidden()
@@ -43,7 +42,7 @@ struct RunView: View {
     private var move: Animation? { calm ? nil : .spring(response: 0.35, dampingFraction: 0.86) }
 }
 
-/// Верх панели: сколько до арки, голос и стоп. За него панель и тянут, карта под ним двигается сама.
+/// Верх панели: сколько до арки. За него панель и тянут, карта под ним двигается сама.
 struct PanelHead: View {
     @Environment(RunModel.self) private var m
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -55,9 +54,9 @@ struct PanelHead: View {
         let run = m.racing
         VStack(alignment: .leading, spacing: Gap.tight) {
             Capsule().frame(width: 36, height: 5).opacity(m.panel.locked ? 0 : 0.5).frame(maxWidth: .infinity)
-            HStack(alignment: .top, spacing: Gap.small) { NextGate(); Spacer(minLength: 0); VoiceButton(); StopButton() }.padding(.horizontal, Gap.side)
+            NextGate().padding(.horizontal, Gap.side)
         }
-        .padding(.top, 8).padding(.bottom, Gap.edge).frame(maxWidth: .infinity, alignment: .top)
+        .padding(.top, 8).padding(.bottom, Gap.wide).frame(maxWidth: .infinity, alignment: .top)
         .foregroundStyle(run ? night : .white)
         .background { ZStack { night; m.genre.color.scaleEffect(y: run ? 1 : 0, anchor: .bottom).animation(calm ? .easeOut(duration: 0.2) : .easeOut(duration: run ? 0.35 : 0.5), value: run).animation(.easeOut(duration: 0.35), value: m.genre) } }
         .contentShape(.rect)
@@ -72,14 +71,23 @@ struct NextGate: View {
     @Environment(RunModel.self) private var m
     var body: some View {
         let _ = m.place
+        let far = m.ahead.map { "\(Int($0.distance)) m" } ?? "Go!"
         VStack(alignment: .leading, spacing: -4) {
-            Text(m.ahead.map { "\(Int($0.distance)) m" } ?? "Go!").font(.big(66)).tracking(-2.6).monospacedDigit()
-            Text(gift).font(.text(24))
+            Text(far).font(.big(66)).tracking(-2.6).monospacedDigit().padding(.leading, -Ink.left(far, .monospacedDigitSystemFont(ofSize: 66, weight: .heavy)))
+            Text(gift).font(.text(24)).padding(.leading, -Ink.left(gift, .systemFont(ofSize: 24, weight: .semibold)))
         }.lineLimit(1).minimumScaleFactor(0.6).contentShape(.rect).simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in m.tuning = true }).accessibilityElement(children: .combine)
     }
     private var gift: String {
         guard let g = m.ahead?.gate else { return "arches pop up ahead" }
+        if g.surprise { return "to a surprise" }
         return g.genre == m.genre ? "to the next drop" : "to \(g.genre.title)"
+    }
+}
+/// Пустое поле слева внутри первой буквы. У крупной «1» оно заметное, и без поправки строки не стоят на одной линии.
+enum Ink {
+    static func left(_ t: String, _ f: UIFont) -> CGFloat {
+        let l = CTLineCreateWithAttributedString(NSAttributedString(string: String(t.prefix(1)), attributes: [.font: f]))
+        return CTLineGetBoundsWithOptions(l, .useGlyphPathBounds).minX
     }
 }
 struct StopButton: View {
@@ -92,25 +100,30 @@ struct StopButton: View {
         }.buttonStyle(.plain).fixedSize().accessibilityLabel(sure ? "Finish the run?" : "Finish")
     }
 }
-/// Время и путь поверх камеры. Долгое нажатие показывает и прячет под ними кнопки темпа.
-struct RunCapsule: View {
+/// Низ экрана бега: время, путь, голос и стоп. Стоит на месте, где бы ни была панель. Долгое нажатие на время показывает и прячет кнопки темпа.
+struct RunBar: View {
+    let bottom: CGFloat
     @Environment(RunModel.self) private var m
     @Environment(\.accessibilityReduceMotion) private var calm
     var body: some View {
-        VStack(spacing: Gap.tight) {
-            totals
+        VStack(spacing: Gap.small) {
             if m.pacing { PaceRow(picked: m.simulated ? m.cadence : nil) { m.pace($0) }.transition(.opacity) }
-        }
+            HStack(spacing: Gap.small) { totals; VoiceButton(); StopButton() }
+        }.padding(.horizontal, Gap.side).padding(.top, Gap.edge).padding(.bottom, max(Gap.wide, bottom - 6)).background(night)
     }
     private func flip() { withAnimation(calm ? nil : .easeOut(duration: 0.2)) { m.pacing.toggle() }; UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
     private var totals: some View {
         let _ = m.place
-        return HStack(spacing: Gap.small) {
-            Text(countdown(Double(m.seconds))).font(.big(22)); Text(km(m.run?.distance ?? 0) + (m.bySteps ? ", by steps" : "")).font(.text(19))
-            // Темп из ключа запуска: кнопок не видно, но музыка идёт не от датчиков.
-            if m.simulated, !m.pacing { Text("SIM \(Int(m.cadence))").font(.text(14, .heavy)).foregroundStyle(night).padding(.horizontal, 8).padding(.vertical, 3).background(sun, in: .capsule).accessibilityLabel("Simulated pace, \(Int(m.cadence)) steps per minute") }
+        let time = countdown(Double(m.seconds)), path = km(m.run?.distance ?? 0) + (m.bySteps ? ", by steps" : "")
+        return VStack(alignment: .leading, spacing: -2) {
+            HStack(spacing: Gap.small) {
+                Text(time).font(.big(32)).padding(.leading, -Ink.left(time, .monospacedDigitSystemFont(ofSize: 32, weight: .heavy)))
+                // Темп из ключа запуска: кнопок не видно, но музыка идёт не от датчиков.
+                if m.simulated, !m.pacing { Text("SIM \(Int(m.cadence))").font(.text(14, .heavy)).foregroundStyle(night).padding(.horizontal, 8).padding(.vertical, 3).background(sun, in: .capsule).accessibilityLabel("Simulated pace, \(Int(m.cadence)) steps per minute") }
+            }
+            Text(path).font(.text(19)).padding(.leading, -Ink.left(path, .monospacedDigitSystemFont(ofSize: 19, weight: .semibold)))
         }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.white)
-            .padding(.horizontal, Gap.wide).frame(maxWidth: .infinity, minHeight: 52).background(night, in: .capsule).contentShape(.capsule).simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in flip() })
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading).contentShape(.rect).simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in flip() })
             .accessibilityElement(children: .combine).accessibilityAction(named: m.pacing ? "Hide pace buttons" : "Show pace buttons") { flip() }
     }
 }
@@ -125,11 +138,10 @@ struct Messages: View {
         }.animation(.spring(duration: 0.35), value: m.toast).allowsHitTesting(false)
     }
 }
-/// Низ карты: атрибуция, возврат к бегуну, выбранная арка, а на полном экране ещё время и путь.
+/// Низ карты: атрибуция, возврат к бегуну, выбранная арка.
 struct MapTools: View {
     @Environment(RunModel.self) private var m
     let map: MapCamera
-    var totals = false
     var body: some View {
         @Bindable var m = m
         VStack(spacing: Gap.small) {
@@ -138,7 +150,6 @@ struct MapTools: View {
             #if DEBUG
             if m.isDemo { HStack { Text("\(Int(m.demoSpeed)) km/h").monospacedDigit().frame(width: 66, alignment: .leading); Slider(value: $m.demoSpeed, in: 0...16, step: 1).tint(.white).accessibilityLabel("Demo runner speed") }.font(.text(17, .medium)).padding(.horizontal, Gap.edge).background(night, in: .capsule) }
             #endif
-            if totals { RunCapsule().frame(maxWidth: 370) }
         }.padding(.horizontal, Gap.edge)
     }
 }
