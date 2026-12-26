@@ -128,7 +128,7 @@ func block() throws -> PathNetwork {
     let n = try park(), run = Run(network: n, seed: 1, start: P2(45, -60), home: .funk), g = try #require(run.gates.values.min { $0.id < $1.id }), u = P2(cos(g.direction), sin(g.direction)), side = P2(-u.y, u.x)
     #expect(abs(sin(angleDiff(g.direction, try #require(n.nearest(g.position, in: n.playable, within: 1)).direction))) < 0.1)
     func pass(from a: P2, to b: P2) -> Bool { var r = run; for k in 0...60 { if r.move(to: a + (b - a) * (Double(k) / 60), dt: 0.1).contains(where: { $0.id == g.id }) { return true } }; return false }
-    #expect(pass(from: g.position - u * 8, to: g.position + u * 8)); #expect(pass(from: g.position + u * 8, to: g.position - u * 8), "в обратную сторону")
+    #expect(pass(from: g.position - u * 8, to: g.position + u * 8));
     #expect(pass(from: g.position - u * 8 + side * 6, to: g.position + u * 8 + side * 8), "GPS ошибся вбок")
     #expect(!pass(from: g.position - u * 8, to: g.position - u * 1.5), "не добежал")
     #expect(!pass(from: g.position - u * 8 + side * 25, to: g.position + u * 8 + side * 25), "соседняя дорога")

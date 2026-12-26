@@ -30,6 +30,8 @@ import UIKit
     private(set) var movement = Movement()
     /// Арка, к которой бегун бежит, и метры до неё по дороге.
     private(set) var ahead: Ahead?
+    /// Куда бежать к `ahead` по дороге, от взгляда: радианы, влево плюс.
+    private(set) var turn: Double?
     /// Развилка впереди, на которой пора выбирать дорогу.
     @ObservationIgnored private(set) var fork: Fork?
     /// Жанр, который звучит: выбранный или последней пройденной арки.
@@ -65,7 +67,7 @@ import UIKit
     /// Есть чем смотреть: камера разрешена и ARKit работает на этом устройстве.
     private(set) var canSee = false
     /// Метры между арками. Меняет дев-меню, действует сразу.
-    var spacing = Run.usualSpacing { didSet { guard spacing != oldValue else { return }; run?.space(spacing); select(nil) } }
+    var spacing = Run.usualSpacing { didSet { if spacing != oldValue, phase != .running { rebuild(at: here) } } }
     /// Дев-меню открыто.
     var tuning = false
     /// Кнопки темпа под временем пробежки. Спрятали - снова работают датчики.
@@ -93,9 +95,6 @@ import UIKit
     let voice = RunVoice()
     /// Развилка впереди и когда её искали. Когда последний раз сменился жанр.
     @ObservationIgnored private var crossing: (at: Double, next: Crossing?) = (-10, nil)
-    /// Проверенные обещания последней развилки и проверка, которая ещё идёт.
-    @ObservationIgnored private var proof: Crossing?
-    @ObservationIgnored private var proving: Task<Void, Never>?
     @ObservationIgnored private var turned = -10.0
     @ObservationIgnored private var meter = MovementMeter()
     /// Кто солировал и что звучало в прошлый раз: об изменении говорит надпись.
@@ -205,28 +204,22 @@ import UIKit
         run = Run(network: network, seed: seed, start: p, genres: genres, spacing: spacing); mapVersion += 1
         here = p; place = p; track = GroundTrack(at: p); target = nil; genre = run?.genre ?? genre
     }
-    /// Жанр выбрал человек: в знакомстве, на главном экране или на бегу. Дорога под ногами красится в него.
+    /// Жанр выбрал человек: в знакомстве или на главном экране. Дорога под ногами красится в него.
     func choose(genre g: Genre) {
         // Пока набор не собран руками, вокруг выбранного жанра два других.
         if Self.handpicked == nil { genres = GenreSet(around: g) } else { genres.lead(g); Self.handpicked = genres }
-        Genre.favorite = g; repaint(under: g)
+        Genre.favorite = g; repaint()
     }
-    /// Включает или выключает жанр. Включённый на бегу сразу звучит; выключили тот, что звучит, - играет жанр дороги под ногами.
+    /// Включает или выключает жанр. Мир намечен до старта, поэтому на бегу набор не меняется.
     func toggle(_ g: Genre) {
         guard genres.toggle(g) else {
             refused[g, default: 0] += 1; UINotificationFeedbackGenerator().notificationOccurred(.warning)
             UIAccessibility.post(notification: .announcement, argument: "Keep at least one genre"); return
         }
         Self.handpicked = genres; Genre.favorite = genres.first
-        repaint(under: genres.contains(g) ? g : phase == .running ? nil : genres.first)
-        if phase == .running, genre == g, !genres.contains(g), let next = run?.underfoot { run?.genre = next; sound(next) }
+        repaint()
     }
-    /// Карта по новому набору. `under` - жанр дороги под ногами, он же звучит.
-    private func repaint(under g: Genre?) {
-        run?.pick(genres, under: g); mapVersion += 1; target = nil; if let g { sound(g) }
-        if phase == .running { UISelectionFeedbackGenerator().selectionChanged() }
-    }
-    private func sound(_ g: Genre) { genre = g; if phase == .running { player?.choose(genre: g) } }
+    private func repaint() { if phase != .running { rebuild(at: here) } }
     /// Набор, который человек собрал сам: живёт между запусками.
     private static var handpicked: GenreSet? {
         get { GenreSet((UserDefaults.standard.array(forKey: "genres") ?? []).compactMap { Int("\($0)").flatMap(Genre.init) }) }
@@ -274,7 +267,7 @@ import UIKit
         }
         // Округляем примерно до 100 м: точное место серверу не нужно, а повторный запуск берёт кеш.
         let o = GeoPoint(lat: (g.lat * 1000).rounded() / 1000, lon: (g.lon * 1000).rounded() / 1000)
-        func file(_ r: Int) -> URL { URL.cachesDirectory.appending(path: "ways2_\(o.lat)_\(o.lon)_\(r).json") }
+        func file(_ r: Int) -> URL { URL.cachesDirectory.appending(path: "ways3_\(o.lat)_\(o.lon)_\(r).json") }
         while !Task.isCancelled {
             var done = 0
             for r in [350, 900] {
@@ -337,11 +330,11 @@ import UIKit
     private func begin() {
         aligner = Aligner(); meter = MovementMeter(); movement = Movement(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; shook = nil; simulate()
         target = nil; seconds = 0; speed = 0; rehearsal = nil; pace = (0, -10); playback = nil; warp = 1; lastMark = 0; lastKeep = 0
-        // Дорога под ногами и музыка начинают с одного жанра, где бы бегун ни стоял.
-        genre = genres.first; run?.pick(genres, under: genre); mapVersion += 1
-        player = StemPlayer(genre: genre, seed: seed); music = player?.now; heard = (nil, genre); noted = (-10, ""); ahead = nil; fork = nil
+        // Мир намечен от места старта: дорога под ногами и музыка начинают с одного жанра.
+        rebuild(at: here)
+        player = StemPlayer(genre: genre, seed: seed); music = player?.now; heard = (nil, genre); noted = (-10, ""); ahead = nil; turn = nil; fork = nil
         if let player { recorder = Recorder(sampleRate: player.rate); audio.listens = voice.hears; audio.play(player, into: recorder) } else { recorder = nil }
-        crossing = (-10, nil); proof = nil; proving?.cancel(); proving = nil; turned = -10; voice.duck = { [audio] in audio.duck($0) }; voice.clear = { [audio] in audio.duck($0, for: .microphone) }; voice.openMicrophone = { [audio] in audio.openMicrophone() && audio.listens };
+        crossing = (-10, nil); turned = -10; voice.duck = { [audio] in audio.duck($0) }; voice.clear = { [audio] in audio.duck($0, for: .microphone) }; voice.openMicrophone = { [audio] in audio.openMicrophone() && audio.listens };
         voice.loudness = { [audio] in AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker } ? audio.loudness : nil }; voice.note = { [weak self] in self?.recorder?.note($0) }; voice.begin(seed: seed)
         panel = Panel(); grip = Grip(); pulling = false; coveredAt = nil; heated = false; lens = .live; trackingIssue = nil; arPosition = nil
         #if DEBUG
@@ -426,7 +419,8 @@ import UIKit
             if clock - lastAR > 2 { aligner.resume(at: track.position, ar: p) }
             aligner.moved(to: p, dt: dt); aligner.seed(at: track.position); arPosition = p; lastAR = clock
         }
-        if tracking || clock - lastAR < 0.6 { look = heading + aligner.angle }
+        // Пока совмещение не готово, угол может врать на 100 градусов: смотрим по компасу или курсу.
+        if tracking || clock - lastAR < 0.6, aligner.ready { look = heading + aligner.angle }
     }
     /// ARKit начал с нуля: прежнее совмещение ни о чём.
     func arRestarted() { aligner = Aligner(); arPosition = nil }
@@ -446,9 +440,14 @@ import UIKit
             music = player?.now; movement = meter.movement; noteMusic()
             listen(); watchCamera(); talk()
             fork = run?.fork(ahead: here, look: look)
-            ahead = run?.ahead
+            ahead = run?.ahead; aim()
             if let l = run?.layout, l != layout { layout = l; mapVersion += 1 }
         }
+    }
+    /// Стрелка к `ahead`. Мелкие повороты камеры её не дёргают.
+    private func aim() {
+        guard let p = run?.toward else { if turn != nil { turn = nil }; return }
+        let t = -bearing(to: p); if turn.map({ abs(angleDiff($0, t)) > 8 * .pi / 180 }) ?? true { turn = t }
     }
     private func tick(_ dt: Double) {
         clock += dt
@@ -459,11 +458,13 @@ import UIKit
         let cadence = clock - steps.at < 5 ? steps.cadence : 0
         track.advance(dt, cadence: cadence)
         if clock - lastAR < 0.6, aligner.ready, let ar = arPosition { here = aligner.toMap(ar) }
-        else { here = track.position; if let c = track.course, track.speed > 0.7, clock - lastAR > 0.6 { look = c } }
+        else { here = track.position; if let c = track.course, track.speed > 0.7 { look = c } }
 
         let v = track.speed
         meter.update(speed: v, cadence: cadence, dt: dt); player?.move(meter.movement)
-        for g in run?.move(to: here, dt: dt) ?? [] { passed(g) }
+        for g in run?.move(to: here, dt: dt, facing: look) ?? [] { passed(g) }
+        // Попал в другую зону мимо арки: жанр меняется тихо.
+        if let g = run?.genre, g != genre { genre = g; player?.drift(to: g) }
         pace.speed += (v - pace.speed) * (1 - exp(-dt / 2)); approach()
     }
     /// Строка в журнал: состояние музыки, темп, откуда он взят и кто солирует. Когда что-то сменилось и каждые 5 секунд.
@@ -494,24 +495,11 @@ import UIKit
     /// Рассказывает Саманте, что происходит. Во время соло и смены жанра она молчит.
     private func talk() {
         guard let run else { return }
-        if clock - crossing.at > 0.5 {
-            // Обещание «налево - hyperpop» проверяется один раз, когда развилка уже близко. Пока ответа нет, Саманта о ней молчит.
-            var c = run.crossing(); if let x = c, x.distance < 50 { if proving == nil, !x.settled(by: proof) { prove(x, run) }; c = x.promising(proof) }
-            crossing = (clock, c)
-        }
+        if clock - crossing.at > 0.5 { crossing = (clock, run.crossing()) }
         voice.step(.init(time: clock, distance: run.distance, speed: track.speed, gait: movement.gait, cadence: movement.cadence, even: movement.trend == .even, genre: run.genre,
-                         busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next, arch: run.ahead.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing) },
+                         busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next, arch: run.ahead.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing, surprise: $0.gate.surprise) },
                          // Нарастание по кнопке тоже место музыки.
                          nearest: rehearsal != nil ? 0 : run.gates.values.map { simd_distance($0.position, here) }.min()))
-    }
-
-    /// Проверка идёт на копии пробежки в фоне: на главном потоке она съела бы кадры как раз перед развилкой.
-    private func prove(_ x: Crossing, _ run: Run) {
-        proving = Task { [weak self] in
-            let p = await Task.detached(priority: .userInitiated) { run.proven(x) }.value
-            guard let self, !Task.isCancelled else { return }
-            proof = p; proving = nil
-        }
     }
 
     // MARK: дев-меню
@@ -554,9 +542,9 @@ import UIKit
     }
     /// Фаза доли 0...1 для анимации.
     func beat() -> Double { phase == .running ? player?.now?.phase ?? 1 : 1 }
-    private func passed(_ g: Gate) { rehearsal = nil; hit(id: g.id, g.genre); onPass?(g) }
-    private func hit(id: Int, _ g: Genre) {
-        player?.arch(id: id, genre: g); voice.passed(); genre = g
+    private func passed(_ g: Gate) { rehearsal = nil; hit(id: g.id, g.genre, surprise: g.surprise); onPass?(g) }
+    private func hit(id: Int, _ g: Genre, surprise: Bool = false) {
+        player?.arch(id: id, genre: g); voice.passed(surprise: surprise); genre = g
         flash = (flash.count + 1, g); UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
     }
     /// Бежим, а не идём. Панель принимает цвет жанра.
@@ -592,7 +580,7 @@ extension RunModel: CLLocationManagerDelegate {
         MainActor.assumeIsolated {
             guard h.headingAccuracy >= 0, !isDemo else { return }
             let a = (90 - (h.trueHeading >= 0 ? h.trueHeading : h.magneticHeading)) * .pi / 180
-            track.facing = a; if clock - lastAR > 0.6, track.speed < 0.7 { look = a }
+            track.facing = a; if clock - lastAR > 0.6 || !aligner.ready, track.speed < 0.7 || track.course == nil { look = a }
         }
     }
     nonisolated func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {}

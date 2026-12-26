@@ -24,38 +24,22 @@ struct Wanderer {
         }
     }
 }
-/// Метры между арками за `metres` метров бега, включая последний неоконченный промежуток. Первая арка отдельно.
-func gaps(_ n: PathNetwork, from p: P2, seed: UInt64, metres: Double, straight: Double, edge: Double, spacing: Double = Run.usualSpacing, genres: GenreSet = GenreSet(around: .funk)) -> (first: Double, gaps: [Double]) {
-    var me = Wanderer(n, near: p, seed: seed, edge: edge, straight: straight), run = Run(network: n, seed: seed, start: me.position, genres: genres, spacing: spacing), marks: [Double] = []
-    while run.distance < metres { me.advance(1); if !run.move(to: me.position, dt: 0.4).isEmpty { marks.append(run.distance) } }
-    marks.append(metres); return (marks[0], zip(marks.dropFirst(), marks).map { $0 - $1 })
+/// Что бегун встретил за пробежку.
+struct Trip {
+    /// Метры от старта до первой арки и между следующими.
+    var first: Double?, gaps: [Double] = []
+    /// Самая большая доля одного жанра среди арок вокруг каждой зоны, где он побывал и где арок не меньше двух.
+    var share: [Double] = [], quiet = 0, back = 0
+    /// `quiet` - жанр сменился без арки, `back` - из них развернулся у арки и вернулся раньше, чем она снова ожила.
+    /// Зоны, где один жанр занимает больше половины арок и поделить их ровнее было можно: не все они ведут к одному соседу.
+    var heavy = 0
 }
-/// Сбываются ли жанры на указателях.
-func signs(_ n: PathNetwork, from p: P2, seeds: Range<UInt64>, metres: Double, edge: Double, verbose: Bool = false) -> (right: Int, wrong: Int, silent: Int, choice: Int, forks: Int) {
-    var x = (right: 0, wrong: 0, silent: 0, choice: 0, forks: 0)
-    for s in seeds {
-        var me = Wanderer(n, near: p, seed: s, edge: edge, straight: 0.5), r = Run(network: n, seed: s, start: me.position, genres: GenreSet(around: .funk)), seen: Int?
-        while r.distance < metres {
-            me.advance(1); _ = r.move(to: me.position, dt: 0.4)
-            guard let h = r.heading, let f = r.fork(ahead: me.position, look: h, within: 45), f.id != seen, let node = n.node[f.position] else { continue }; seen = f.id
-            let before = n.reach(from: me.position).route(to: f.position), into = before.count > 1 ? f.position - before[before.count - 2] : P2(cos(h), sin(h)), came = atan2(into.y, into.x)
-            if let a = r.ahead, a.closing, a.distance < simd_distance(me.position, f.position) + 5 { continue }
-            let exits = f.exits.filter { abs(angleDiff($0.direction, came)) < 2.5 }; guard exits.count > 1 else { continue }
-            x.forks += 1; if Set(exits.filter { !$0.mixed }.map(\.genre)).count > 1 { x.choice += 1 }
-            for e in exits {
-                if e.mixed { x.silent += 1; continue }
-                func off(_ k: Int) -> Double { let d = n.nodes[k] - f.position; return abs(angleDiff(atan2(d.y, d.x), e.direction)) }
-                // Независимо от поиска игры: ближайшая арка, к которой с этого выхода бегут не назад через развилку.
-                let next = Set(n.edges[node].map(\.to)).min { off($0) < off($1) }!, reach = n.reach(from: n.nodes[next])
-                let ways = r.gates.values.map { (d: reach.distance(to: $0.position) ?? .infinity, line: reach.route(to: $0.position)) }.filter { w in !w.line.contains { simd_distance($0, f.position) < 2 } }
-                guard let way = ways.min(by: { $0.d < $1.d }), let end = way.line.last, way.d < 600 else { continue }
-                let line = before + way.line, back = line.last { simd_distance($0, end) > 1 } ?? f.position, all = line + [end + simd_normalize(end - back) * 15]
-                var copy = r, met: Gate?, at = 0.0; let length = zip(all, all.dropFirst()).reduce(0) { $0 + simd_distance($1.0, $1.1) }
-                while met == nil, at < length { at += 1; met = copy.move(to: Run.point(all, at: at), dt: 0.4).first }
-                guard let g = met else { continue }
-                if g.genre == e.genre { x.right += 1 } else { x.wrong += 1; if verbose { print("не то: развилка \(Int(f.position.x)),\(Int(f.position.y)) обещан \(e.genre) через \(Int(e.distance)), встретили \(g.genre) на \(Int(at)) м, \(r.gates[g.id] == nil ? "новая" : "стояла"), после арки \(Int(r.sinceArch)) м, до обещанной дорогой \(Int(length))") } }
-            }
-        }
+func trip(_ n: PathNetwork, from p: P2, seed: UInt64, metres: Double, straight: Double = 0.5, edge: Double, genres: GenreSet, spacing: Double = Run.usualSpacing, verbose: Bool = false) -> Trip {
+    var me = Wanderer(n, near: p, seed: seed, edge: edge, straight: straight), r = Run(network: n, seed: seed, start: me.position, genres: genres, spacing: spacing), t = Trip(), last = 0.0, zone = -1
+    while r.distance < metres {
+        me.advance(1); let was = r.zone, hit = r.move(to: me.position, dt: 0.4)
+        if !hit.isEmpty { if t.first == nil { t.first = r.distance } else { t.gaps.append(r.distance - last) }; last = r.distance } else if r.zone != was { t.quiet += 1; if let g = r.passed.last?.gate, let z = r.zone, let was, g.leadsTo == was, r.world.arches[g.id >> 1].beyond(was) == z { t.back += 1 }; if verbose, let z = r.zone, let was { let a = r.world.arches.filter { Set([$0.a, $0.b]) == [z, was] }.min { simd_distance($0.position, me.position) < simd_distance($1.position, me.position) }; print("тихо:", was, "->", z, me.position, a.map { "арка \($0.id) \($0.position) \(Int($0.direction * 57)) кусков \($0.spans.count); прошлая \(r.passed.last.map { "\($0.gate.id >> 1) \($0.gate.position)" } ?? "нет"), после неё \(Int(r.sinceArch)) м; след \(r.trail.suffix(16).map { [Int($0.x), Int($0.y)] })" } ?? "общей арки нет: след \(r.trail.suffix(16).map { [Int($0.x), Int($0.y)] }) рядом \(r.world.arches.filter { simd_distance($0.position, me.position) < 90 }.map { "\($0.id): \($0.a)-\($0.b) [\(Int($0.position.x)), \(Int($0.position.y))]" })") } }
+        if let z = r.zone, z != zone { zone = z; if r.rim.count > 1 { let c = Dictionary(grouping: r.rim, by: { $0.surprise ? -1 : $0.genre.rawValue }).mapValues(\.count); t.share.append(Double(c.values.max()!) / Double(r.rim.count)); let one = Dictionary(grouping: r.rim, by: \.leadsTo).mapValues(\.count).values.max()!; if c.values.max()! > max((r.rim.count + 1) / 2, one) { t.heavy += 1 } } }
     }
-    return x
+    return t
 }

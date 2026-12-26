@@ -32,11 +32,11 @@ public struct PathNetwork: Sendable {
         let elements: [Element]
     }
 
-    /// Дорожки и вода вокруг точки. Крупные дороги нужны, чтобы не класть на них ноты.
+    /// Дорожки, стадионы и вода вокруг точки. Крупные дороги нужны, чтобы не класть на них ноты.
     public static func query(around c: GeoPoint, radius: Int) -> String {
         let at = "around:\(radius),\(c.lat),\(c.lon)"
         return """
-        [out:json][timeout:12];way(\(at))["highway"~"^(footway|path|pedestrian|track|living_street|residential|cycleway|steps|service|unclassified|tertiary|secondary|primary|trunk|motorway)(_link)?$"]["access"!~"private|no"]["foot"!="no"]["indoor"!="yes"];out geom;way(\(at))["natural"="water"];out geom;
+        [out:json][timeout:12];way(\(at))["highway"~"^(footway|path|pedestrian|track|living_street|residential|cycleway|steps|service|unclassified|tertiary|secondary|primary|trunk|motorway)(_link)?$"]["access"!~"private|no"]["foot"!="no"]["indoor"!="yes"];out geom;way(\(at))["leisure"="track"]["sport"!~"motor|karting|horse|cycling|dog|bmx"];out geom;way(\(at))["natural"="water"];out geom;
         """
     }
     /// Место, где дорожек нет или они ещё не загрузились.
@@ -53,7 +53,7 @@ public struct PathNetwork: Sendable {
             let pts = g.map(pr.meters)
             if tags["building"] != nil { buildings.append(pts); continue }
             if tags["natural"] == "water" { water.append(pts); continue }
-            guard let h = tags["highway"], let nodes = e.nodes, nodes.count == pts.count else { continue }
+            guard let h = tags["highway"] ?? (tags["leisure"] == "track" ? "path" : nil), let nodes = e.nodes, nodes.count == pts.count else { continue }
             let kind: Way.Kind = switch h {
             case _ where tags["footway"] == "crossing": .crossing
             case "steps": .steps

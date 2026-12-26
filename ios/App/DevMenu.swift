@@ -1,7 +1,7 @@
 import Core
 import SwiftUI
 
-/// Настройки для проверки на месте: шаг арок, нарастание с дропом и реплики без бега, голос. Всё действует сразу.
+/// Настройки для проверки на месте: размер зоны, нарастание с дропом и реплики без бега, голос. Размер зоны действует со следующего старта, остальное сразу.
 /// Открывается долгим нажатием на метры или на заголовок главного экрана.
 struct DevMenu: View {
     @Environment(RunModel.self) private var m
@@ -10,8 +10,8 @@ struct DevMenu: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(spacing: 0) {
-                    Row("Arch spacing", "\(Int(m.spacing)) m")
-                    Slider(value: $m.spacing, in: Run.spacings, step: 10).accessibilityLabel("Arch spacing").accessibilityValue("\(Int(m.spacing)) metres")
+                    Row(m.phase == .running ? "Zone size, next run" : "Zone size", "\(Int(m.spacing)) m")
+                    Slider(value: $m.spacing, in: Run.spacings, step: 10).accessibilityLabel("Zone size").accessibilityValue("\(Int(m.spacing)) metres")
                 }
                 VStack(alignment: .leading, spacing: Gap.small) {
                     HStack(spacing: Gap.tight) { play("Build-up", .white) { m.buildUp() } }

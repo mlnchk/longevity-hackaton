@@ -22,49 +22,25 @@ extension PathNetwork {
         }
         return best
     }
-    /// Дороги, которые проходят сквозь арку: улица вместе со своими тротуарами. Пробежал по любой - пробежал арку.
-    func feet(_ p: P2, direction: Double, half: Double) -> [Foot] {
-        let u = P2(cos(direction), sin(direction)), v = P2(-u.y, u.x)
-        return segments.compactMap { s in
-            let a = nodes[s.a] - p, b = nodes[s.b] - p, x = simd_dot(a, u), y = simd_dot(b, u); guard x * y <= 0, x != y else { return nil }
-            let k = x / (x - y), q = a + (b - a) * k, l = simd_distance(a, b); guard abs(simd_dot(q, v)) < half, abs(x - y) > l * 0.5 else { return nil }
-            return Foot(a: s.a, b: s.b, t: k * l, length: l, point: q + p, way: s.way, off: 0)
-        }
-    }
 }
 
 /// Расстояния по дорогам от одного или нескольких мест, не дальше `reach`. Сквозь `walls` не проходит.
 struct Field: Sendable {
     let roots: [Foot], reach: Double
-    private(set) var dist: [Double], prev: [Int]
-    /// От какого из мест этот узел ближе.
-    private(set) var root: [Int]
-    /// Узлы от ближних к дальним.
-    private(set) var order: [Int] = []
+    private(set) var dist: [Double]
     private let walls: [Int: [Double]]
     private static func key(_ a: Int, _ b: Int) -> Int { min(a, b) << 32 | max(a, b) }
 
     init(_ net: PathNetwork, from roots: [Foot], reach: Double = .infinity, walls: [Foot] = []) {
         self.roots = roots; self.reach = reach
-        dist = .init(repeating: .infinity, count: net.nodes.count); prev = .init(repeating: -1, count: net.nodes.count); root = prev
+        dist = .init(repeating: .infinity, count: net.nodes.count)
         // Стена записана метрами от узла с меньшим номером.
         var w: [Int: [Double]] = [:]; for f in walls { w[Self.key(f.a, f.b), default: []].append(f.a < f.b ? f.t : f.length - f.t) }; self.walls = w
-        var heap: [(d: Double, n: Int)] = []
-        func push(_ d: Double, _ n: Int) {
-            heap.append((d, n)); var i = heap.count - 1
-            while i > 0, heap[(i - 1) / 2].d > heap[i].d { heap.swapAt(i, (i - 1) / 2); i = (i - 1) / 2 }
-        }
-        func pop() -> (d: Double, n: Int)? {
-            guard let top = heap.first else { return nil }
-            let last = heap.removeLast(); guard !heap.isEmpty else { return top }
-            heap[0] = last; var i = 0
-            while true { var m = i; for c in [2 * i + 1, 2 * i + 2] where c < heap.count && heap[c].d < heap[m].d { m = c }; if m == i { break }; heap.swapAt(i, m); i = m }
-            return top
-        }
-        for (k, f) in roots.enumerated() { for x in sides(f) where f.off + x.length < dist[x.to] { dist[x.to] = f.off + x.length; prev[x.to] = -1; root[x.to] = k; push(dist[x.to], x.to) } }
-        while let (d, n) = pop() {
-            guard d <= dist[n], d <= reach else { continue }; order.append(n)
-            for e in net.edges[n] where d + e.d < dist[e.to] && !walled(n, e.to) { dist[e.to] = d + e.d; prev[e.to] = n; root[e.to] = root[n]; push(dist[e.to], e.to) }
+        var heap = Heap()
+        for f in roots { for x in sides(f) where f.off + x.length < dist[x.to] { dist[x.to] = f.off + x.length; heap.push(dist[x.to], x.to) } }
+        while let (d, n) = heap.pop() {
+            guard d <= dist[n], d <= reach else { continue }
+            for e in net.edges[n] where d + e.d < dist[e.to] && !walled(n, e.to) { dist[e.to] = d + e.d; heap.push(dist[e.to], e.to) }
         }
     }
     func walled(_ a: Int, _ b: Int) -> Bool { !walls.isEmpty && walls[Self.key(a, b)] != nil }
@@ -82,6 +58,22 @@ struct Field: Sendable {
         }
         return (x, y)
     }
+    /// Точка кратчайшего пути в `lead` метрах от места `f`, если уйти к `a` или к `b`. Ближе к цели - сама цель.
+    func point(from f: Foot, toA: Bool, lead: Double, _ net: PathNetwork) -> P2 {
+        func spot(_ r: Foot) -> P2 { net.nodes[r.a] + (net.nodes[r.b] - net.nodes[r.a]) * (r.t / r.length) }
+        var at = f.point, left = lead, n = toA ? f.a : f.b
+        /// Шагнуть к `q`. `false`, если метры кончились.
+        func go(_ q: P2) -> Bool { let d = simd_distance(at, q); if d >= left { at += (q - at) * (left / d); return false }; at = q; left -= d; return true }
+        let on = roots.filter { Self.key($0.a, $0.b) == Self.key(f.a, f.b) && simd_dot(spot($0) - f.point, net.nodes[n] - f.point) > 0 }.min { simd_distance(spot($0), at) < simd_distance(spot($1), at) }
+        if let on { _ = go(spot(on)); return at }
+        for _ in 0..<100 {
+            guard go(net.nodes[n]) else { return at }
+            if let r = roots.first(where: { ($0.a == n ? $0.t : $0.b == n ? $0.length - $0.t : .infinity) + $0.off < dist[n] + 0.01 }) { _ = go(spot(r)); return at }
+            guard let e = net.edges[n].filter({ dist[$0.to] < dist[n] && !walled(n, $0.to) }).min(by: { $0.d + dist[$0.to] < $1.d + dist[$1.to] }) else { return at }
+            n = e.to
+        }
+        return at
+    }
     func distance(to f: Foot) -> Double { let w = ways(from: f); return min(w.a, w.b) }
     /// Метры, если выйти из узла `n` к соседнему `m` и не возвращаться через `n`.
     func distance(leaving n: Int, to m: Int, _ length: Double) -> Double? {
@@ -89,42 +81,6 @@ struct Field: Sendable {
         for r in roots { if (r.a, r.b) == (n, m) { best = min(best, r.t) } else if (r.b, r.a) == (n, m) { best = min(best, r.length - r.t) } }
         return best.isFinite ? best : nil
     }
-
-    // MARK: кольцо
-
-    /// Место для арки на пути, который дальше только удаляется от начала.
-    struct Spot { let foot: Foot, direction: Double, at: Double, dead: Bool }
-    private struct Arc { let from: Int?, to: Int, begin: P2, end: P2, d: Double, length: Double, way: Int }
-
-    /// Места ровно в `r` метрах по дорогам, по одному на каждом пути. Где арке стоять нельзя, место сдвигается дальше по дороге, но не больше чем на `slip`.
-    func ring(_ r: Double, _ net: PathNetwork, slip: Double, fit: (P2, Int) -> Bool) -> [Spot] {
-        guard let start = roots.first else { return [] }
-        // Докуда можно убежать через узел, не возвращаясь: по короткому хвосту видно двор или тупик.
-        var far = dist
-        for n in order.reversed() { for e in net.edges[n] {
-            if prev[e.to] == n { far[n] = max(far[n], dist[e.to] > reach ? dist[e.to] : far[e.to]) } else if e.to != prev[n], !walled(n, e.to) { far[n] = max(far[n], dist[n] + e.d / 2 + 100) }
-        } }
-        var out: [Spot] = []
-        func settle(_ x: Arc, _ t0: Double, _ spare: Double) {
-            var t = t0, spare = spare; let u = x.length > 1e-6 ? (x.end - x.begin) / x.length : .zero
-            while t <= x.length {
-                // Навстречу подошёл другой путь: там стоит его арка.
-                if x.d + t > dist[x.to] + x.length - t + 0.01 { return }
-                let p = x.begin + u * t
-                if fit(p, x.way) {
-                    let a = x.from ?? (x.to == start.a ? start.b : start.a), whole = simd_distance(net.nodes[a], net.nodes[x.to])
-                    out.append(Spot(foot: Foot(a: a, b: x.to, t: whole - (x.length - t), length: whole, point: p, way: x.way, off: 0), direction: atan2(u.y, u.x), at: x.d + t, dead: far[x.to] - x.d - t < 30)); return
-                }
-                t += 4; spare -= 4; if spare < 0 { return }
-            }
-            for e in net.edges[x.to] where e.to != x.from && !same(x.to, e.to, start) && !walled(x.to, e.to) { settle(Arc(from: x.to, to: e.to, begin: x.end, end: net.nodes[e.to], d: x.d + x.length, length: e.d, way: e.way), t - x.length, spare) }
-        }
-        func enter(_ x: Arc) { let t = r - x.d; if t > 0, t <= x.length { settle(x, t, slip) } }
-        for s in sides(start) { enter(Arc(from: nil, to: s.to, begin: start.point, end: net.nodes[s.to], d: start.off, length: s.length, way: start.way)) }
-        for n in order where dist[n] < r { for e in net.edges[n] where !same(n, e.to, start) && !walled(n, e.to) { enter(Arc(from: n, to: e.to, begin: net.nodes[n], end: net.nodes[e.to], d: dist[n], length: e.d, way: e.way)) } }
-        return out
-    }
-    private func same(_ a: Int, _ b: Int, _ f: Foot) -> Bool { (a, b) == (f.a, f.b) || (b, a) == (f.a, f.b) }
 }
 
 /// Перекрёсток, где сходятся три и больше заметных направления.
@@ -154,51 +110,5 @@ struct Joint: Sendable {
             if exits.count > 2 { out.append(Joint(id: n, node: node, position: p, exits: exits)) }
         }
         return out
-    }
-}
-
-/// Бег вперёд без разворотов: на каждом перекрёстке любая дорога, назад только из тупика.
-struct Onward {
-    let net: PathNetwork, from: Int, to: Int, at: Double
-    private struct Leg { let from: Int, to: Int, skip: Double, d: Double, way: Int }
-
-    /// `course` говорит, в какую сторону по дороге бегут.
-    init(_ n: PathNetwork, _ f: Foot, course: Double) {
-        let ab = n.nodes[f.b] - n.nodes[f.a], forward = cos(angleDiff(atan2(ab.y, ab.x), course)) > 0
-        net = n; (from, to, at) = forward ? (f.a, f.b, f.t) : (f.b, f.a, f.length - f.t); way = f.way
-    }
-    private let way: Int
-    private func key(_ a: Int, _ b: Int) -> Int { a << 32 | b }
-    /// Метры от узла до арок на каждом куске, в обе стороны.
-    private func marks(_ walls: [Foot]) -> [Int: [Double]] {
-        var m: [Int: [Double]] = [:]; for f in walls { m[key(f.a, f.b), default: []].append(f.t); m[key(f.b, f.a), default: []].append(f.length - f.t) }; return m
-    }
-    private func next(_ x: Leg, _ d: Double) -> [Leg] {
-        let on = net.edges[x.to].filter { $0.to != x.from }; return (on.isEmpty ? net.edges[x.to] : on).map { Leg(from: x.to, to: $0.to, skip: 0, d: d, way: $0.way) }
-    }
-    /// Можно ли пробежать `metres` и не встретить арки.
-    func escapes(_ metres: Double, walls: [Foot]) -> Bool {
-        let m = marks(walls); var seen: [Int: Double] = [:], open = [Leg(from: from, to: to, skip: at, d: 0, way: way)]
-        while let x = open.popLast() {
-            let k = key(x.from, x.to); if x.skip == 0 { if let s = seen[k], s >= x.d - 0.5 { continue }; seen[k] = x.d }
-            if m[k]?.contains(where: { $0 >= x.skip }) == true { continue }
-            let d = x.d + simd_distance(net.nodes[x.from], net.nodes[x.to]) - x.skip; if d > metres { return true }
-            open += next(x, d)
-        }
-        return false
-    }
-    /// Проходит все дороги вперёд и на каждой после `start` метров предлагает место. `place` ставит арку и отвечает, где она пересекает дороги, или отказывается.
-    func cast(from start: Double, to end: Double, walls: [Foot], place: (P2, Double, Int) -> [Foot]?) {
-        var m = marks(walls), seen: Set<Int> = [], open = [Leg(from: from, to: to, skip: at, d: 0, way: way)]
-        while let i = open.indices.min(by: { open[$0].d < open[$1].d }) {
-            let x = open.remove(at: i), k = key(x.from, x.to); if x.skip == 0, !seen.insert(k).inserted { continue }
-            let a = net.nodes[x.from], b = net.nodes[x.to], l = simd_distance(a, b); if x.d > end || m[k]?.contains(where: { $0 >= x.skip }) == true { continue }
-            var t = max(x.skip, x.skip + start - x.d), stop = false
-            while t < l, !stop {
-                if let f = place(a + (b - a) * (t / l), atan2(b.y - a.y, b.x - a.x), x.way) { for (k, v) in marks(f) { m[k, default: []] += v }; stop = true }
-                t += 3
-            }
-            if !stop { open += next(x, x.d + l - x.skip) }
-        }
     }
 }
