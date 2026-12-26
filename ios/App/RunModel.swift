@@ -109,6 +109,7 @@ import UIKit
     @ObservationIgnored private var grip = Grip()
     @ObservationIgnored private var coveredAt: Double?
     @ObservationIgnored private var heated = false
+    @ObservationIgnored private var noted = (at: -10.0, line: "")
     @ObservationIgnored private var track = GroundTrack(at: .zero)
     @ObservationIgnored private var clock = 0.0
     @ObservationIgnored private var lastStep = 0.0
@@ -331,7 +332,7 @@ import UIKit
         target = nil; seconds = 0; speed = 0; knownRares = []; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
         // Дорога под ногами и музыка начинают с одного жанра, где бы бегун ни стоял.
         genre = genres.first; run?.pick(genres, under: genre); mapVersion += 1
-        player = StemPlayer(genre: genre, seed: seed); music = player?.now; heard = (nil, genre); ahead = nil; fork = nil
+        player = StemPlayer(genre: genre, seed: seed); music = player?.now; heard = (nil, genre); noted = (-10, ""); ahead = nil; fork = nil
         if let player { recorder = Recorder(sampleRate: player.rate); audio.listens = voice.hears; audio.play(player, into: recorder) } else { recorder = nil }
         crossing = (-10, nil); turned = -10; voice.duck = { [audio] in audio.duck($0) }; voice.clear = { [audio] in audio.duck($0, for: .microphone) }; voice.openMicrophone = { [audio] in audio.openMicrophone() && audio.listens };
         voice.loudness = { [audio] in AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker } ? audio.loudness : nil }; voice.note = { [weak self] in self?.recorder?.note($0) }; voice.begin(seed: seed)
@@ -435,7 +436,7 @@ import UIKit
             if clock - lastKeep > 3 { lastKeep = clock; audio.keep() }
             let h = findHint(); if h != hint { hint = h }
             if seconds != Int(run?.elapsed ?? 0) { seconds = Int(run?.elapsed ?? 0) }
-            music = player?.now; movement = meter.movement
+            music = player?.now; movement = meter.movement; noteMusic()
             listen(); watchCamera(); talk()
             fork = run?.fork(ahead: here, look: look)
             ahead = nearest().map { ($0, simd_distance($0.position, here)) }
@@ -456,6 +457,13 @@ import UIKit
         meter.update(speed: v, cadence: cadence, dt: dt); player?.move(meter.movement)
         for g in run?.move(to: here, dt: dt) ?? [] { passed(g) }
         for r in run?.visibleRares ?? [] where !knownRares.contains(r.number) { knownRares.insert(r.number); say("Rare arch nearby") }
+    }
+    /// Строка в журнал: состояние музыки, темп, откуда он взят и кто солирует. Когда что-то сменилось и каждые 5 секунд.
+    private func noteMusic() {
+        guard let n = music else { return }
+        let s = "\(n.state) \(meter.source.rawValue) \(n.genre) \(n.lead ?? "-")"
+        guard s != noted.line || clock - noted.at > 5 else { return }
+        noted = (clock, s); recorder?.note("music \(s) cadence \(Int(movement.cadence)) energy \(String(format: "%.2f", movement.energy))")
     }
     /// Говорит, кто вышел солировать и какой жанр вступил.
     private func listen() {

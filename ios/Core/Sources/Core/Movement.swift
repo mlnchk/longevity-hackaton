@@ -37,7 +37,11 @@ public struct MovementMeter: Sendable {
     /// Дев-меню: вместо датчиков темп с ползунка, шагов в минуту. `nil` - снова слушать датчики.
     public mutating func simulate(cadence: Double?, broken: Bool = false) { fake = cadence.map { ($0, broken) } }
 
-    /// Насколько горячей делает музыку темп: каждые 15 шагов в минуту - следующая ступень.
+    /// Откуда взят темп: ползунок, шаги по акселерометру, шагомер телефона или скорость по карте.
+    public enum Source: String, Sendable { case none, slider, steps, phone, speed }
+    public private(set) var source = Source.none
+
+    /// Насколько горячей делает музыку темп.
     public static func energy(cadence c: Double) -> Double { c <= 0 ? 0 : min(1, max(0.08, (c - 75) / 110)) }
 
     /// Ускорение тела без силы тяжести, в g.
@@ -67,8 +71,9 @@ public struct MovementMeter: Sendable {
         let felt = clock - shaken < 1 && shaken >= 0
         if !felt { clock += dt }
         var pace = 0.0, even = 1.0, body: Double?
-        if let f = fake { pace = f.cadence < 40 ? 0 : f.cadence; even = f.broken ? 0.2 : 1; if f.broken { movement.steadiness = min(movement.steadiness, 0.6) } }
+        if let f = fake { source = .slider; pace = f.cadence < 40 ? 0 : f.cadence; even = f.broken ? 0.2 : 1; if f.broken { movement.steadiness = min(movement.steadiness, 0.6) } }
         else if felt {
+            source = .steps
             // Два пропущенных шага и тишина - остановка. Короткая заминка в один шаг музыку не роняет.
             let usual = gaps.isEmpty ? 0.5 : gaps.sorted()[gaps.count / 2], silent = clock - lastStep
             let stopped = silent > max(0.85, usual * 2.2) && now.squareRoot() < max(0.07, power.squareRoot() * 0.6)
@@ -76,11 +81,11 @@ public struct MovementMeter: Sendable {
             else if movement.gait == .standing, silent < 0.8, gaps.count >= 2, now.squareRoot() > 0.08 { pace = steps ?? 0 }
             if stopped { gaps = [] }
             // Телефон несут так ровно, что ударов не видно: верим шагомеру вместе со скоростью, но не сразу.
-            if pace == 0, phone > 0, speed > 0.7 { going += dt; if going > 2.5 { pace = phone } } else { going = 0 }
+            if pace == 0, phone > 0, speed > 0.7 { going += dt; if going > 2.5 { pace = phone; source = .phone } } else { going = 0 }
             // Телефон в качающейся руке даёт один удар на два шага, на поясе бывает два на шаг.
             if pace > 0, phone > 60 { if abs(pace * 2 / phone - 1) < 0.2 { pace *= 2 } else if abs(pace / 2 / phone - 1) < 0.2 { pace /= 2 } }
             // Сбитый шаг путает счёт: темп берём у шагомера.
-            if pace > 0, phone > 60, movement.steadiness < 0.6 { pace = phone }
+            if pace > 0, phone > 60, movement.steadiness < 0.6 { pace = phone; source = .phone }
             body = min(1, max(0, (power.squareRoot() - 0.08) / 1.1))
             if gaps.count >= 6 {
                 // Пропущенный удар даёт двойной промежуток: сравниваем с серединой, а не со средним.
@@ -89,7 +94,7 @@ public struct MovementMeter: Sendable {
                 even = 1 - min(1, max(0, (miss - 0.06) / 0.12))
             }
         } else {
-            still = speed < 0.4 && phone == 0 ? still + dt : 0
+            still = speed < 0.4 && phone == 0 ? still + dt : 0; source = phone > 0 ? .phone : .speed
             pace = still > 1.2 || speed < 0.4 && movement.gait == .standing ? 0 : phone > 0 ? phone : speed < 0.4 ? movement.cadence : min(186, max(90, 60 + speed * 46))
         }
 
@@ -98,7 +103,7 @@ public struct MovementMeter: Sendable {
         var goal = Self.energy(cadence: pace)
         // Чем резче движения для такого темпа, тем горячее.
         if let body, pace > 0 { goal = min(1, max(0.08, goal + min(0.1, max(-0.06, (body - goal * 0.9) * 0.3)))) }
-        movement.energy += (goal - movement.energy) * (1 - exp(-dt / (pace <= 0 ? 0.3 : 0.7)))
+        movement.energy += (goal - movement.energy) * (1 - exp(-dt / (pace <= 0 ? 0.3 : 0.45)))
         quick += (goal - quick) * (1 - exp(-dt / 0.7)); calm += (goal - calm) * (1 - exp(-dt / 4))
         let d = quick - calm
         switch movement.trend {

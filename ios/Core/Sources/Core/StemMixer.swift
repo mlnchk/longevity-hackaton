@@ -206,7 +206,7 @@ struct Effects {
             // Перегруз добавляет обертоны, громкость почти та же.
             if drive > 0 { let g = 1 + 3 * drive; x = x + (SIMD2(tanh(x.x * g), tanh(x.y * g)) / (1 + 1.2 * drive) - x) * min(1, drive * 2) }
             low[4] += (hit.x - low[4]) * tk; low[5] += (low[4] - low[5]) * tk; low[6] += (hit.y - low[6]) * tk; low[7] += (low[6] - low[7]) * tk
-            if tops < 0.999 { let deep = SIMD2(low[5], low[7]); hit = deep + (hit - deep) * tops }
+            if abs(tops - 1) > 0.001 { let deep = SIMD2(low[5], low[7]); hit = deep + (hit - deep) * tops }
             x += hit
             wet += (goal - wet) * 0.002
             var y = x

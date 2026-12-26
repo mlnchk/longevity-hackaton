@@ -68,7 +68,7 @@ public struct StemLibrary: Decodable, Sendable {
 }
 
 /// Решает, что звучит на каждой доле: плеер берёт доли по одной через `next`.
-/// Тело решает «сколько»: чем быстрее человек, тем больше слоёв, ярче звук и плотнее бит.
+/// Тело решает «сколько»: стоит, идёт, трусит или бежит - четыре состояния, которые слышно сразу. Арка их не меняет.
 /// Арка решает «что»: своего жанра - соло на 8 тактов и потом другая тема, чужого - смена жанра.
 /// Барабаны идут отдельно от темы: их рисунок меняется, даже если тем мало. Бас на втором круге тоже бывает чужой.
 public struct Arranger: Sendable {
@@ -76,7 +76,7 @@ public struct Arranger: Sendable {
     public struct Tone: Sendable, Equatable {
         /// Открыт ли фильтр: 1 - весь звук, 0 - только низ. Солиста фильтр не трогает.
         public var bright = 1.0
-        /// Тарелки и верх барабанов, 0...1.
+        /// Тарелки и верх барабанов: 1 - как в записи.
         public var tops = 1.0
         /// Перегруз баса и мелодии, 0...1.
         public var drive = 0.0
@@ -99,9 +99,9 @@ public struct Arranger: Sendable {
         public let bpm: Double
         /// Кто солирует и его имя для экрана.
         public let lead: Layer?, leadName: String?
-        /// Ступень плотности, 0...7, и рисунок барабанов.
-        public let stage: Int, groove: String
-        public var heat: Double { Double(stage) / 7 }
+        /// Состояние и рисунок барабанов.
+        public let state: State, groove: String
+        public var heat: Double { Double(state.rawValue) / 3 }
         /// Тема сменилась на этой доле.
         public var join: Bool { spots[Layer.band.rawValue].fresh }
     }
@@ -113,23 +113,23 @@ public struct Arranger: Sendable {
     /// Сколько тактов бит и бас играют одни, когда темы жанра пошли по новому кругу.
     static let rest = 4
 
-    /// Ступени от стоянки до быстрого бега: каждые 15 шагов в минуту слышно новое.
-    private struct Stage { let drums, bass, band, plain, pad, bright, tops, drive: Double }
-    private static let stages = [
-        Stage(drums: 0, bass: 0, band: 0, plain: 0, pad: 1, bright: 1, tops: 1, drive: 0),              // стоим: только подложка
-        Stage(drums: 0, bass: 0.25, band: 0, plain: 0.6, pad: 0.7, bright: 0.6, tops: 0.35, drive: 0),    // медленный шаг: бочка с малым и подложка
-        Stage(drums: 0, bass: 0.65, band: 0.2, plain: 0.75, pad: 0.45, bright: 0.65, tops: 0.8, drive: 0), // шаг: лёгкий грув с басом
-        Stage(drums: 0.7, bass: 0.8, band: 0.3, plain: 0, pad: 0.25, bright: 0.72, tops: 0.35, drive: 0),  // быстрый шаг: живой бит без тарелок
-        Stage(drums: 0.9, bass: 1, band: 0.5, plain: 0, pad: 0, bright: 0.82, tops: 0.75, drive: 0),       // трусца: бит и бас впереди
-        Stage(drums: 1, bass: 1, band: 0.8, plain: 0, pad: 0, bright: 0.92, tops: 1, drive: 0),            // бег: вся группа
-        Stage(drums: 1, bass: 1, band: 1, plain: 0, pad: 0, bright: 1, tops: 1, drive: 0.3),               // быстрый бег: звук открыт
-        Stage(drums: 1.05, bass: 1.05, band: 1.1, plain: 0.35, pad: 0, bright: 1, tops: 1, drive: 0.7),    // на пределе: двойной бит и перегруз
+    /// Что делает человек и как это слышно.
+    public enum State: Int, CaseIterable, Sendable, Comparable { case stand, walk, jog, run
+        public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+    }
+    /// `lead` - громкость солиста: темп главнее арки, поэтому на ходьбе соло тихое.
+    private struct Sound { let drums, bass, band, plain, pad, bright, tops, drive, lead: Double }
+    private static let sounds = [
+        Sound(drums: 0, bass: 0, band: 0, plain: 0, pad: 0.55, bright: 1, tops: 1, drive: 0, lead: 0),            // одна подложка
+        Sound(drums: 0, bass: 0.48, band: 0, plain: 0.68, pad: 0.15, bright: 0.55, tops: 0.5, drive: 0, lead: 0.4),   // простой бит и бас вполголоса
+        Sound(drums: 1, bass: 0.95, band: 0.5, plain: 0, pad: 0, bright: 0.85, tops: 0.8, drive: 0, lead: 0.8),   // живой бит, мелодия сзади
+        Sound(drums: 1.1, bass: 1.05, band: 1.15, plain: 0.3, pad: 0, bright: 1, tops: 1.25, drive: 0.6, lead: 1.35), // вся группа, верх открыт
     ]
-    /// С какой `Movement.energy` начинается ступень: 101, 116, 131, 145, 160 и 173 шага в минуту.
-    private static let doors = [0, 0.01, 0.24, 0.37, 0.505, 0.64, 0.77, 0.89]
+    /// С какой `Movement.energy` музыка переходит на трусцу и на бег и ниже какой возвращается: 130 и 166 шагов в минуту вверх, 123 и 160 вниз.
+    private static let up = [0.5, 0.83], down = [0.44, 0.77]
 
     public let tracks: [StemTrack]
-    public private(set) var stage = 0, bpm: Double
+    public private(set) var state = State.stand, bpm: Double
     public var genre: Genre { tracks[theme.track].genre }
 
     /// Кусок и доля от его начала.
@@ -148,7 +148,8 @@ public struct Arranger: Sendable {
     private var lead: Layer?, leadName: String?, leadBars = 0, longLead = false, leads: [Layer] = []
     private struct Arch { let id: Int, rare: Bool }
     private var arch: Arch?, nextGenre: Genre?
-    private var plain = false, arc: (rising: Bool, left: Int, whole: Int)?, answered = Movement.Trend.even
+    /// Шаг сбился. Подъём к следующему состоянию: сколько долей до него и сколько было.
+    private var plain = false, lift: (left: Int, whole: Int)?
 
     /// В `tracks` есть хотя бы один клип с группой. Нет клипов нужного жанра - звучит первый попавшийся.
     public init(tracks: [StemTrack], genre: Genre, seed: UInt64) {
@@ -178,9 +179,10 @@ public struct Arranger: Sendable {
     public mutating func choose(_ g: Genre) { nextGenre = g != genre && has(g) ? g : nil }
     private func has(_ g: Genre) -> Bool { tracks.contains { $0.genre == g && !$0.isSolo } }
 
-    /// Темп под шаг. Не дотянуться ни в один, ни в половинный, ни в двойной счёт - музыка идёт в своём темпе.
-    static func tempo(_ native: Double, cadence: Double) -> Double {
-        [cadence, cadence * 2, cadence / 2].filter { abs($0 / native - 1) <= stretch }.min { abs($0 - native) < abs($1 - native) } ?? native
+    /// Темп под шаг, если до него дотянуться в один, половинный или двойной счёт. Иначе песня просто быстрее на бегу и медленнее на ходьбе.
+    static func tempo(_ native: Double, cadence: Double, _ state: State) -> Double {
+        [cadence, cadence * 2, cadence / 2].filter { abs($0 / native - 1) <= stretch }.min { abs($0 - native) < abs($1 - native) }
+            ?? native * (state == .run ? 1 + stretch : state == .walk ? 1 - stretch : 1)
     }
 
     // MARK: музыка
@@ -199,7 +201,7 @@ public struct Arranger: Sendable {
         steer(goal, shade, inBar)
         let t = tracks[theme.track], at = place(theme)
         // Темп меняется незаметно: за 4 секунды проходит две трети пути.
-        let own = 60 / t.length(of: at), want = stage == 0 ? own : Self.tempo(own, cadence: movement.cadence)
+        let own = 60 / t.length(of: at), want = state == .stand ? own : Self.tempo(own, cadence: movement.cadence, state)
         bpm += (want - bpm) * (1 - exp(-60 / bpm / 4)); if abs(want - bpm) < 0.05 { bpm = want }
         bpm = min(own * (1 + Self.stretch), max(own * (1 - Self.stretch), bpm))
         let spots = Layer.allCases.map { l -> Spot in
@@ -213,8 +215,8 @@ public struct Arranger: Sendable {
             }
         }
         count += 1
-        return Beat(track: theme.track, beat: at, part: theme.part, spots: spots, levels: levels, tone: tone, bpm: bpm, lead: lead, leadName: leadName, stage: stage,
-                    groove: plain || breather > 0 || stage < 3 ? "plain" : tracks[groove.track].parts[groove.part].groove)
+        return Beat(track: theme.track, beat: at, part: theme.part, spots: spots, levels: levels, tone: tone, bpm: bpm, lead: lead, leadName: leadName, state: state,
+                    groove: plain || breather > 0 || state < .jog ? "plain" : tracks[groove.track].parts[groove.part].groove)
     }
     private func part(_ p: Place) -> StemTrack.Part { tracks[p.track].parts[p.part] }
     private func place(_ p: Place) -> Int { part(p).first * Self.perBar + p.beat }
@@ -237,7 +239,7 @@ public struct Arranger: Sendable {
         } else if themeOver, lead == .solo {
             // Мелодия темы под соло молчит: тема ждёт и не считается сыгранной.
             theme.beat = 0
-        } else if themeOver, !changed, stage == 0, lead == nil {
+        } else if themeOver, !changed, state == .stand, lead == nil {
             // Пока человек стоит, тему не слышно: она ждёт его и не считается сыгранной.
             theme.beat = 0; fresh.formUnion([.bass, .band])
         } else if themeOver, !changed {
@@ -245,7 +247,7 @@ public struct Arranger: Sendable {
             let t = tracks[theme.track]
             if lead == nil, let n = t.parts.firstIndex(where: { $0.first == part(theme).end }), !(played[genre] ?? []).contains(theme.track * 1000 + n) { move(to: Place(track: theme.track, part: n)) }
             else {
-                if lead == nil, stage > 1, pairs.count > 1, exhausted(genre) { restBars = Self.rest }
+                if lead == nil, state == .jog, pairs.count > 1, exhausted(genre) { restBars = Self.rest }
                 move(to: lead == .band || lead == .bass || lead == .drums ? pickSolo(lead!, long: false) : pickTheme(genre, bright: false)); fresh.formUnion([.bass, .band]) }
         }
         // Вторая фраза соло продолжает первую без стыка.
@@ -300,10 +302,11 @@ public struct Arranger: Sendable {
         if left.isEmpty { played[g] = []; left = pool.filter { $0.key != lastPart[g] }; if left.isEmpty { left = pool } }
         return left
     }
+    private var dense: Double { [1.5, 2.5, 3.5, 5][state.rawValue] }
     private mutating func pickTheme(_ g: Genre, bright: Bool) -> Place {
         let left = unheard(g)
         // Чем быстрее бежим, тем плотнее тема. Клип по возможности другой, чем только что.
-        let want = bright ? 6 : 1.5 + Double(stage) / 2
+        let want = bright ? 6 : dense
         return best(left.map { ($0, abs(part($0).energy - want) * 0.4 + ($0.track == theme.track ? 0.5 : 0) + (tracks[$0.track].key == tracks[theme.track].key ? 0 : solo == nil ? 0.8 : 10)) })
     }
     /// Самый дешёвый вариант. Немного случайности, чтобы пробежки отличались.
@@ -317,7 +320,7 @@ public struct Arranger: Sendable {
         let g = genre, old = groove, was = tracks[old.track].genre == g && count > 0 ? part(old).groove : nil
         let all = parts(g).filter { part($0).layers.contains(.drums) }, pool = all.isEmpty ? [theme] : all
         let new = best(pool.map { p in
-            (p, (part(p).groove == was ? 10 : 0) + (pairs.contains(theme.key * 1_000_000 + p.key) ? 2 : 0) + (p.track == theme.track ? 0 : 0.4) + abs(part(p).energy - 1.5 - Double(stage) / 2) * 0.2)
+            (p, (part(p).groove == was ? 10 : 0) + (pairs.contains(theme.key * 1_000_000 + p.key) ? 2 : 0) + (p.track == theme.track ? 0 : 0.4) + abs(part(p).energy - dense) * 0.2)
         })
         pairs.insert(theme.key * 1_000_000 + new.key); return new
     }
@@ -345,12 +348,12 @@ public struct Arranger: Sendable {
         // Иначе выходит вперёд один из слоёв: тот, что ярче всего звучит в этом жанре и давно не солировал.
         solo = nil
         let here = parts(genre), beats = here.filter { part($0).layers.contains(.drums) && part($0).groove != part(groove).groove }
-        // Соло барабанов - другой рисунок, иначе его не отличить.
-        let options: [Layer] = beats.isEmpty ? [.band, .bass] : [.band, .bass, .drums]
+        // Соло барабанов - другой рисунок, иначе его не отличить. На ходьбе бит простой, солировать ему нечем.
+        let options: [Layer] = beats.isEmpty || state < .jog ? [.band, .bass] : [.band, .bass, .drums]
         let l = options.max { x, y in
             func score(_ l: Layer) -> Double {
                 let ago = leads.lastIndex(of: l).map { leads.count - $0 } ?? 4
-                return (here.map { part($0).shine(l) }.max() ?? 0) + (l == .band ? 0.6 : 0) + Double(min(ago, 3)) * 0.4 - (l == lead ? 9 : 0) - (l == .drums && stage < 3 ? 1 : 0)
+                return (here.map { part($0).shine(l) }.max() ?? 0) + (l == .band ? 0.6 : 0) + Double(min(ago, 3)) * 0.4 - (l == lead ? 9 : 0)
             }
             return score(x) < score(y)
         }!
@@ -370,60 +373,51 @@ public struct Arranger: Sendable {
 
     // MARK: плотность
 
-    /// Каждые две доли решает, на какой ступени музыка. Остановку слышно с ближайшей доли.
+    /// Каждую долю решает, в каком состоянии музыка. Вниз слои уходят сразу, вверх ведёт короткий подъём к сильной доле.
     private mutating func feel(_ inBar: Int) {
         if movement.steadiness < 0.5 { plain = true } else if movement.steadiness > 0.75 { plain = false }
-        if movement.gait == .standing { stage = 0; arc = nil; answered = .even; return }
-        if let a = arc { arc = a.left > 1 ? (a.rising, a.left - 1, a.whole) : nil }
-        // На одно ускорение или замедление музыка отвечает один раз, сколько бы оно ни длилось.
-        // Пошёл с места - ещё не разгон.
-        let early = movement.trend == .rising && movement.energy < 0.42
-        if arc == nil, stage > 0, movement.trend != .even, movement.trend != answered, !early {
-            // Разгон приходит на первую долю такта, до которой хотя бы четыре доли.
-            let left = Self.perBar - inBar, n = left < Self.perBar ? left + Self.perBar : left
-            arc = (movement.trend == .rising, n, n)
-        }
-        if !early { answered = movement.trend }
-        guard inBar % 2 == 0 || stage == 0 else { return }
-        // Вверх по ступеням пускает разгон, когда закончится. Чуть быстрее или медленнее - ещё не новая ступень.
-        if let arc, arc.rising { return }
-        let e = movement.energy
-        while stage < 7, e > Self.doors[stage + 1] + (stage == 0 ? 0 : 0.02) { stage += 1 }
-        while stage > 1, e < Self.doors[stage] - 0.03 { stage -= 1 }
-        stage = max(1, stage)
+        if movement.gait == .standing { state = .stand; lift = nil; return }
+        if state == .stand { state = .walk; return }
+        let goal = wanted
+        if goal <= state { state = goal; lift = nil; return }
+        guard let l = lift else { let n = inBar % 2 == 0 ? 2 : 1; lift = (n, n); return }
+        if l.left > 1 { lift = (l.left - 1, l.whole) } else { state = goal; lift = nil }
+    }
+    /// Состояние по телу, с запасом в обе стороны: на границе музыка не мигает.
+    private var wanted: State {
+        let e = movement.energy, s = state.rawValue
+        func past(_ i: Int) -> Bool { e >= (s > i + 1 ? Self.down[i] : Self.up[i]) }
+        return past(1) ? .run : past(0) ? .jog : .walk
     }
 
-    /// Какими слои должны быть сейчас.
+    /// Какими слои должны быть к концу этой доли. Последняя доля подъёма приводит группу к сильной доле уже целой.
     private var target: [Double] {
-        let s = Self.stages[stage]; var all = [Double](repeating: 0, count: Layer.allCases.count)
+        let now = lift?.left == 1 ? wanted : state, s = Self.sounds[now.rawValue]; var all = [Double](repeating: 0, count: Layer.allCases.count)
         func set(_ l: Layer, _ v: Double) { all[l.rawValue] = v }
         set(.drums, s.drums); set(.bass, s.bass); set(.band, s.band); set(.plain, s.plain); set(.pad, s.pad)
         // Сбитый шаг и передышка: тот же бит, но ровный и простой.
         if plain || breather > 0, s.drums > 0 { set(.plain, max(s.drums, s.plain)); set(.drums, 0) }
-        if let arc, !arc.rising { all[Layer.drums.rawValue] *= 0.6; all[Layer.bass.rawValue] *= 0.8; all[Layer.band.rawValue] *= 0.75; set(.pad, max(s.pad, 0.5)) }
         // Отбивка между кругами тем: мелодия молчит, бит и бас идут.
         if restBars > 0 { set(.band, 0); set(.pad, max(s.pad, 0.3)) }
-        guard let lead else { return all }
-        // Солист впереди на любой ступени, но на ходьбе не громче бега. Остальные отступают, но бит и бас идут.
-        for l in [Layer.bass, .band, .pad] where l != lead { all[l.rawValue] *= l == .bass ? 0.75 : 0.5 }
-        for l in [Layer.drums, .plain] where lead != .drums { all[l.rawValue] *= 0.8 }
+        guard let lead, now > .stand else { return all }
+        // Солист занимает место мелодии, остальные отступают: громче своего состояния соло музыку не делает.
+        for l in [Layer.bass, .band, .pad] where l != lead { all[l.rawValue] *= l == .bass ? 0.85 : 0.5 }
+        for l in [Layer.drums, .plain] where lead != .drums { all[l.rawValue] *= 0.9 }
         // Две мелодии сразу не звучат: под записанным соло вместо группы подложка.
-        if lead == .solo { set(.band, 0); set(.pad, max(all[Layer.pad.rawValue], 0.5)) }
-        if lead == .drums { if plain { set(.plain, 1.2) } else { set(.drums, 1.3); set(.plain, 0) } } else { set(lead, 0.85 + 0.07 * Double(stage)) }
+        if lead == .solo { set(.band, 0); set(.pad, now == .walk ? 0.2 : 0.5) }
+        if lead == .drums { if s.drums > 0 { if plain { set(.plain, 1.2) } else { set(.drums, 1.3); set(.plain, 0) } } } else { set(lead, lead == .bass ? max(s.lead, s.bass * 1.1) : s.lead) }
         return all
     }
     private var shade: Tone {
-        let s = Self.stages[stage]; var t = Tone(bright: s.bright, tops: lead == .drums ? 1 : s.tops, drive: s.drive, echo: lead == .band || lead == .solo ? 1 : 0)
-        guard let arc else { return t }
-        // К первой доле после разгона фильтр открыт, а шум обрывается на ней.
-        let k = 1 - Double(arc.left - 1) / Double(arc.whole)
-        if arc.rising { t.bright = 0.5 + 0.5 * k; t.rise = k } else { t.bright = min(t.bright, 0.72 - 0.25 * k) }
+        let s = Self.sounds[state.rawValue]; var t = Tone(bright: s.bright, tops: lead == .drums && state > .walk ? max(1, s.tops) : s.tops, drive: s.drive, echo: lead == .band || lead == .solo ? 1 : 0)
+        // К сильной доле фильтр открывается, а шум обрывается на ней.
+        if let lift { let k = 1 - Double(lift.left - 1) / Double(lift.whole); t.bright += (1 - t.bright) * k * 0.7; t.rise = k }
         return t
     }
-    /// Ведёт громкость слоёв: новая ступень входит за две доли, остановка за одну, солист к первой доле такта.
+    /// Ведёт громкость слоёв: слои уходят и приходят за две доли, остановка и конец подъёма занимают одну.
     private mutating func steer(_ goal: [Double], _ s: Tone, _ inBar: Int) {
         for i in goals.indices {
-            if goal[i] != goals[i] { goals[i] = goal[i]; fades[i] = stage == 0 && goal[i] < levels[i] ? 1 : 2 }
+            if goal[i] != goals[i] { goals[i] = goal[i]; fades[i] = state == .stand && goal[i] < levels[i] || lift?.left == 1 ? 1 : 2 }
             guard fades[i] > 0 else { continue }
             levels[i] += (goals[i] - levels[i]) / Double(fades[i]); fades[i] -= 1
         }

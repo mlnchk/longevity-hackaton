@@ -88,12 +88,12 @@ final class StemPlayer: @unchecked Sendable {
     func arch(id: Int, genre: Genre, rare: Bool) { tell { $0.arch(id: id, genre: genre, rare: rare) } }
     /// Жанр выбрал человек.
     func choose(genre: Genre) { tell { $0.choose(genre) } }
-    /// Что слышно сейчас: тема, кто солирует и насколько горячая музыка, 0...1. `phase` - место внутри доли.
-    struct Now { let genre: Genre, theme: String, lead: String?, heat: Double, phase: Double }
+    /// Что слышно сейчас: тема, кто солирует, состояние и насколько горячая музыка, 0...1. `phase` - место внутри доли.
+    struct Now { let genre: Genre, theme: String, lead: String?, state: Arranger.State, heat: Double, phase: Double }
     var now: Now? {
         guard let (b, phase) = beat else { return nil }
         let t = tracks[b.track]
-        return Now(genre: t.genre, theme: t.parts[b.part].name, lead: b.leadName, heat: b.heat, phase: phase)
+        return Now(genre: t.genre, theme: t.parts[b.part].name, lead: b.leadName, state: b.state, heat: b.heat, phase: phase)
     }
     private func tell(_ change: @escaping (inout Arranger) -> Void) { lock.withLock { inbox.append(change) } }
     /// Доля, которая слышна сейчас: её номер от начала и фаза 0...1.
