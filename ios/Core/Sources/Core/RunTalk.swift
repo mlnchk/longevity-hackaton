@@ -96,6 +96,7 @@ public struct RunTalk: Sendable {
     private var recent: [Double] = []
     private var arches = 0, dropAt = -1000.0, praise = false, unwrapped = false
     private var holograms: Set<Int> = [], taught = false, holoLines: [String: Int] = [:], holoLast: [String: String] = [:], founds = 0, foundAt = -1000.0
+    private var near = Steady(), nearSolo = Steady()
     private var solos = 0, soloAt = -1000.0, cheer = false
     private var passedFork: Int?, busySince: Double?
     private var mark = 0, split: (at: Double, moving: Double) = (0, 0), moving = 0.0, due: (ids: [String], at: Double)?
@@ -139,9 +140,9 @@ public struct RunTalk: Sendable {
         return small(m)
     }
     /// Пробежал арку: музыка сменилась, несколько секунд слышно только её. Хвалит примерно каждую третью, начиная с первой, а после сюрприза говорит всегда.
-    public mutating func passed(surprise: Bool = false) { dropAt = last.time; praise = surprise || arches % 3 == 0; unwrapped = surprise; arches += 1 }
+    public mutating func passed(surprise: Bool = false) { near = Steady(); dropAt = last.time; praise = surprise || arches % 3 == 0; unwrapped = surprise; arches += 1 }
     /// Пробежал соло-арку. Слово после неё говорит не чаще, чем после каждой четвёртой.
-    public mutating func passedSolo() { soloAt = last.time; cheer = solos % 4 == 0; solos += 1 }
+    public mutating func passedSolo() { nearSolo = Steady(); soloAt = last.time; cheer = solos % 4 == 0; solos += 1 }
     /// Открыл голограмму, навёл на неё камеру. Отзывается не чаще, чем на каждую вторую.
     public mutating func found() { if founds % 2 == 0 { foundAt = last.time }; founds += 1 }
     /// Что услышал микрофон после вопроса.
@@ -180,6 +181,7 @@ public struct RunTalk: Sendable {
     // MARK: что происходит
 
     private mutating func follow(_ m: Moment, _ dt: Double) {
+        near.see(min(m.arch?.distance ?? .infinity, m.nearest ?? .infinity), step: m.speed * dt, at: m.time); nearSolo.see(m.solo ?? .infinity, step: m.speed * dt, at: m.time)
         busySince = m.busy ? busySince ?? m.time : nil
         if m.gait != .standing { moving += dt }
         beat += (m.cadence - beat) * (1 - exp(-dt / 20))
@@ -207,8 +209,18 @@ public struct RunTalk: Sendable {
 
     // MARK: арки
 
-    private func eta(_ m: Moment) -> Double { min(m.arch?.distance ?? .infinity, m.nearest ?? .infinity) / max(0.5, m.speed) }
-    private func soloEta(_ m: Moment) -> Double { (m.solo ?? .infinity) / max(0.5, m.speed) }
+    /// Метры до арки, которые не верят скачку. На углу курс секунду-другую ещё старый, и арка в 28 м за поворотом кажется дальней.
+    private struct Steady {
+        static let jump = 15.0, hold = 4.0
+        private(set) var metres = Double.infinity
+        private var since: Double?
+        mutating func see(_ x: Double, step: Double, at time: Double) {
+            let left = max(0, metres - step)
+            if x > left + Self.jump, time - (since ?? time) < Self.hold { since = since ?? time; metres = left } else { since = nil; metres = x }
+        }
+    }
+    private func eta(_ m: Moment) -> Double { near.metres / max(0.5, m.speed) }
+    private func soloEta(_ m: Moment) -> Double { nearSolo.metres / max(0.5, m.speed) }
     private func hushed(_ m: Moment) -> Bool { m.time - dropAt < Self.drop || eta(m) < Self.hush || m.time - soloAt < Self.soloAfter || soloEta(m) < Self.soloHush }
     /// Столько фраз успеет закончиться до тишины перед аркой. Самая длинная идёт около четырёх секунд.
     private func fits(_ m: Moment, _ phrases: Int = 1) -> Bool { eta(m) > Self.hush + 4 * Double(phrases) && soloEta(m) > Self.soloHush + 4 * Double(phrases) }

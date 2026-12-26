@@ -190,6 +190,18 @@ private func solos(_ j: inout Jog, _ metres: Double, every: Double, playing: Dou
     #expect(!words.isEmpty); #expect(words.count <= (at.count + 3) / 4); #expect(words.allSatisfy { w in at.last { $0 < w }.map { w - $0 >= 19 } ?? false })
 }
 
+/// Арка стоит в 28 метрах за углом. Пока бегун поворачивает, курс у него старый, и две секунды ближайшей кажется другая, в ста метрах.
+@Test func cornerDoesNotMakeHerPromiseAFarArchWhenOneIsAroundIt() throws {
+    var j = try Jog(.denied); j.go(60); var d = 60.0
+    while d > 0 { let turning = (22...28).contains(d); j.go(0.25) { d -= $0.speed * 0.25; $0.arch = turning ? .init(id: 2, distance: 98) : .init(id: 1, distance: max(0, d)) } }
+    #expect(j.said.allSatisfy { $0.at < 60 })
+    // А если он и правда свернул к дальней, про неё она скажет.
+    var k = try Jog(.denied); k.go(60); d = 60
+    while d > 28 { k.go(0.25) { d -= $0.speed * 0.25; $0.arch = .init(id: 1, distance: d) } }
+    d = 104; while d > 60 { k.go(0.25) { d -= $0.speed * 0.25; $0.arch = .init(id: 2, distance: d) } }
+    #expect(k.ids(.arch).contains { $0.hasPrefix("arch-100") })
+}
+
 // MARK: голограммы
 
 /// Пробегает мимо голограммы: видит её с 45 метров, пробежав, больше не видит.
