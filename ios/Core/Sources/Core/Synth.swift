@@ -27,29 +27,35 @@ public final class Synth: @unchecked Sendable {
         var room = 1.0, echo = 1.0
         var p1 = 0.0, p2 = 0.0, p3 = 0.0, l1 = 0.0, l2 = 0.0, h1 = 0.0, h2 = 0.0, delay = 0
     }
+    private enum Event { case gate(Instrument, Genre), run(speed: Double, cadence: Double, dt: Double) }
     private struct Hit { let kind: Kind, f: Double, amp: Double, pan: Double, dur: Double, delay: Int, bright: Double }
 
     private let sr: Double, lock = NSLock()
-    private var shared = Control(), queue: [Hit] = [], wantBar = false
-    private var beatOut = 0.0, stageOut = 0
+    private var shared = Control(), queue: [Hit] = [], inbox: [Event] = []
+    private var beatOut = 0.0, stageOut = 0, chordOut = 0, jamOut: Jam
 
     private var c = Control(), nextVoice = 0, nextRare = 0
     private var bpm = 160.0, step = -1, left = 0.0, active = 0, seed: SeededRandom, noise: UInt32 = 0x1234_5678
     private var duck = 1.0, cutoff = 300.0, lp = [Double](repeating: 0, count: 8), amount = 0.0
     /// 72 голоса трека и 24 голоса редких нот. Голая память: звуковой поток не тратит время на проверки массива.
     private let voices = UnsafeMutablePointer<Voice>.allocate(capacity: 96)
+    /// Живёт в звуковом потоке, снаружи к нему ведут `gate`, `run` и `jam`.
+    private var composer: Composer
+    /// Яркость тембра 0...1, мягкость ударных и длина шестнадцатой в секундах на текущей доле.
+    private var tone = 0.0, hush = 1.0, s16 = 0.1
     private var genres: [Genre] = [], swing = 0.0, pump = 1.0, tape = 0.0, wow = 1.0
-    private let root: Double, prog: [[Int]], arp: [Int], tune: [[Int?]], bassLine: [Int]
+    private let key: Int, prog: [[Int]], arp: [Int], tune: [[Int?]], bassLine: [Int]
     // Дилей и реверб
     private var dl: [Double], dr: [Double], di = 0
     private var combs: [[Double]], ci: [Int], cf: [Double], aps: [[Double]], ai: [Int]
 
     private static let minor = [0, 2, 3, 5, 7, 8, 10]
 
-    public init(sampleRate: Double, seed s: UInt64) {
+    /// `usual` - обычная скорость бега этого человека, если известна с прошлых пробежек.
+    public init(sampleRate: Double, seed s: UInt64, usual: Double = beginnerPace) {
         sr = sampleRate; voices.initialize(repeating: Voice(), count: 96)
         var r = SeededRandom(s)
-        root = 32.703 * pow(2, Double(Int(r.unit() * 8)) / 12)
+        key = 24 + Int(r.unit() * 8)
         let all = [[0, 5, 2, 6], [0, 3, 5, 4], [5, 6, 0, 0], [0, 2, 5, 6], [0, 5, 3, 4]]
         let a = Int(r.unit() * 5); prog = [all[a], all[(a + 1 + Int(r.unit() * 3)) % 5]]
         arp = (0..<16).map { $0 % 4 == 0 ? 0 : [0, 2, 4, 7, 9][Int(r.unit() * 5)] }
@@ -59,6 +65,7 @@ public final class Synth: @unchecked Sendable {
         tune = [motif, end]
         bassLine = (0..<16).map { $0 % 4 == 0 ? -1 : (r.unit() < 0.18 ? 7 : 0) }
         seed = r
+        composer = Composer(seed: s, key: key, usual: usual); jamOut = Jam(composer)
         dl = .init(repeating: 0, count: Int(sampleRate)); dr = dl
         combs = [1557, 1617, 1491, 1422, 1580, 1640, 1514, 1445].map { .init(repeating: 0, count: Int(Double($0) * sampleRate / 44100)) }
         ci = .init(repeating: 0, count: 8); cf = .init(repeating: 0, count: 8)
@@ -70,10 +77,25 @@ public final class Synth: @unchecked Sendable {
     // MARK: управление
 
     public func update(_ change: (inout Control) -> Void) { lock.lock(); change(&shared); lock.unlock() }
+    /// Бегун прошёл ворота: партия инструмента вступает с ближайшей доли, и следующие `Jam.zone` метров её пишет темп бега.
+    /// С первых ворот состав трека задают только они, а `level` остаётся общей энергией.
+    public func gate(_ instrument: Instrument, _ genre: Genre) { lock.lock(); inbox.append(.gate(instrument, genre)); lock.unlock() }
+    /// Скорость бегуна, м/с, и каденс, шагов в минуту (0, если нет данных). Звать на каждом шаге игры.
+    public func run(speed: Double, cadence: Double = 0, dt: Double) {
+        guard dt > 0 else { return }
+        lock.lock(); defer { lock.unlock() }
+        // Звук на паузе: копим в одно событие, метры не теряются.
+        if case .run(let v, let c, let t)? = inbox.last { inbox[inbox.count - 1] = .run(speed: (v * t + speed * dt) / (t + dt), cadence: (c * t + cadence * dt) / (t + dt), dt: t + dt) }
+        else { inbox.append(.run(speed: speed, cadence: cadence, dt: dt)) }
+    }
+    /// Пробежка кончилась, бегун слушает трек: партии звучат целиком, как на обычном беге, незаконченная закрепляется.
+    public func replay() { run(speed: jam.usual, dt: 30) }
+    /// Что бегун играет сейчас: для экрана.
+    public var jam: Jam { lock.lock(); defer { lock.unlock() }; return jamOut }
     /// Подобранная нота звучит в тональности текущего аккорда и с той стороны, где лежала.
     public func collect(index: Int, pan: Double, record: Bool) {
         lock.lock(); defer { lock.unlock() }
-        let ch = chord, up = [0, 2, 4, 7, 9, 11][index % 6]
+        let ch = chordOut, up = [0, 2, 4, 7, 9, 11][index % 6]
         if record { for (k, d) in [0, 2, 4, 7, 9, 11, 14].enumerated() { queue.append(Hit(kind: .bell, f: hz(ch + d, 4), amp: 0.2, pan: pan * (1 - Double(k) / 7), dur: 1.4, delay: Int(Double(k) * 0.055 * sr), bright: 1)) } }
         else { queue.append(Hit(kind: .bell, f: hz(ch + up, 4), amp: 0.2, pan: pan, dur: 0.9, delay: 0, bright: 0.6)) }
     }
@@ -81,14 +103,14 @@ public final class Synth: @unchecked Sendable {
     public func collect(rare: RareSound) {
         lock.lock(); defer { lock.unlock() }
         queue.append(Hit(kind: .crash, f: 0, amp: 0.4, pan: 0, dur: 2.6, delay: 0, bright: 1))
-        queue.append(Hit(kind: .sub, f: hz(chord, 1), amp: 0.7, pan: 0, dur: 1.4, delay: 0, bright: 1))
+        queue.append(Hit(kind: .sub, f: hz(chordOut, 1), amp: 0.7, pan: 0, dur: 1.4, delay: 0, bright: 1))
         for (k, d) in [0, 2, 4, 7, 9, 11, 14, 16, 18, 21].enumerated() {
             let kind: Kind = rare == .bells ? .bell : rare == .strings ? .pluck : .lead
-            queue.append(Hit(kind: kind, f: hz(chord + d, rare == .horn ? 3 : 4), amp: 0.26, pan: Double(k % 3 - 1) * 0.6, dur: 1.2, delay: Int(Double(k) * 0.07 * sr), bright: 1))
+            queue.append(Hit(kind: kind, f: hz(chordOut + d, rare == .horn ? 3 : 4), amp: 0.26, pan: Double(k % 3 - 1) * 0.6, dur: 1.2, delay: Int(Double(k) * 0.07 * sr), bright: 1))
         }
     }
     /// Звуковой маяк ближайшей ноты.
-    public func ping(pan: Double, near: Double) { lock.lock(); queue.append(Hit(kind: .bell, f: hz(chord + 14, 4), amp: 0.03 + 0.05 * near, pan: pan, dur: 0.35, delay: 0, bright: 0.2)); lock.unlock() }
+    public func ping(pan: Double, near: Double) { lock.lock(); queue.append(Hit(kind: .bell, f: hz(chordOut + 14, 4), amp: 0.03 + 0.05 * near, pan: pan, dur: 0.35, delay: 0, bright: 0.2)); lock.unlock() }
     /// Доля внутри шага 0...1 и ступень, которая реально звучит: для анимации.
     public var beat: (phase: Double, level: Int) { lock.lock(); defer { lock.unlock() }; return (beatOut, stageOut) }
 
@@ -96,10 +118,11 @@ public final class Synth: @unchecked Sendable {
 
     private func hz(_ deg: Int, _ oct: Int) -> Double {
         let o = Int(floor(Double(deg) / 7)), semi = Self.minor[deg - o * 7] + 12 * (o + oct) + min(6, c.lift * 2)
-        return root * pow(2, Double(semi) / 12)
+        return Self.frequency(key + semi)
     }
+    private static func frequency(_ midi: Int) -> Double { 440 * pow(2, Double(midi - 69) / 12) }
     private var bar: Int { max(0, step) / 16 }
-    private var chord: Int { prog[(bar / 8) % 2][bar % 4] }
+    private var chord: Int { composer.isPlaying ? composer.chord(bar) : prog[(bar / 8) % 2][bar % 4] }
 
     private func genre(_ stage: Int) -> Genre { stage < genres.count ? genres[stage] : .techno }
 
@@ -121,29 +144,28 @@ public final class Synth: @unchecked Sendable {
 
     private func tick() {
         step += 1
-        let i = step % 16, s16 = 15 / bpm
+        let i = step % 16
         if i == 0 {
             // Новая ступень и новые жанры вступают с первой доли такта.
             let up = c.level > active; active = c.level; genres = c.genres
             // Сетка на всех одна: свинга тем больше, чем больше в треке лоу-фая. Шаги бегуна остаются ровными.
-            swing = 0.24 * Double((0...active).reduce(0) { $0 + (genre($1) == .lofi ? 1 : 0) }) / Double(active + 1)
+            let mix = composer.isPlaying ? composer.parts.map(\.genre) : (0...active).map(genre)
+            swing = 0.24 * Double(mix.count { $0 == .lofi }) / Double(mix.count)
             if up { play(.crash, 0, (0.16 + 0.02 * Double(active)) * (genre(active) == .lofi ? 0.5 : 1), 1.6 + 0.1 * Double(active)); play(.sub, hz(chord, 1), 0.35, 0.7) }
         }
-        let L = active, ch = chord, fill = bar % 8 == 7 && i >= 12, br = Double(L) / 10, odd = bar % 2 == 1
-        let hush = c.effort < 0.75 ? 0.5 : 1.0
-        air(i, L, ch, br, s16)
-        if L >= 1 { kick(i, L, odd, fill, br, hush) }
-        if L >= 2 { hats(i, L, odd, br, hush) }
-        if L >= 3 { sub(i, L, ch, odd, br, s16) }
-        if L >= 4 { claps(i, L, odd, fill, hush) }
-        if L >= 5 { chords(i, L, ch, br, s16) }
-        if L >= 7 { arpeggio(i, L, ch, br, s16) }
-        if L >= 8 { rave(i, ch, br, s16) }
-        if L >= 9, let n = tune[bar % 2][i].map({ $0 + (bar % 4 == 2 ? 1 : 0) }) {
-            melody(genre(9), n, 4, 0.15, s16, pan: -0.1, bright: br)
-            if L >= 10 { melody(genre(10), n + 2, 4, 0.085, s16, pan: 0.5, bright: 1); melody(genre(10), n, 5, 0.05, s16 * 0.6, pan: -0.6, bright: 1) }
+        let L = active
+        s16 = 15 / bpm; hush = c.effort < 0.75 ? 0.5 : 1
+        let opened = composer.opened, writing = composer.live != nil, notes = composer.step(i, bar: bar), ch = chord
+        if composer.isPlaying {
+            tone = 0.3 + 0.07 * Double(L)
+            // Ворота открылись - удар, партия закрепилась - тихий всплеск.
+            if composer.opened > opened { play(.crash, 0, 0.2, 1.8) } else if writing, composer.live == nil { play(.crash, 0, 0.09, 1.8) }
+            air(composer.home ?? .techno, i, L, ch)
+            for n in notes { sound(n, gain: composer.live == nil ? 1 : n.live ? 1.25 : 0.85) }
+        } else {
+            tone = Double(L) / 10
+            stages(i, L, ch)
         }
-        if L >= 10 { fullThrottle(i, hush, s16) }
         // Редкие ноты: каждая ведёт свою партию на любой ступени.
         if c.rares.contains(.bells), [0, 3, 6, 10, 12].contains(i) { playRare(.bell, hz(ch + [0, 4, 7, 9, 11][i % 5], 4), 0.2, 0.9, pan: i % 4 == 0 ? 0.5 : -0.5, bright: 0.9) }
         if c.rares.contains(.strings) {
@@ -153,29 +175,115 @@ public final class Synth: @unchecked Sendable {
         if c.rares.contains(.horn), i == 0 || i == 6 || (i == 12 && bar % 2 == 1) { for d in [0, 4] { playRare(.lead, hz(ch + d + (i == 12 ? 2 : 0), 3), 0.15, s16 * (i == 6 ? 8 : 4.5), pan: d == 0 ? -0.3 : 0.3, bright: 0.1) } }
     }
 
-    // MARK: инструменты по ступеням
+    // MARK: чем это звучит
 
-    /// 0 Воздух
-    private func air(_ i: Int, _ L: Int, _ ch: Int, _ br: Double, _ s16: Double) {
-        let amp = 0.07 - 0.002 * Double(L)
-        switch genre(0) {
-        case .lofi:
-            // Электропиано вразбивку и треск пластинки
-            if i == 0 { for (k, d) in [0, 4, 6, 9].enumerated() { play(.keys, hz(ch + d, k == 0 ? 2 : 3), amp, s16 * 13, pan: Double(k) * 0.3 - 0.45, delay: Int(Double(k) * 0.018 * sr), bright: 0.3 + 0.5 * br, g: .lofi) } }
-            if i == 10 { for (k, d) in [6, 9].enumerated() { play(.keys, hz(ch + d, 3), amp * 0.55, s16 * 5, pan: 0.3 - Double(k) * 0.6, bright: 0.2 + 0.5 * br, g: .lofi) } }
-            if seed.unit() < 0.45 { play(.tick, 0, 0.05 + 0.12 * seed.unit(), 0.003, pan: seed.unit() * 1.6 - 0.8, delay: Int(seed.unit() * s16 * sr), shape: 2600, g: .lofi) }
-        case .dnb:
-            // Высокий широкий подклад и капли с эхом
-            if i == 0 { for (k, d) in [4, 8, 11, 14].enumerated() { play(.pad, hz(ch + d, 3), amp * 0.8, s16 * 17, pan: Double(k) * 0.6 - 0.9, bright: 0.5 + br, g: .dnb) } }
-            if i == 3 || i == 14 { play(.bell, hz(ch + arp[i] + 7, 4), 0.022, 0.5, pan: i == 3 ? 0.7 : -0.7, bright: 0.3, g: .dnb) }
-        case .techno:
-            // Тёмный гул, который качает на каждый шаг
-            if i == 0 { for (k, d) in [0, 4, 7, 9].enumerated() { play(.pad, hz(ch + d, k == 3 ? 3 : 2), amp, s16 * 17, pan: Double(k) * 0.4 - 0.6, bright: br, shape: 1, g: .techno) } }
+    /// Единственное место, где ноты превращаются в звук. Банк сэмплов заменит эту функцию.
+    private func sound(_ n: Note, gain: Double = 1) {
+        let g = n.genre, f = Self.frequency(n.pitch + min(6, c.lift * 2)), v = n.velocity * gain, d = n.length * s16, late = Int(n.late * s16 * sr)
+        switch n.instrument {
+        case .kick:
+            let full = tone >= 0.6, push = (0.4 + 0.6 * hush) * v
+            switch g {
+            case .lofi: play(.kick, 52, (full ? 0.92 : 0.5 + 0.7 * tone) * push, 0.3, bright: full ? 0.35 : 0.1, shape: 60)
+            case .dnb: play(.kick, 54, (full ? 0.95 : 0.48 + 0.7 * tone) * push, 0.21, bright: 0.25 + 0.6 * tone, shape: 190)
+            case .techno: play(.kick, 46, (full ? 0.95 : 0.4 + 0.6 * tone) * push, full ? 0.32 : 0.26, bright: tone, shape: 130)
+            }
+        case .hats:
+            let open = n.length >= 2
+            switch g {
+            case .lofi: play(.tick, 0, 0.3 * (0.7 + 0.5 * tone) * hush * v, open ? 0.12 : 0.03, pan: n.pan, shape: 5200, g: g)
+            case .dnb: play(.hat, 0, 0.12 * (0.7 + 0.5 * tone) * hush * v, open ? 0.12 : 0.03, pan: n.pan, shape: open ? 5500 : 8500, g: open ? g : nil)
+            case .techno: play(.hat, 0, (0.11 + 0.05 * tone) * hush * v, open ? (tone >= 0.6 ? 0.14 : 0.08) : 0.03, pan: n.pan, shape: 7500)
+            }
+        case .claps:
+            // Тихие удары - призраки и сбивки, у них короткий снейр.
+            let main = n.velocity >= 0.75
+            switch g {
+            case .lofi: play(.snare, 165, (main ? 0.5 : 0.3) * hush * v, main ? 0.22 : 0.1, shape: main ? 2600 : 2200, g: g); if main { play(.tick, 0, 0.3 * hush * v, 0.05, shape: 1600, g: g) }
+            case .dnb: play(.snare, main ? 205 : 225, (main ? 0.42 : 0.33) * hush * v, main ? 0.17 : 0.07, pan: main ? 0 : 0.15, shape: main ? 9500 : 7000, g: g)
+            case .techno: if main { play(.clap, 0, (tone >= 0.6 ? 0.36 : 0.28) * hush * v, 0.2) }; if !main || tone >= 0.8 { play(.snare, 190, (main ? 0.25 : 0.33) * hush * v, main ? 0.14 : 0.1, shape: 7000) }
+            }
+        case .bass: low(n, gain: gain); growl(n, gain: gain * (0.4 + 0.6 * tone))
+        case .chords:
+            switch g {
+            case .lofi: play(.keys, f, 0.085 * v, d, pan: n.pan, delay: late, bright: 0.5 + tone, g: g)
+            case .dnb: play(.stab, f, 0.07 * v, d, pan: n.pan * 1.6, delay: late, bright: 0.25 + 0.6 * tone, g: g)
+            case .techno: play(.stab, f, 0.075 * v, d, pan: n.pan, delay: late, bright: tone, g: g)
+            }
+        case .arpeggio:
+            switch g {
+            case .lofi: play(.keys, f, 0.1 * v, max(d, s16 * 3), pan: n.pan, bright: 1, g: g)
+            case .dnb: play(.pluck, f, 0.075 * v, 0.14, pan: n.pan * 1.4, bright: tone, g: g)
+            case .techno: play(.acid, f, 0.16 * v, d, pan: n.pan * 0.4, bright: n.velocity > 0.85 ? 1 : 0.55, g: g)
+            }
+        case .melody:
+            switch g {
+            case .lofi: play(.flute, f, 0.19 * v, d, pan: n.pan, bright: tone, g: g)
+            case .dnb: play(.lead, f, 0.1 * v, d, pan: n.pan, bright: tone * 0.6, g: g); play(.bell, f * 2, 0.065 * v, 0.9, pan: -n.pan, bright: 0.4, g: g)
+            case .techno: play(.lead, f, 0.15 * v, d, pan: n.pan, bright: tone)
+            }
         }
     }
+    /// Самый низ в треке ведёт только он.
+    private func low(_ n: Note, gain: Double = 1) {
+        let f = Self.frequency(n.pitch + min(6, c.lift * 2)), v = n.velocity * gain
+        play(.sub, f, (n.genre == .dnb ? 0.46 : 0.44) * v, s16 * n.length, bright: [0.7, 0.2 + 0.3 * tone, tone][n.genre.rawValue])
+    }
+    /// Середина баса: рычит, а низ оставляет `low`.
+    private func growl(_ n: Note, gain: Double = 1) {
+        let f = Self.frequency(n.pitch + min(6, c.lift * 2)), v = n.velocity * gain, d = s16 * n.length
+        switch n.genre {
+        case .lofi: play(.bass, f, 0.55 * v, d, bright: 0.3)
+        case .dnb: play(.reese, f, 0.5 * v, d, bright: tone)
+        case .techno: play(.bass, f, 0.5 * v, d, bright: 0.4 + 0.6 * tone)
+        }
+    }
+    /// Фон: звучит всегда, ворот не ждёт.
+    private func air(_ g: Genre, _ i: Int, _ L: Int, _ ch: Int) {
+        let amp = 0.07 - 0.002 * Double(L)
+        switch g {
+        case .lofi:
+            // Электропиано вразбивку и треск пластинки
+            if i == 0 { for (k, d) in [0, 4, 6, 9].enumerated() { play(.keys, hz(ch + d, k == 0 ? 2 : 3), amp, s16 * 13, pan: Double(k) * 0.3 - 0.45, delay: Int(Double(k) * 0.018 * sr), bright: 0.3 + 0.5 * tone, g: g) } }
+            if i == 10 { for (k, d) in [6, 9].enumerated() { play(.keys, hz(ch + d, 3), amp * 0.55, s16 * 5, pan: 0.3 - Double(k) * 0.6, bright: 0.2 + 0.5 * tone, g: g) } }
+            if seed.unit() < 0.45 { play(.tick, 0, 0.05 + 0.12 * seed.unit(), 0.003, pan: seed.unit() * 1.6 - 0.8, delay: Int(seed.unit() * s16 * sr), shape: 2600, g: g) }
+        case .dnb:
+            // Высокий широкий подклад и капли с эхом
+            if i == 0 { for (k, d) in [4, 8, 11, 14].enumerated() { play(.pad, hz(ch + d, 3), amp * 0.8, s16 * 17, pan: Double(k) * 0.6 - 0.9, bright: 0.5 + tone, g: g) } }
+            if i == 3 || i == 14 { play(.bell, hz(ch + arp[i] + 7, 4), 0.022, 0.5, pan: i == 3 ? 0.7 : -0.7, bright: 0.3, g: g) }
+        case .techno:
+            // Тёмный гул, который качает на каждый шаг
+            if i == 0 { for (k, d) in [0, 4, 7, 9].enumerated() { play(.pad, hz(ch + d, k == 3 ? 3 : 2), amp, s16 * 17, pan: Double(k) * 0.4 - 0.6, bright: tone, shape: 1, g: g) } }
+        }
+    }
+
+    // MARK: трек по ступеням, пока ворот не было
+
+    private func hit(_ stage: Int, _ i: Instrument, _ velocity: Double, _ length: Double = 1, pan: Double = 0) -> Note { Note(instrument: i, genre: genre(stage), velocity: velocity, length: length, pan: pan) }
+    private func note(_ stage: Int, _ i: Instrument, _ deg: Int, _ oct: Int, _ velocity: Double, _ length: Double = 1, late: Double = 0, pan: Double = 0) -> Note {
+        let o = Int(floor(Double(deg) / 7))
+        return Note(instrument: i, genre: genre(stage), pitch: key + Self.minor[deg - o * 7] + 12 * (o + oct), velocity: velocity, length: length, late: late, pan: pan)
+    }
+    private func stages(_ i: Int, _ L: Int, _ ch: Int) {
+        let fill = bar % 8 == 7 && i >= 12, odd = bar % 2 == 1
+        air(genre(0), i, L, ch)
+        if L >= 1 { kick(i, L, odd, fill) }
+        if L >= 2 { hats(i, L, odd) }
+        if L >= 3 { sub(i, L, ch, odd) }
+        if L >= 4 { claps(i, L, odd, fill) }
+        if L >= 5 { chords(i, L, ch) }
+        if L >= 7 { arpeggio(i, L, ch) }
+        if L >= 8 { rave(i, ch) }
+        if L >= 9, let n = tune[bar % 2][i].map({ $0 + (bar % 4 == 2 ? 1 : 0) }) {
+            func oct(_ s: Int) -> Int { genre(s) == .lofi ? 3 : 4 }
+            sound(note(9, .melody, n, oct(9), 1, 2.6, pan: -0.1))
+            if L >= 10 { sound(note(10, .melody, n + 2, oct(10), 0.57, 2.6, pan: 0.5)); sound(note(10, .melody, n, oct(10) + 1, 0.33, 1.6, pan: -0.6)) }
+        }
+        if L >= 10 { fullThrottle(i) }
+    }
     /// 1 Пульс вполсилы, 6 полная бочка. Бочка всегда одна: с 6-й ступени от узора «Пульса» остаётся сухой стук.
-    private func kick(_ i: Int, _ L: Int, _ odd: Bool, _ fill: Bool, _ br: Double, _ hush: Double) {
-        let full = L >= 6, push = 0.4 + 0.6 * hush
+    private func kick(_ i: Int, _ L: Int, _ odd: Bool, _ fill: Bool) {
+        let full = L >= 6
         func hits(_ g: Genre, full: Bool) -> Bool {
             switch g {
             case .lofi: i == 0 || i == 10 || (full && odd && i == 2)
@@ -183,106 +291,78 @@ public final class Synth: @unchecked Sendable {
             case .techno: i % 4 == 0 && !(full && fill && L < 10)
             }
         }
-        let g = genre(full ? 6 : 1)
-        if hits(g, full: full) {
-            let soft = i == 2 || i == 11 ? 0.7 : 1
-            switch g {
-            case .lofi: play(.kick, 52, (full ? 0.92 : 0.5 + 0.07 * Double(L)) * push * soft, 0.3, bright: full ? 0.35 : 0.1, shape: 60)
-            case .dnb: play(.kick, 54, (full ? 0.95 : 0.48 + 0.07 * Double(L)) * push * soft, 0.21, bright: 0.25 + 0.6 * br, shape: 190)
-            case .techno: play(.kick, 46, (full ? 0.95 : 0.4 + 0.06 * Double(L)) * push, full ? 0.32 : 0.26, bright: br, shape: 130)
-            }
-        }
+        if hits(genre(full ? 6 : 1), full: full) { sound(hit(full ? 6 : 1, .kick, i == 2 || i == 11 ? 0.7 : 1)) }
         if full, hits(genre(1), full: false) { play(.tick, 0, 0.24 * hush, 0.03, pan: 0.35, shape: 2200, g: genre(1)) }
     }
     /// 2 Щелчки
-    private func hats(_ i: Int, _ L: Int, _ odd: Bool, _ br: Double, _ hush: Double) {
+    private func hats(_ i: Int, _ L: Int, _ odd: Bool) {
+        let ghost = L >= 5
         switch genre(2) {
         case .lofi:
-            if i % 2 == 0 { play(.tick, 0, (i % 4 == 0 ? 0.3 : 0.2) * (0.7 + 0.5 * br) * hush, odd && i == 14 ? 0.12 : 0.03, pan: 0.2, shape: 5200, g: .lofi) }
-            else if L >= 5, i == 7 || i == 15 { play(.tick, 0, 0.12 * hush, 0.02, pan: -0.25, shape: 5200, g: .lofi) }
+            if i % 2 == 0 { sound(hit(2, .hats, i % 4 == 0 ? 1 : 0.67, odd && i == 14 ? 2 : 1, pan: 0.2)) }
+            else if ghost, i == 7 || i == 15 { sound(hit(2, .hats, 0.4, pan: -0.25)) }
         case .dnb:
-            if i % 2 == 0 { play(.hat, 0, (i % 4 == 2 ? 0.12 : 0.08) * (0.7 + 0.5 * br) * hush, 0.03, pan: 0.25, shape: 8500) }
-            else if L >= 5 || i % 8 == 7 { play(.hat, 0, (0.04 + 0.04 * br) * hush, 0.02, pan: -0.35, shape: 8500) }
-            if L >= 6, i % 4 == 0 { play(.hat, 0, 0.055 * hush, 0.12, pan: -0.2, shape: 5500, g: .dnb) }
+            if i % 2 == 0 { sound(hit(2, .hats, i % 4 == 2 ? 1 : 0.67, pan: 0.25)) } else if ghost || i % 8 == 7 { sound(hit(2, .hats, 0.45, pan: -0.35)) }
+            if L >= 6, i % 4 == 0 { sound(hit(2, .hats, 0.42, 2, pan: -0.2)) }
         case .techno:
-            if i % 2 == 0 { play(.hat, 0, (i % 4 == 2 ? 0.11 + 0.05 * br : 0.05) * hush, i % 4 == 2 ? (L >= 6 ? 0.14 : 0.08) : 0.03, pan: 0.2, shape: 7500) }
-            else if L >= 5 { play(.hat, 0, (0.035 + 0.03 * br) * hush, 0.025, pan: -0.25, shape: 7500) }
+            if i % 2 == 0 { sound(hit(2, .hats, i % 4 == 2 ? 1 : 0.4, i % 4 == 2 ? 2 : 1, pan: 0.2)) } else if ghost { sound(hit(2, .hats, 0.38, pan: -0.25)) }
         }
     }
-    /// 3 Бас. Самый низ в треке ведёт только он, остальные басы играют выше.
-    private func sub(_ i: Int, _ L: Int, _ ch: Int, _ odd: Bool, _ br: Double, _ s16: Double) {
+    /// 3 Бас
+    private func sub(_ i: Int, _ L: Int, _ ch: Int, _ odd: Bool) {
         switch genre(3) {
         case .lofi:
             let line: [(at: Int, deg: Int, len: Double)] = [(0, 0, 5), (6, 0, 2), (10, odd ? 4 : 0, 3.4), (14, 2, 1.6)]
-            if let n = line.first(where: { $0.at == i }), i != 14 || L >= 6 { play(.sub, hz(ch + n.deg, 1), 0.42, s16 * n.len, bright: 0.7) }
+            if let n = line.first(where: { $0.at == i }), i != 14 || L >= 6 { low(note(3, .bass, ch + n.deg, 1, 0.95, n.len)) }
         case .dnb:
-            if i == 0 { play(.sub, hz(ch, 1), 0.46, s16 * 8.5, bright: 0.2 + 0.3 * br) }
-            if i == 10 { play(.sub, hz(ch, 1), 0.46, s16 * (L >= 6 ? 3 : 5), bright: 0.2 + 0.3 * br) }
-            if i == 14, L >= 6 { play(.sub, hz(ch + (odd ? 4 : 2), 1), 0.4, s16 * 1.6, bright: 0.3) }
+            if i == 0 { low(note(3, .bass, ch, 1, 1, 8.5)) }
+            if i == 10 { low(note(3, .bass, ch, 1, 1, L >= 6 ? 3 : 5)) }
+            if i == 14, L >= 6 { low(note(3, .bass, ch + (odd ? 4 : 2), 1, 0.87, 1.6)) }
         case .techno:
-            if i % 4 == 2 { play(.sub, hz(ch, 1), 0.42 + (L >= 8 ? 0.06 : 0), s16 * 2, bright: br) }
+            if i % 4 == 2 { low(note(3, .bass, ch, 1, L >= 8 ? 1.08 : 0.95, 2)) }
         }
     }
     /// 4 Хлопки
-    private func claps(_ i: Int, _ L: Int, _ odd: Bool, _ fill: Bool, _ hush: Double) {
-        let g = genre(4)
-        switch g {
-        case .lofi:
-            if i == 8 { play(.snare, 165, 0.5 * hush, 0.22, shape: 2600, g: g); play(.tick, 0, 0.3 * hush, 0.05, shape: 1600, g: g) }
-            if L >= 6, i == 15 || (odd && i == 5) { play(.snare, 165, 0.12 * hush, 0.1, shape: 2200, g: g) }
+    private func claps(_ i: Int, _ L: Int, _ odd: Bool, _ fill: Bool) {
+        switch genre(4) {
+        case .lofi: if i == 8 { sound(hit(4, .claps, 1)) }; if L >= 6, i == 15 || (odd && i == 5) { sound(hit(4, .claps, 0.4)) }
         case .dnb:
-            if i == 4 || i == 12 { play(.snare, 205, 0.42 * hush, 0.17, shape: 9500, g: g) }
-            if i == 7 || i == 9 || (L >= 6 && i == 15) || (L >= 8 && odd && i == 14) { play(.snare, 225, (L >= 6 ? 0.15 : 0.1) * hush, 0.07, pan: 0.15, shape: 7000, g: g) }
-        case .techno:
-            if i == 4 || i == 12 { play(.clap, 0, (L >= 6 ? 0.36 : 0.28) * hush, 0.2); if L >= 8 { play(.snare, 190, 0.25 * hush, 0.14, shape: 7000) } }
+            if i == 4 || i == 12 { sound(hit(4, .claps, 1)) }
+            if i == 7 || i == 9 || (L >= 6 && i == 15) || (L >= 8 && odd && i == 14) { sound(hit(4, .claps, L >= 6 ? 0.45 : 0.3)) }
+        case .techno: if i == 4 || i == 12 { sound(hit(4, .claps, 1)) }
         }
-        if fill { play(.snare, 190, (0.1 + 0.06 * Double(i - 12)) * (g == .lofi ? 0.5 : 1), 0.1, shape: g == .lofi ? 2600 : 7000) }
+        if fill { sound(hit(4, .claps, 0.3 + 0.14 * Double(i - 12))) }
     }
     /// 5 Аккорды
-    private func chords(_ i: Int, _ L: Int, _ ch: Int, _ br: Double, _ s16: Double) {
-        let pans = [-0.5, 0.3, -0.2, 0.5]
-        switch genre(5) {
-        case .lofi:
-            if i == 0 || i == 6 || (L >= 8 && i == 12) { for (k, d) in [2, 4, 6, 8].enumerated() { play(.keys, hz(ch + d, 3), 0.085, s16 * (i == 0 ? 5 : 7), pan: pans[k], delay: Int(Double(k) * 0.012 * sr), bright: 0.5 + br, g: .lofi) } }
-        case .dnb:
-            if i == 3 || i == 9 || (L >= 8 && i == 14) { for (k, d) in [4, 6, 8, 11].enumerated() { play(.stab, hz(ch + d, 3), 0.07, s16 * 5, pan: pans[k] * 1.6, bright: 0.25 + 0.6 * br, g: .dnb) } }
-        case .techno:
-            if L < 8 ? (i == 2 || i == 7 || i == 10) : (i % 4 == 2 || i == 7 || i == 15) { for (k, d) in [0, 2, 4, 7].enumerated() { play(.stab, hz(ch + d, 3), 0.075, s16 * 2, pan: pans[k], bright: br, g: .techno) } }
+    private func chords(_ i: Int, _ L: Int, _ ch: Int) {
+        let (hit, tones, len): (Bool, [Int], Double) = switch genre(5) {
+        case .lofi: (i == 0 || i == 6 || (L >= 8 && i == 12), [2, 4, 6, 8], i == 0 ? 5 : 7)
+        case .dnb: (i == 3 || i == 9 || (L >= 8 && i == 14), [4, 6, 8, 11], 5)
+        case .techno: (L < 8 ? (i == 2 || i == 7 || i == 10) : (i % 4 == 2 || i == 7 || i == 15), [0, 2, 4, 7], 2)
         }
+        if hit { for (k, d) in tones.enumerated() { sound(note(5, .chords, ch + d, 3, 1, len, late: genre(5) == .lofi ? Double(k) * 0.13 : 0, pan: [-0.5, 0.3, -0.2, 0.5][k])) } }
     }
     /// 7 Арпеджио
-    private func arpeggio(_ i: Int, _ L: Int, _ ch: Int, _ br: Double, _ s16: Double) {
+    private func arpeggio(_ i: Int, _ L: Int, _ ch: Int) {
         let side = i % 4 < 2 ? -0.6 : 0.6
         switch genre(7) {
-        case .lofi: if i % 4 == 2 || i % 8 == 4 || (L >= 9 && i % 2 == 0) { play(.keys, hz(ch + arp[i], 4), 0.1, s16 * 4, pan: side, bright: 1, g: .lofi) }
-        case .dnb: if L >= 9 || i % 8 > 2 { play(.pluck, hz(ch + arp[(i * 3) % 16] + (i >= 8 ? 7 : 0), 4), 0.075, 0.14, pan: side * 1.4, bright: br, g: .dnb) }
-        case .techno: if L >= 9 || i % 2 == 0 || i % 8 == 3 { play(.acid, hz(ch + arp[i], 2), i % 4 == 3 ? 0.17 : 0.12, s16 * (i % 8 == 6 ? 1.8 : 0.9), pan: side * 0.4, bright: i % 4 == 3 ? 1 : 0.55, g: .techno) }
+        case .lofi: if i % 4 == 2 || i % 8 == 4 || (L >= 9 && i % 2 == 0) { sound(note(7, .arpeggio, ch + arp[i], 4, 1, 4, pan: side)) }
+        case .dnb: if L >= 9 || i % 8 > 2 { sound(note(7, .arpeggio, ch + arp[(i * 3) % 16] + (i >= 8 ? 7 : 0), 4, 1, pan: side)) }
+        case .techno: if L >= 9 || i % 2 == 0 || i % 8 == 3 { sound(note(7, .arpeggio, ch + arp[i], 2, i % 4 == 3 ? 1 : 0.75, i % 8 == 6 ? 1.8 : 0.9, pan: side)) }
         }
     }
-    /// 8 Рейв-бас: рычит в середине, низ оставляет ступени 3.
-    private func rave(_ i: Int, _ ch: Int, _ br: Double, _ s16: Double) {
+    /// 8 Рейв-бас
+    private func rave(_ i: Int, _ ch: Int) {
         switch genre(8) {
-        case .lofi: if [0, 3, 6, 10, 13].contains(i) { play(.bass, hz(ch + (i == 13 ? 4 : 0), 1), 0.55, s16 * 2.6, bright: 0.3) }
-        case .dnb: if i == 0 || i == 10 { play(.reese, hz(ch, 1), 0.5, s16 * (i == 0 ? 8.5 : 5), bright: br) }
-        case .techno: if i % 4 != 0 { play(.bass, hz(ch + max(0, bassLine[i]), 1), 0.5, s16 * 0.95, bright: 0.4 + 0.6 * br) }
+        case .lofi: if [0, 3, 6, 10, 13].contains(i) { growl(note(8, .bass, ch + (i == 13 ? 4 : 0), 1, 1, 2.6)) }
+        case .dnb: if i == 0 || i == 10 { growl(note(8, .bass, ch, 1, 1, i == 0 ? 8.5 : 5)) }
+        case .techno: if i % 4 != 0 { growl(note(8, .bass, ch + max(0, bassLine[i]), 1, 1, 0.95)) }
         }
     }
-    /// 9 Мелодия
-    private func melody(_ g: Genre, _ n: Int, _ oct: Int, _ amp: Double, _ s16: Double, pan: Double, bright: Double) {
-        switch g {
-        case .lofi: play(.flute, hz(n, oct - 1), amp * 1.3, s16 * 3.4, pan: pan, bright: bright, g: g)
-        case .dnb: play(.lead, hz(n, oct), amp * 0.65, s16 * 3.6, pan: pan, bright: bright * 0.6, g: g); play(.bell, hz(n + 7, oct), amp * 0.45, 0.9, pan: -pan, bright: 0.4, g: g)
-        case .techno: play(.lead, hz(n, oct), amp, s16 * 2.6, pan: pan, bright: bright)
-        }
-    }
-    /// 10 Полный газ: терция и октава в мелодии, райд, разгон
-    private func fullThrottle(_ i: Int, _ hush: Double, _ s16: Double) {
-        let g = genre(10)
-        switch g {
-        case .lofi: play(.tick, 0, (i % 4 == 2 ? 0.34 : 0.2) * hush, 0.05, pan: -0.4, shape: 7500, g: g)
-        case .dnb: play(.hat, 0, (i % 4 == 0 ? 0.1 : 0.06) * hush, i % 4 == 0 ? 0.14 : 0.03, pan: -0.4, shape: 6500, g: g)
-        case .techno: play(.hat, 0, (i % 4 == 2 ? 0.1 : 0.06) * hush, 0.06, pan: -0.4, shape: 7500)
-        }
+    /// 10 Полный газ: райд и разгон
+    private func fullThrottle(_ i: Int) {
+        let g = genre(10), strong = g == .dnb ? i % 4 == 0 : i % 4 == 2
+        sound(hit(10, .hats, strong ? 0.8 : 0.45, pan: -0.4))
         if i == 0, bar % (c.lift > 2 ? 4 : 8) == (c.lift > 2 ? 3 : 7) { play(.riser, 0, g == .lofi ? 0.09 : 0.16, s16 * 16) }
     }
 
@@ -316,12 +396,15 @@ public final class Synth: @unchecked Sendable {
             c = shared
             for h in queue { play(h.kind, h.f, h.amp, h.dur, pan: h.pan, delay: h.delay, bright: h.bright) }
             queue.removeAll(keepingCapacity: true)
-            beatOut = phase; stageOut = active
+            for e in inbox { switch e { case .gate(let i, let g): composer.gate(i, g); case .run(let v, let c, let t): composer.run(speed: v, cadence: c, dt: t) } }
+            inbox.removeAll(keepingCapacity: true)
+            beatOut = phase; stageOut = active; chordOut = chord; jamOut = Jam(composer)
             lock.unlock()
         }
         let growth = Double(active) / 10
         // Фильтр всего трека открывается со ступенями и внутри ступени, а стоя закрывается.
-        let open = 1100 * pow(17, min(1, growth + c.fraction * 0.1))
+        // С воротами его ещё ведёт темп бега: это слышно раньше, чем сменится такт.
+        let open = 1100 * pow(17, min(1, composer.isPlaying ? 0.4 + 0.5 * growth + 0.12 * Double(composer.pace.stride.rawValue - 2) + (composer.pace.trend == .rising ? 0.12 : 0) : growth + c.fraction * 0.1))
         let target = c.effort < 0.05 ? 260 : open * (0.4 + 0.6 * c.effort)
         for n in 0..<frames {
             if left <= 0 { bpm += (min(192, max(80, c.bpm)) - bpm) * 0.05; tick(); left += length(step) }
