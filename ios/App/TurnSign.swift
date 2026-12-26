@@ -9,9 +9,9 @@ import UIKit
     private static var arrows: [Direction: TextureResource] = [:]
     private let plate: Plate
 
-    /// `genre` нет, если за этим выходом арки разных жанров: обещать нечего, указатель белый.
+    /// `genre` нет, если за этим выходом сюрприз: указатель белый, на табличке «?».
     init(direction: Direction, genre: Genre?) {
-        plate = Plate(genre)
+        plate = Plate(genre.map(Plate.Promise.genre) ?? .surprise)
         super.init()
         plate.scale = .one * 0.85; plate.position = [0, 3.15, 0.05]; addChild(plate)
         guard let texture = Self.arrow(direction) else { return }

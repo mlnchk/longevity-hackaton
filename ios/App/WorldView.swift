@@ -64,20 +64,20 @@ private struct WorldCanvas: UIViewRepresentable {
     private weak var view: ARView?
     private var sub: (any Cancellable)?
     private let root = AnchorEntity(world: .zero), camera = PerspectiveCamera()
-    /// Дальше этого арки не видно, только знак над ней. Знаки остальных арок видны до `signal`, а той, к которой бежим, - всегда.
-    static let sight = 135.0, signal = 400.0
+    /// Дальше этого арки не видно, только знак над ней.
+    static let sight = 135.0
     /// С `wake` метров арка оживает вместе с нарастанием в музыке, к `full` бурлит в полную силу.
     private static let wake = 40.0, full = 14.0
     /// Арка на месте и знак над ней. Сама арка появляется, когда до неё меньше `sight`.
     private struct Shown { let gate: Gate, sign: Beacon; let seen: Double; var arch: Entity?, born = 0.0, live: Float = 0 }
     private var shown: [Int: Shown] = [:], signs: [String: (e: TurnSign, born: Double)] = [:], edge = RingEdge(), eye = AnchorEntity(.camera), way: (fork: Int, course: Double)?, side: Float = 0, lastGate: Entity.ID?, bursting: [(e: Entity, t: Double)] = [], fading: [(e: Entity, t: Double, from: Float)] = []
-    /// В дев-меню арки бывают и через 60 м, а каждая стоит времени кадра.
+    /// На границе зоны бывает и десяток арок, а каждая стоит времени кадра. Рисуем ближние.
     private static let most = 6
     /// Ворота собираются из лепестков столько секунд.
     private static let gather = 0.9
     private var pins = Pins(), glide = Glide(), epoch = 0, tracking = false
     private var geo = false, lastGeo = 0.0, compass = CLLocationManager(), lens = RunModel.Lens.live, lastPose = 0.0, lastNorth = Date.distantPast
-    private var ground: Float = -1.35, time = 0.0, lastRay = 0.0
+    private var ground: Float = -1.35, time = 0.0, passedAt = -100.0, lastRay = 0.0
     private var scenery: Scenery?
     #if DEBUG
     private var journal: ArJournal?
@@ -250,12 +250,14 @@ private struct WorldCanvas: UIViewRepresentable {
         if !al.ready { epoch = al.epoch; scatter() } else if al.epoch != epoch { epoch = al.epoch; fadeSigns() }
         guard al.ready, let run = model.run else { return }
         let me = P2(Double(cam.x), Double(-cam.z)), next = model.ahead
-        var gates = Array(run.near(model.here, radius: Self.signal).sorted { simd_distance_squared($0.position, model.here) < simd_distance_squared($1.position, model.here) }.prefix(Self.most))
+        var gates = Array(run.rim.sorted { simd_distance_squared($0.position, model.here) < simd_distance_squared($1.position, model.here) }.prefix(Self.most))
         if let g = next?.gate, !gates.contains(where: { $0.id == g.id }) { gates.append(g) }
         let ids = Set(gates.map(\.id))
         for (id, x) in shown where !ids.contains(id) { fade(x); shown[id] = nil }
         for g in gates {
             guard let at = glide.move(g.id, to: pins.place(g.id, at: g.position, direction: g.direction, me: me, by: al), me: me, dt: dt) else { if let x = shown.removeValue(forKey: g.id) { fade(x) }; continue }
+            // На месте пройденной арки встала арка назад. Пока бегун в ней, её не строим: здесь ещё летят лепестки.
+            if shown[g.id] == nil, time - passedAt < 30, simd_distance(at.at, me) < 10 { continue }
             var x = shown[g.id] ?? { let n = Shown(gate: g, sign: Beacon(g), seen: time); root.addChild(n.sign); return n }()
             let pos = onGround(at.at), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z)), mine = next?.gate.id == g.id
             let metres: Double = mine ? next!.distance : Double(d)
@@ -298,8 +300,8 @@ private struct WorldCanvas: UIViewRepresentable {
                 // Ответвление смотрит нам в лицо: по нему мы и пришли.
                 if abs(turn) > 2.4 { continue }
                 let side: TurnSign.Direction = abs(turn) < 0.5 ? .straight : turn > 0 ? .left : .right
-                let genre = e.mixed ? nil : e.genre
-                put("развилка \(f.id) \(i) \(side) \(genre.map(\.title) ?? "")", e.at + P2(cos(e.direction), sin(e.direction)) * 3, along: course, metres: Int(e.distance)) { TurnSign(direction: side, genre: genre) }
+                let genre = e.surprise ? nil : e.genre
+                put("развилка \(f.id) \(i) \(side) \(genre.map(\.title) ?? "?")", e.at + P2(cos(e.direction), sin(e.direction)) * 3, along: course, metres: Int(e.distance)) { TurnSign(direction: side, genre: genre) }
             }
         } else { way = nil }
         for (id, s) in signs where !keep.contains(id) { s.e.removeFromParent(); signs[id] = nil }
@@ -321,7 +323,7 @@ private struct WorldCanvas: UIViewRepresentable {
             let p = e.convert(position: cam, from: nil), to = e.position - cam, d = abs(p.z)
             guard d < RingEdge.from + 1, d < best?.d ?? .infinity, abs(p.x) < 4.5 else { continue }
             // Прошли сквозь проём: край раскрывается сразу, не дожидаясь, пока проход засчитает карта.
-            if e.id == lastGate, side * p.z < 0, d < 2 { edge.pass(id, time: time); edge.flash(x.gate, strength: power, time: time) }
+            if e.id == lastGate, side * p.z < 0, d < 2 { edge.pass(x.gate, time: time); edge.flash(x.gate, strength: power, time: time) }
             guard d < 0.6 || simd_dot(look, SIMD3(to.x, 0, to.z)) > 0.5 * simd_length(look) * simd_length(SIMD2(to.x, to.z)) else { continue }
             best = (id, d, p.z)
         }
@@ -331,8 +333,9 @@ private struct WorldCanvas: UIViewRepresentable {
     /// Чем быстрее бежит человек, тем ярче вспышка: так же силён и дроп в музыке.
     private var power: Float { switch model.movement.gait { case .running: 0.9; case .walking: 0.55; case .standing: 0.35 } }
     private func burst(_ g: Gate) {
-        edge.pass(g.id, time: time); edge.flash(g, strength: power, time: time)
-        if let x = shown.removeValue(forKey: g.id) { x.sign.removeFromParent(); if let a = x.arch { bursting.append((a, time)) } }
+        passedAt = time
+        edge.pass(g, time: time); edge.flash(g, strength: power, time: time)
+        if let x = shown.removeValue(forKey: g.id) { x.sign.removeFromParent(); if let a = x.arch { (a as? Ring)?.reveal(g); bursting.append((a, time)) } }
     }
     private func drop(_ e: Entity) { e.removeFromParent(); (e as? Ring)?.retire() }
     /// Гаснет там, где стояло.
@@ -387,7 +390,7 @@ extension WorldScene: ARSessionDelegate {
     }
     /// Простая арка на случай, если видеочип не принял шейдер.
     static func gate(_ g: Gate) -> Entity {
-        let e = Entity(), tint = g.genre.ring.paint.tint, w = g.width
+        let e = Entity(), tint = g.ring.paint.tint, w = g.width
         e.addChild(ModelEntity(mesh: mesh("rim \(w)") { extrude(arch(w - 0.24, post: 0.98, height: 4.3), depth: 0.3) }, materials: [plain(.white)]))
         e.addChild(ModelEntity(mesh: mesh("arch \(w)") { extrude(arch(w, post: 0.72, height: 4.4), depth: 0.6) }, materials: [plain(tint)]))
         return e

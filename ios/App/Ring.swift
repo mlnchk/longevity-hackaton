@@ -35,6 +35,11 @@ struct RingForm {
     static let garage = RingForm(folds: 25, twist: 2, thickness: 0.78, depth: 0.32, round: 0.42, ripples: 30, ripple: 0.1, drift: 2.4, swell: 0.4, strings: 0, sides: 72)
 }
 
+extension RingForm {
+    /// Арка-сюрприз: редкие высокие лучи, как у звезды. Ни на один жанр не похожа.
+    static let surprise = RingForm(folds: 6, twist: 0, thickness: 1, depth: 0.8, round: 0.4, ripples: 48, ripple: 0.05, drift: 0.5, swell: 1.1, strings: 0, sides: 72)
+}
+
 /// Краски от тёмного контура до светлого ребра.
 struct RingPaint {
     let key: String, contour: SIMD3<Float>, groove: SIMD3<Float>, main: SIMD3<Float>, edge: SIMD3<Float>
@@ -47,6 +52,7 @@ struct RingPaint {
     static let hyperpop = RingPaint("hyperpop", 0x2B0016, 0xA80A5C, 0xFF4FA8, 0xFFE3F1)
     static let industrial = RingPaint("industrial", 0x1F0000, 0x7A0800, 0xF5301C, 0xFFD9C9)
     static let orchestral = RingPaint("orchestral", 0x00092B, 0x0B2C9C, 0x2E86FF, 0xDDF1FF)
+    static let surprise = RingPaint("surprise", 0x0B0B10, 0x565869, 0xEEF0F7, 0xFFFFFF)
     static let garage = RingPaint("garage", 0x0E1600, 0x3F5A00, 0xB4E61E, 0xF8FFD0)
 }
 private extension UIColor { convenience init(_ c: SIMD3<Float>) { self.init(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1) } }
@@ -64,11 +70,17 @@ extension Genre {
     }
 }
 
+extension Gate {
+    /// Как арка выглядит до прохода. Жанр сюрприза не выдаём.
+    var ring: (form: RingForm, paint: RingPaint) { surprise ? (.surprise, .surprise) : genre.ring }
+}
+
 /// Ворота-арка: столбы за краями дороги, на дороге ничего нет. Стоит началом координат на дороге, проход вдоль Z.
 @MainActor final class Ring: Entity {
-    private let form: RingForm, paint: RingPaint, arc: [Float], half: Float, model = ModelEntity(), alone: Bool
+    private let form: RingForm, arc: [Float], half: Float, model = ModelEntity(), alone: Bool
     private var detailed: Skin?, coarse: Skin?, near = false, skip = true, dressed = false, seed: Float, post: Float = 0, shades: [Entity] = []
     let height: Float
+    private var paint: RingPaint
     /// Как бегун движется вдоль оси арки, метров за кадр, и откуда полетят лепестки.
     private var pace: Float = 0, last: Float?, from: Float?
     /// Насколько складки уже проползли и как высоко поднялись волны нарастания. Копим по кадрам: скорость меняется, а рывков нет.
@@ -79,12 +91,12 @@ extension Genre {
         guard RingShader.shared != nil else { return nil }
         // Столбы стоят за краем дороги с запасом на ошибку GPS. На широкой улице арка перекрывает только полосу бегуна.
         let w = Float(g.width), half = min(5.6, max(2.6, w / 2 + 0.8))
-        return Ring(g.genre.ring.form, g.genre.ring.paint, half: half, height: min(7.4, max(6, w * 0.82)), seed: Float(abs(g.id % 97)), alone: true)
+        return Ring(g.ring.form, g.ring.paint, half: half, height: min(7.4, max(6, w * 0.82)), seed: Float(abs(g.id % 97)), alone: true)
     }
     /// Продолжение арки `g` по краям экрана: та же форма без теней.
     static func edge(_ g: Gate, half: Float, height: Float) -> Ring? {
         guard RingShader.shared != nil else { return nil }
-        return Ring(g.genre.ring.form, g.genre.ring.paint, half: half, height: height, seed: Float(abs(g.id % 97)), alone: false)
+        return Ring(g.ring.form, g.ring.paint, half: half, height: height, seed: Float(abs(g.id % 97)), alone: false)
     }
     /// Издали арка больше настоящей и к 25 м становится собой. На экране она при этом всё время растёт.
     static func scale(_ d: Float) -> Float { 1 + max(0, d - 25) * 0.0105 }
@@ -113,6 +125,8 @@ extension Genre {
             for x in [-post, post] { let e = Props.shade(2.6, 0.5); e.position = [x, 0.012, 0]; addChild(e); shades.append(e) }
         }
     }
+    /// Проход: сюрприз открывает свой жанр, лепестки летят уже его цвета.
+    func reveal(_ g: Gate) { guard g.surprise, paint.key != g.genre.ring.paint.key else { return }; paint = g.genre.ring.paint; dressed = false }
     /// Углы 64 точек, которые делят арку на равные по длине куски.
     private static func byLength(_ w: Float, _ h: Float) -> [Float] {
         let n = 720, p = (0...n).map { i -> SIMD2<Float> in let a = Float(i) / Float(n) * .pi, c = cos(a), s = sin(a); return SIMD2(c, s) * pow(pow(abs(c) / w, 2.7) + pow(abs(s) / h, 2.7), -1 / 2.7) }
@@ -218,17 +232,17 @@ extension Genre {
         guard near > 0.01 else { clear(); return }
         if let gate, gate.id != shown || view != v {
             ring?.removeFromParent(); ring?.retire(); view = v; shown = gate.id
-            let r = gate.genre.ring.form.thickness
+            let r = gate.ring.form.thickness
             ring = Ring.edge(gate, half: far * v.x - r * 0.75, height: 2 * far * v.y - r * 0.4); if let ring { addChild(ring) }
         }
         place(1.55 - 0.55 * near); ring?.update(time: time, sound: sound, camera: camera, live: live)
     }
     private func place(_ open: Float) { ring?.scale = .one * size * open; ring?.position = [0, -far * view.y * size * open, -far * size] }
     /// Бегун проходит сквозь ворота.
-    func pass(_ g: Int, time: Double) { if shown == g, opened == nil, near > 0.4 { opened = time } }
-    /// Вспышка на дроп: один раз на арку, края кадра ярче середины, дорога под ногами видна всё время.
+    func pass(_ g: Gate, time: Double) { if shown == g.id, opened == nil, near > 0.4 { opened = time; ring?.reveal(g) } }
+    /// Вспышка на дроп цвета жанра: один раз на проход, края кадра ярче середины, дорога под ногами видна всё время.
     func flash(_ g: Gate, strength: Float, time: Double) {
-        guard flashed != g.id else { return }; flashed = g.id; lit = (time, strength * (UIAccessibility.isReduceMotionEnabled ? 0.4 : 1))
+        guard flashed != g.id || time - lit.at > 5 else { return }; flashed = g.id; lit = (time, strength * (UIAccessibility.isReduceMotionEnabled ? 0.4 : 1))
         flare?.removeFromParent()
         let e = Beacon.quad(g.genre.ring.paint, "flare") { x, y in let r = min(1, (x * x + (y * 2 - 1) * (y * 2 - 1)) / 1.6); return (1 - r, 0.3 + 0.65 * r) }
         flare = e; addChild(e)
