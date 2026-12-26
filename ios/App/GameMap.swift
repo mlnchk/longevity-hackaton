@@ -194,11 +194,15 @@ struct GameMap: View {
         if mode == .trail { land.stroke(gather(art.streets), with: .color(Land.street), style: line(5 * z / k)); finished(&g, land, t, k); return }
         // Под туманом дороги едва видны.
         land.stroke(gather(art.streets), with: .color(Land.street.opacity(0.6)), style: line(3.5 * z / k))
+        // Открыто почти всё вокруг. Зона бегуна и соседние с ней в полную толщину, дальние тоньше: иначе карта рябит и не видно, куда бежать.
+        let close = Set(run.rim.map(\.leadsTo) + [run.zone ?? -1])
         func roads(_ zones: [MapArt.Zone], on land: GraphicsContext) {
-            let sets = ([nil] + Genre.allCases.map { $0 }).map { q in (tint: q?.color ?? .white, bed: q.map { Color(uiColor: $0.look.bed) } ?? Self.veil, path: gather(zones.filter { $0.genre == q }.map(\.shape))) }.filter { !$0.path.isEmpty }
-            for l in sets { land.stroke(l.path, with: .color(night), style: line(20 * z / k)) }
-            for l in sets { land.stroke(l.path, with: .color(l.bed), style: line(15 * z / k)) }
-            for l in sets { land.stroke(l.path, with: .color(l.tint), style: line(8 * z / k)) }
+            for (part, w) in [(zones.filter { !close.contains($0.id) }, 0.55), (zones.filter { close.contains($0.id) }, 1.0)] {
+                let sets = ([nil] + Genre.allCases.map { $0 }).map { q in (tint: q?.color ?? .white, bed: q.map { Color(uiColor: $0.look.bed) } ?? Self.veil, path: gather(part.filter { $0.genre == q }.map(\.shape))) }.filter { !$0.path.isEmpty }
+                for l in sets { land.stroke(l.path, with: .color(night), style: line(20 * w * z / k)) }
+                for l in sets { land.stroke(l.path, with: .color(l.bed), style: line(15 * w * z / k)) }
+                for l in sets { land.stroke(l.path, with: .color(l.tint), style: line(8 * w * z / k)) }
+            }
         }
         // Круг растёт до дальнего угла экрана, а не до края зоны: иначе всё видимое открылось бы за пару кадров.
         let corner = [view.minX, view.maxX].flatMap { x in [view.minY, view.maxY].map { simd_distance(P2(x, $0), art.from) } }.max() ?? 0
@@ -264,7 +268,7 @@ struct GameMap: View {
     private func marks(_ g: inout GraphicsContext, _ run: Run, _ t: CGAffineTransform, _ shown: (P2) -> Double) {
         let screen = CGRect(origin: .zero, size: size).insetBy(dx: -40, dy: -40), next = m.phase == .running ? m.ahead?.gate.id : nil
         for j in run.joints {
-            let q = spot(j, t), r = 5 * shown(j); guard r > 0.5, screen.contains(q) else { continue }
+            let q = spot(j, t), r = 5 * max(0.6, zoom) * shown(j); guard r > 0.5, screen.contains(q) else { continue }
             let dot = Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)); g.stroke(dot, with: .color(night), lineWidth: 5); g.fill(dot, with: .color(quiet))
         }
         // Та, к которой бегут, крупнее, поверх остальных и качается в такт.
