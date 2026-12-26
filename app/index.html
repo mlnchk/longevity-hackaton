@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Трек</title>
+<meta name="claude:search" content="Прототип AR-игры для бегунов. Бегун собирает ноты на дорожке, они включают инструменты, а темп музыки подстраивается под шаги. Есть симулятор пробежки в вечернем парке, режим с камерой телефона и предпросмотр AR-очков.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&family=Unbounded:wght@500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="menu">
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="gl"></canvas>
+
+<div id="lens" hidden><i></i><p>Столько видно в очках с дисплеем: около 20°</p></div>
+
+<main id="menu">
+  <h1>Трек</h1>
+  <p class="lead">Беги и собирай ноты. Каждый цвет включает свой инструмент, а музыка играет в темпе твоих шагов.</p>
+  <div class="go">
+    <button id="startSim" class="primary">Пробежка на экране</button>
+    <button id="startPhone">Бежать с телефоном</button>
+  </div>
+  <fieldset>
+    <legend>Длительность</legend>
+    <label><input type="radio" name="preset" id="pDemo" value="demo" checked><span>Демо, 2 минуты</span></label>
+    <label><input type="radio" name="preset" id="pRun" value="run"><span>Пробежка, 20+ минут</span></label>
+  </fieldset>
+  <p id="note" role="status"></p>
+  <section id="shelf" hidden><h2>Твои пластинки</h2><div id="records"></div></section>
+</main>
+
+<div id="hud">
+  <div id="staff" aria-label="Инструменты"></div>
+  <div id="score"><b id="points">0</b><span id="unit">нот</span></div>
+  <div id="msg" role="status"></div>
+  <div id="sprint" hidden><p id="sprintText"></p><div><i id="sprintBar"></i></div></div>
+  <div id="arrow" hidden><svg viewBox="0 0 24 24" width="30" height="30"><path d="M8 4l9 8-9 8" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div id="stats">
+    <div><b id="dist">0</b><span>м</span></div>
+    <div><b id="pace">0:00</b><span>мин/км</span></div>
+    <div><b id="cad">0</b><span>шаг/мин</span></div>
+  </div>
+</div>
+
+<div id="controls">
+  <label id="speedBox" for="speed"><span>Скорость <output id="speedOut" for="speed">10 км/ч</output></span><input id="speed" type="range" min="0" max="16" step="0.5" value="10"></label>
+  <button id="view">Как в очках</button>
+  <button id="finish">Финиш</button>
+</div>
+
+<main id="end">
+  <canvas id="disc" width="720" height="720"></canvas>
+  <div>
+    <h1 id="endName"></h1>
+    <p id="endMeta" class="lead"></p>
+    <dl id="endStats"></dl>
+    <div class="go"><button id="replay" class="primary">Слушать</button><button id="again">Ещё пробежка</button></div>
+  </div>
+</main>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

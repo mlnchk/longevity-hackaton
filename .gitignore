@@ -1,0 +1,7 @@
+node_modules
+.cert
+.DS_Store
+*.xcodeproj
+.build
+ios/build
+ios/App/Info.plist

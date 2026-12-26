@@ -1,0 +1,27 @@
+name: Trek
+options: { bundleIdPrefix: app.trek, deploymentTarget: { iOS: "18.0" }, createIntermediateGroups: true }
+packages: { Core: { path: Core } }
+targets:
+  Trek:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies: [{ package: Core }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.trek.prototype.cmu26
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Трек
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio, location]
+        NSCameraUsageDescription: Камера показывает дорожку, а приложение рисует на ней ноты. Видео не сохраняется.
+        NSLocationWhenInUseUsageDescription: По месту мы находим дорожки рядом и считаем, где лежат ноты.
+        NSMotionUsageDescription: Темп музыки подстраивается под твои шаги.
+        ITSAppUsesNonExemptEncryption: false
