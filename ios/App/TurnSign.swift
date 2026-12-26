@@ -7,12 +7,13 @@ import UIKit
     enum Direction { case left, right, straight }
 
     private static var arrows: [Direction: TextureResource] = [:]
-    private let plate: Plate?
+    private let plate: Plate
 
-    init(direction: Direction, genre: Genre? = nil) {
-        plate = genre.map(Plate.init)
+    /// `genre` нет, если за этим выходом арки разных жанров: обещать нечего, указатель белый.
+    init(direction: Direction, genre: Genre?) {
+        plate = Plate(genre)
         super.init()
-        if let plate { plate.scale = .one * 0.85; plate.position = [0, 3.15, 0.05]; addChild(plate) }
+        plate.scale = .one * 0.85; plate.position = [0, 3.15, 0.05]; addChild(plate)
         guard let texture = Self.arrow(direction) else { return }
         let tint = genre?.uiColor ?? .white
         var paint = UnlitMaterial()
@@ -32,7 +33,7 @@ import UIKit
 
     @available(*, unavailable) required init() { fatalError() }
     /// Сколько от развилки до арки, если свернуть сюда.
-    func show(_ metres: Int) { plate?.show(metres) }
+    func show(_ metres: Int) { plate.show(metres) }
 
     /// Белую стрелку с чёрным контуром можно тонировать без перекраски контура.
     private static func arrow(_ direction: Direction) -> TextureResource? {

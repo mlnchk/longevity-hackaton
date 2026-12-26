@@ -298,7 +298,8 @@ private struct WorldCanvas: UIViewRepresentable {
                 // Ответвление смотрит нам в лицо: по нему мы и пришли.
                 if abs(turn) > 2.4 { continue }
                 let side: TurnSign.Direction = abs(turn) < 0.5 ? .straight : turn > 0 ? .left : .right
-                put("развилка \(f.id) \(i) \(side) \(e.genre)", e.at + P2(cos(e.direction), sin(e.direction)) * 3, along: course, metres: Int(e.distance)) { TurnSign(direction: side, genre: e.genre) }
+                let genre = e.mixed ? nil : e.genre
+                put("развилка \(f.id) \(i) \(side) \(genre.map(\.title) ?? "")", e.at + P2(cos(e.direction), sin(e.direction)) * 3, along: course, metres: Int(e.distance)) { TurnSign(direction: side, genre: genre) }
             }
         } else { way = nil }
         for (id, s) in signs where !keep.contains(id) { s.e.removeFromParent(); signs[id] = nil }
