@@ -46,7 +46,7 @@ import Core
         try? s.setCategory(.playback, mode: .default); try? s.setPreferredIOBufferDuration(0.006); try? s.setActive(true)
         if engine.attachedNodes.count < 3 { build() }
         engine.mainMixerNode.outputVolume = AudioOutput.silent ? 0 : 1
-        try? engine.start(); drum.play()
+        try? engine.start(); if engine.isRunning { drum.play() }
     }
     private func build() {
         let f = Self.format
@@ -107,6 +107,8 @@ import Core
     private func apply() { speed.rate = Float(base * (1 + nudge)) }
     /// Приглушает музыку, пока говорит Саманта.
     func hush(_ on: Bool) { under = on ? 0.22 : 1 }
+    /// Музыка молчит, пока идёт проба голоса.
+    var muted = false
     /// 0 - музыка за стеной, 1 - рядом.
     func clear(_ k: Double) { open = max(0, min(1, k)) }
 
@@ -115,7 +117,7 @@ import Core
         guard running else { return }
         at += dt * base * (1 + nudge)
         for d in decks { d.mixer.outputVolume += (d.goal - d.mixer.outputVolume) * Float(1 - exp(-dt * 14)); if d.goal == 0, d.mixer.outputVolume < 0.004, d.player.isPlaying { d.player.stop() } }
-        sum.outputVolume += (under - sum.outputVolume) * Float(1 - exp(-dt * (under < 1 ? 9 : 3)))
+        let loud = muted ? 0 : under; sum.outputVolume += (loud - sum.outputVolume) * Float(1 - exp(-dt * (loud < 1 ? 9 : 3)))
         let want = 420 * pow(43, open), now = Double(tone.bands[0].frequency); tone.bands[0].frequency = Float(now * pow(want / now, 1 - exp(-dt * 6)))
     }
     /// Что слышно сейчас: низ и верх, 0...1.

@@ -53,6 +53,12 @@ import SwiftUI
         if let then { after = then }
         if speaking { queued = r } else { speak(r) }
     }
+    /// Реплика не из `lines.json`: вопрос и ответ пробы.
+    func say(_ r: Remark) { if speaking { queued = r } else { speak(r) } }
+    /// То же, но возвращается, когда договорила или её оборвали.
+    func tell(_ r: Remark) async { drop(); speak(r); let mine = turn; while speaking, turn == mine { try? await Task.sleep(for: .seconds(0.05)); if Task.isCancelled { return } } }
+    /// Замолкает и забывает, что собиралась сказать.
+    func drop() { after = nil; queued = nil; guard speaking else { return }; ending?.cancel(); speaker.stop(); finished(turn) }
     private func speak(_ r: Remark) {
         turn += 1; let mine = turn; fade?.cancel(); speaking = true; line = r.text; queued = nil
         aloud = !hushed; note("say \(r.id) \(aloud ? "voice" : "text")"); if aloud { duck(true) }

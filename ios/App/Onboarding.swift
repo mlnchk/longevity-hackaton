@@ -47,7 +47,7 @@ struct Tuning: Codable, Equatable {
 
 /// Ход онбординга: датчики, звук и ответы.
 @MainActor @Observable final class Onboarding: NSObject {
-    enum Step: Int { case pace = 1, taste, around, out }
+    enum Step: Int { case pace = 1, taste, talk, around, out }
     /// `ready` ждёт касания, чтобы сначала объяснить разрешение. `live` слушает тело. `done` показывает ответ.
     enum Stage { case ready, live, done }
     private(set) var step = Step.pace
@@ -64,6 +64,7 @@ struct Tuning: Codable, Equatable {
     @ObservationIgnored let motion = RingMotion()
     @ObservationIgnored let sound = OnboardingSound()
     let samantha = Samantha()
+    let trial: TalkTrial
     /// Прощальная реплика уже звучит, пробежка начнётся сразу за ней.
     private(set) var leaving = false
     @ObservationIgnored private unowned let game: RunModel
@@ -94,7 +95,7 @@ struct Tuning: Codable, Equatable {
     @ObservationIgnored private var diary = MotionDiary()
 
     init(game: RunModel) {
-        self.game = game; super.init()
+        self.game = game; trial = TalkTrial(samantha: samantha); super.init()
         samantha.duck = { [weak self] in self?.sound.hush($0) }
         samantha.saw = { [weak self] in guard let self else { return }; outside.saw(outdoors: $0) }
         samantha.note = { [weak self] in self?.diary.note($0) }
@@ -106,7 +107,7 @@ struct Tuning: Codable, Equatable {
     static var wanted: Bool {
         let d = UserDefaults.standard
         #if DEBUG
-        // Для проверки: simctl launch ... -onboarding YES -moves YES (движения без человека) -step 3 (сразу поворот) -hold YES (не листать самому), -squats 3, -start YES (в конце выйти на улицу, -stay 30 - через столько секунд), -room bed,cat (что видит Саманта).
+        // Для проверки: simctl launch ... -onboarding YES -moves YES (движения без человека) -step 4 (сразу поворот, 3 - проба голоса, -talk easy, hard или none - ответ без микрофона, live - с ним, нажимать не нужно, -next YES - и дальше само) -hold YES (не листать самому), -squats 3, -start YES (в конце выйти на улицу, -stay 30 - через столько секунд), -room bed,cat (что видит Саманта).
         if d.object(forKey: "onboarding") != nil { return d.bool(forKey: "onboarding") }
         if ["demo", "run", "last"].contains(where: { d.bool(forKey: $0) }) { return false }
         #endif
@@ -146,17 +147,24 @@ struct Tuning: Codable, Equatable {
         let c = CLLocationManager(); compass = c; c.delegate = self; if CLLocationManager.headingAvailable() { c.startUpdatingHeading() }
     }
     /// Экран погас или открыли другое приложение: музыка из кармана тут ни к чему.
-    func active(_ on: Bool) { if on { sound.resume(); heardAt = CACurrentMediaTime(); if watches, !leaving { samantha.look() } } else { samantha.rest(); sound.pause(); diary.save() } }
+    func active(_ on: Bool) { if on { if step != .talk { sound.resume() }; heardAt = CACurrentMediaTime(); if watches, !leaving { samantha.look() } } else { samantha.rest(); sound.pause(); diary.save(); if step == .talk, stage == .live, trial.phase != .permission { trial.stop(); stage = .ready } } }
     /// Саманта смотрит по сторонам с поворота и до самой двери.
     private var watches: Bool { step == .out || step == .around && stage != .ready }
 
     // MARK: шаги сценария
 
     private func enter(_ s: Step) {
+        if step == .talk { trial.stop(); samantha.drop(); sound.muted = false; sound.resume() }
         later?.cancel(); step = s; stuck = false; stage = .live; heardAt = CACurrentMediaTime(); motion.squash.goal = 0; motion.lit.goal = 1; sound.settle(); sound.clear(1); script = []; motion.dim = s == .taste ? 0.5 : 0.1
         switch s {
         case .pace: steps = StepCounter(); cadence = 0; stage = .ready
         case .taste: squats = SquatCounter(); samantha.say("squat")
+        // Музыка мешала бы микрофону, а системный вопрос без объяснения пугает: ждём касания.
+        case .talk:
+            stage = .ready; sound.muted = true
+            #if DEBUG
+            if UserDefaults.standard.string(forKey: "talk") != nil { later = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { talk() } } }
+            #endif
         case .around:
             let place = game.status == .locating && CLLocationManager().authorizationStatus == .notDetermined, eyes = SamanthaEyes.exists && AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined
             if place || eyes { stage = .ready } else { look() }
@@ -179,6 +187,7 @@ struct Tuning: Codable, Equatable {
                 }
             }
         case (.taste, .live): if let taste { take(taste) }
+        case (.talk, .ready): talk()
         case (.around, .ready):
             // Сначала камера, потом место: два вопроса разом сбивают с толку.
             Task {
@@ -187,12 +196,23 @@ struct Tuning: Codable, Equatable {
                 stage = .live; heardAt = CACurrentMediaTime(); look(); rehearse()
             }
         case (.pace, .done): enter(.taste)
-        case (.taste, .done): enter(.around)
+        case (.taste, .done): enter(.talk)
+        case (.talk, .done): enter(.around)
         case (.around, .done): enter(.out)
         default: break
         }
     }
-    func skip() { diary.note("skip"); switch step { case .pace: sound.start(); listen(); enter(.taste); case .taste: enter(.around); case .around, .out: enter(.out) } }
+    /// Проба голоса, первая или ещё раз.
+    func talk() {
+        guard step == .talk, stage != .live else { return }
+        stage = .live; motion.lit.goal = 0; sound.pause()
+        trial.start { [weak self] in guard let self else { return }; stage = .done; motion.lit.goal = 1; diary.note("talk \(trial.phase)"); UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            #if DEBUG
+            if Self.flag("next") { later = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { self.go() } } }
+            #endif
+        }
+    }
+    func skip() { diary.note("skip"); switch step { case .pace: sound.start(); listen(); enter(.taste); case .taste: enter(.talk); case .talk: enter(.around); case .around, .out: enter(.out) } }
     private func finishStep(after s: Double) {
         stage = .done; samantha.say(step == .pace ? "paced" : step == .taste ? "squatted" : "turned"); stuck = false; motion.lit.goal = 1; motion.squash.goal = 0; motion.tear(); UINotificationFeedbackGenerator().notificationOccurred(.success)
         diary.note("done \(step) cadence \(tuning.cadence ?? 0) genre \(taste?.clip ?? "-") compass \(compassError ?? -1)"); diary.save()
@@ -218,7 +238,7 @@ struct Tuning: Codable, Equatable {
     /// Закрывает онбординг. `running` - сразу на пробежку.
     func close(running: Bool) {
         guard !closed else { return }
-        samantha.leave(); compass?.stopUpdatingLocation(); later?.cancel(); timer?.invalidate(); timer = nil; sensors?.stopDeviceMotionUpdates(); sensors = nil; pedometer?.stopUpdates(); pedometer = nil; compass?.stopUpdatingHeading(); compass = nil
+        trial.stop(); samantha.leave(); compass?.stopUpdatingLocation(); later?.cancel(); timer?.invalidate(); timer = nil; sensors?.stopDeviceMotionUpdates(); sensors = nil; pedometer?.stopUpdates(); pedometer = nil; compass?.stopUpdatingHeading(); compass = nil
         sound.stop(); diary.save(); UIApplication.shared.isIdleTimerDisabled = false
         if Genre.favorite != nil { Genre.favorite = Genre.favorite }
         var all = Tuning.saved; all.cadence = tuning.cadence ?? all.cadence; all.compass = tuning.compass ?? all.compass
@@ -240,7 +260,7 @@ struct Tuning: Codable, Equatable {
             if squats.feed(s) { next() }
             if squats.moving { heard(); chosenAt = CACurrentMediaTime() }
             motion.squash.goal = min(1, squats.depth / 0.38)
-        case .around, .out: break
+        case .talk, .around, .out: break
         }
     }
     private func heard() { heardAt = CACurrentMediaTime(); if stuck { stuck = false } }
@@ -269,7 +289,7 @@ struct Tuning: Codable, Equatable {
     /// Касание кольца вместо движения.
     func tapRing() {
         guard stage == .live else { if stage == .ready { go() }; return }
-        switch step { case .pace: steps.tap(at: sampleAt ?? CACurrentMediaTime()); footfall(); case .taste: next(); case .around, .out: break }
+        switch step { case .pace: steps.tap(at: sampleAt ?? CACurrentMediaTime()); footfall(); case .taste: next(); case .talk, .around, .out: break }
     }
     /// Кольцо крутят пальцем: мир едет за ним.
     func dragRing(by a: Double) { guard step == .around, stage == .live else { return }; heard(); turn.turn(by: a) }
@@ -305,6 +325,7 @@ struct Tuning: Codable, Equatable {
         switch step {
         case .pace: script = Rehearsal([.still(1), .steps(20, cadence: 116)], from: now).samples[...]
         case .taste: script = Rehearsal([.still(1.5)] + [Rehearsal.Move](repeating: .squat(1.8), count: n) + [.still(5)], from: now).samples[...]
+        case .talk: break
         case .around, .out: script = Rehearsal([.still(1), .turn(9, turns: step == .out ? 0 : 1), .still(60)], from: now).samples[...]
         }
     }
@@ -322,6 +343,7 @@ struct Tuning: Codable, Equatable {
             guard let taste else { break }
             motion.lit.goal = min(1, max(0, now - chosenAt - 0.2) / 2)
             if now - chosenAt > 2.25, !UIAccessibility.isVoiceOverRunning, !Self.holding { take(taste) }
+        case .talk: motion.lit.goal = trial.passed; return
         case .around:
             sound.clear(0.12 + 0.88 * turn.progress)
             if Int(turn.progress * 8) > clicks { clicks = Int(turn.progress * 8); UISelectionFeedbackGenerator().selectionChanged() }

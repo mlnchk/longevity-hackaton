@@ -60,7 +60,7 @@ struct OnboardingView: View {
 
     private var top: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 6) { ForEach(1..<5) { i in Capsule().fill(i <= o.step.rawValue ? AnyShapeStyle(sun) : AnyShapeStyle(.white.opacity(0.22))).frame(height: 5) } }.accessibilityElement().accessibilityLabel(Say.step(o.step.rawValue))
+            HStack(spacing: 6) { ForEach(1..<6) { i in Capsule().fill(i <= o.step.rawValue ? AnyShapeStyle(sun) : AnyShapeStyle(.white.opacity(0.22))).frame(height: 5) } }.accessibilityElement().accessibilityLabel(Say.step(o.step.rawValue))
             if o.step != .out { Button { finish(running: false) } label: { Text(Say.skipAll).font(.body.weight(.semibold)).foregroundStyle(pale).lineLimit(1).minimumScaleFactor(0.6).padding(.leading, 14).frame(minHeight: 48).contentShape(.rect) }.buttonStyle(Press()) }
         }.frame(minHeight: 48).dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
@@ -74,9 +74,9 @@ struct OnboardingView: View {
             .simultaneousGesture(SpatialTapGesture().onEnded { _ in o.tapRing() })
             .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(ringLabel).accessibilityValue(o.step == .pace && o.cadence > 0 ? "\(o.cadence) \(Say.paceUnit)" : o.taste?.title ?? "")
             .accessibilityAction { o.step == .around ? o.dragRing(by: .pi / 2) : o.tapRing() }
-            .accessibilityHidden(o.step == .out)
+            .accessibilityHidden(o.step == .out || o.step == .talk)
     }
-    private var ringLabel: String { switch o.step { case .pace: "Ring. Tap instead of a step"; case .taste: "Ring. Tap instead of a squat"; case .around: "Ring. Tap to turn"; case .out: "" } }
+    private var ringLabel: String { switch o.step { case .pace: "Ring. Tap instead of a step"; case .taste: "Ring. Tap instead of a squat"; case .talk: "Ring"; case .around: "Ring. Tap to turn"; case .out: "" } }
     /// В кольце то, что делать, а как только пошло - что вышло.
     @ViewBuilder private var center: some View {
         Group {
@@ -85,12 +85,33 @@ struct OnboardingView: View {
                     Text("\(o.cadence)").font(.system(size: 64, weight: .heavy).width(.expanded)).monospacedDigit().contentTransition(.numericText(value: Double(o.cadence))).animation(calm ? nil : .snappy(duration: 0.25), value: o.cadence)
                     Text(Say.paceUnit).font(.system(size: 17, weight: .semibold)).foregroundStyle(pale)
                 }.lineLimit(1).minimumScaleFactor(0.5)
-            } else if o.stage != .done, let icon {
+            } else if o.step == .talk, o.trial.phase == .listening {
+                VoiceBars(levels: o.trial.levels)
+            } else if o.stage != .done || o.step == .talk, let icon {
                 Image(systemName: icon).font(.system(size: 58, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
             }
         }.frame(maxWidth: 150).transition(.opacity)
     }
-    private var icon: String? { switch o.step { case .pace: "figure.walk"; case .taste: o.taste == nil ? "arrow.up.and.down" : nil; case .around: o.stage == .ready ? "arrow.trianglehead.counterclockwise.rotate.90" : nil; case .out: nil } }
+    private var icon: String? { switch o.step { case .pace: "figure.walk"; case .taste: o.taste == nil ? "arrow.up.and.down" : nil; case .talk: talkIcon; case .around: o.stage == .ready ? "arrow.trianglehead.counterclockwise.rotate.90" : nil; case .out: nil } }
+
+    private var talkIcon: String {
+        switch o.trial.phase { case .heard(.easy): "checkmark"; case .heard(.hard): "tortoise.fill"; case .heard: "questionmark"; case .denied, .closed: "mic.slash.fill"; case .asking: "waveform"; default: "mic.fill" }
+    }
+    private var talkLine: Say.Line {
+        switch o.trial.phase {
+        case .idle, .permission: Say.talk
+        case .room: Say.talkRoom
+        case .asking: Say.talkAsking
+        case .listening: Say.talkListening(o.trial.question)
+        case .heard(.easy): Say.talkEasy
+        case .heard(.hard): Say.talkHard
+        case .heard: Say.talkNone
+        case .denied: Say.talkDenied
+        case .closed: Say.talkClosed
+        }
+    }
+    /// Повторять есть что: отказ система второй раз не спросит.
+    private var again: Bool { o.step == .talk && o.stage == .done && o.trial.phase != .denied }
 
     private func drag(_ v: DragGesture.Value) {
         // Угол вокруг центра кольца: палец ведёт мир за собой.
@@ -106,6 +127,7 @@ struct OnboardingView: View {
         case (.pace, .done): Say.paced(o.cadence)
         case (.taste, .done): o.taste.map(Say.tasted) ?? Say.taste
         case (.taste, _): o.taste.map(Say.tasting) ?? Say.taste
+        case (.talk, _): talkLine
         case (.around, .ready): Say.around
         case (.around, .live): o.roads ? Say.turning : game.status == .denied ? Say.turningDenied : Say.turningBlind
         case (.around, .done): o.roads ? Say.turned : game.status == .denied ? Say.turnedDenied : Say.turnedBlind
@@ -113,9 +135,9 @@ struct OnboardingView: View {
         }
     }
     private var note: String? {
-        if o.stage == .ready { return o.step == .pace ? Say.paceWhy : Say.aroundWhy }
+        if o.stage == .ready { return switch o.step { case .pace: Say.paceWhy; case .talk: Ear.permission == .unknown ? Say.talkAsk : Say.talkWhy; default: Say.aroundWhy } }
         guard o.stuck else { return nil }
-        return switch o.step { case .pace: Say.paceStuck; case .taste: Say.tasteStuck; case .around: Say.turnStuck; case .out: nil }
+        return switch o.step { case .pace: Say.paceStuck; case .taste: Say.tasteStuck; case .around: Say.turnStuck; case .talk, .out: nil }
     }
     private func words(_ big: Bool) -> some View {
         VStack(spacing: 8) {
@@ -125,7 +147,7 @@ struct OnboardingView: View {
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity).id(textID).transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: calm ? 0 : 10)), removal: .opacity.animation(.easeOut(duration: 0.1))))
     }
     /// Живые метры и сторона меняются на месте, остальное сменяется целиком.
-    private var textID: String { "\(o.step)\(o.stage)\(o.taste?.clip ?? "")" }
+    private var textID: String { "\(o.step)\(o.step == .talk ? "\(talkLine)" : "\(o.stage)")\(o.taste?.clip ?? "")" }
     private var titleColor: Color { o.step == .taste ? o.taste?.color ?? .white : .white }
 
     @ViewBuilder private var chips: some View {
@@ -143,14 +165,16 @@ struct OnboardingView: View {
         VStack(spacing: 2) {
             if let go { Button { o.step == .out ? o.goOut() : o.go() } label: { Text(go).font(.title3.weight(.bold)).foregroundStyle(.black).multilineTextAlignment(.center).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 58).background(sun, in: .rect(cornerRadius: 24)) }.buttonStyle(Press()).transition(.opacity) }
             else { Color.clear.frame(height: 58) }
-            Button { o.step == .out ? finish(running: false) : o.skip() } label: { Text(o.step == .out ? Say.outMap : Say.skip).font(.body.weight(.semibold)).foregroundStyle(pale).frame(maxWidth: .infinity, minHeight: 48).contentShape(.rect) }.buttonStyle(Press())
-                .opacity(o.stage == .done ? 0 : 1).disabled(o.stage == .done)
+            Button { again ? o.talk() : o.step == .out ? finish(running: false) : o.skip() } label: { Text(again ? Say.talkAgain : o.step == .out ? Say.outMap : Say.skip).font(.body.weight(.semibold)).foregroundStyle(pale).frame(maxWidth: .infinity, minHeight: 48).contentShape(.rect) }.buttonStyle(Press())
+                .opacity(o.stage == .done && !again ? 0 : 1).disabled(o.stage == .done && !again)
         }.dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
     private var go: String? {
         switch (o.step, o.stage) {
         case (.pace, .ready): Say.paceGo
         case (.around, .ready): Say.aroundGo
+        case (.talk, .ready): Say.talkGo
+        case (.talk, .done): Say.go
         case (.taste, .live): o.taste == nil ? nil : Say.tasteGo
         case (.out, _): o.leaving ? Say.outNow : Say.outGo
         case (_, .done): Say.next

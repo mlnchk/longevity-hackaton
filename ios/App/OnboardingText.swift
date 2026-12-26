@@ -36,7 +36,22 @@ enum Say {
         return Line(title: t.title, body: body + " You can change it before any run.")
     }
 
-    // 3. Поворот
+    // 3. Проба голоса
+    static let talk = Line(title: "Can you run and talk?", body: "On a run, Samantha sometimes asks you a question. Full sentences? Easy pace. Only a few words? Too fast.")
+    static let talkAsk = "Your phone will ask for the microphone to hear your answer. The sound is never saved or sent."
+    static let talkWhy = "The microphone is on only around the question. The sound is never saved or sent."
+    static let talkGo = "Try it now"
+    static let talkRoom = Line(title: "One second", body: "Checking how noisy it is around you.")
+    static let talkAsking = Line(title: "She's asking", body: "Get ready to answer out loud.")
+    static func talkListening(_ question: String) -> Line { Line(title: "Your turn, talk", body: question) }
+    static let talkEasy = Line(title: "Easy, you can chat", body: "You spoke in full sentences. On a run, that means the pace is comfortable.")
+    static let talkHard = Line(title: "Just a few words", body: "You kept stopping for air. On a run, that's your cue to slow down.")
+    static let talkNone = Line(title: "Didn't catch that", body: "Too quiet, too noisy, or too short. Try a full sentence, a bit louder.")
+    static let talkDenied = Line(title: "No microphone, no problem", body: "Samantha won't ask you questions, everything else works. You can turn the microphone on in Settings.")
+    static let talkClosed = Line(title: "The microphone didn't open", body: "A call or another app may be using it. You can go on without it.")
+    static let talkAgain = "Try again"
+
+    // 4. Поворот
     static let around = Line(title: "What's around you?", body: "Hold the phone up and slowly turn all the way around.")
     static let aroundWhy = "Your phone will ask for the camera and your location. Samantha looks at the room, the game finds roads nearby. Pictures stay on your phone and aren't saved."
     static let aroundGo = "Look around"
@@ -48,7 +63,7 @@ enum Say {
     static let turnedBlind = Line(title: "Compass is set", body: "Roads will show up once GPS finds you.")
     static let turnedDenied = Line(title: "Compass is set", body: "An arch will show up ahead of you, even without a map.")
 
-    // 4. На улицу
+    // 5. На улицу
     static func out(_ distance: Int, _ side: String, knowsPace: Bool) -> Line {
         // Неразрывные пробелы: метры не отрываются от числа.
         Line(title: "First arch: \(distance)\u{A0}m, \(side.replacing(" ", with: "\u{A0}"))", body: knowsPace ? "Shoes on. Your steps build the song, the arch is where it drops." : "Shoes on. The music will find your step on the way, and the arch is where it drops.")
@@ -60,11 +75,11 @@ enum Say {
     static let outNow = "Let's run"
     static let outMap = "Show me the map first"
 
-    static let next = "Next"
+    static let next = "Next", go = "Continue"
     static let skip = "Skip"
     static let skipAll = "Skip all"
     static let again = "Do the intro again"
-    static func step(_ n: Int) -> String { "Step \(n) of 4" }
+    static func step(_ n: Int) -> String { "Step \(n) of 5" }
 
     static func side(_ bearing: Double) -> String {
         let d = bearing * 180 / .pi
