@@ -37,7 +37,9 @@ struct RingPaint {
 /// Ворота-кольцо. Стоит началом координат на дороге, проход вдоль Z.
 @MainActor final class Ring: Entity {
     private let form: RingForm, half: Float, height: Float, model = ModelEntity(), sign: Entity
-    private var fine: Skin?, coarse: Skin?, near = false, skip = true, seed: Float = 0, side: Float = 1
+    private var fine: Skin?, coarse: Skin?, near = false, skip = true, seed: Float = 0
+    /// Как бегун движется вдоль оси кольца, метров за кадр, и откуда полетят лепестки.
+    private var pace: Float = 0, last: Float?, from: Float?
 
     /// `nil`, если жанр ещё без кольца или видеочип не принял шейдер: тогда остаются прежние ворота.
     static func gate(_ g: Gate) -> Ring? {
@@ -66,7 +68,12 @@ struct RingPaint {
         let calm = UIAccessibility.isReduceMotionEnabled, eye = convert(position: camera, from: nil), d = simd_length(eye), want = d < (near ? 34 : 30)
         if want != near { near = want; show(near ? fine : coarse) }
         // Раскрываясь, кольцо улетает вперёд, иначе бегун, стоящий прямо в нём, ничего не увидит.
-        if burst == 0 { if abs(eye.z) > 1 { side = eye.z > 0 ? 1 : -1 } } else if !calm { model.position.z = -side * 12 * burst * (2 - burst) }
+        // GPS засчитывает проход и с опозданием: если кольцо уже за спиной, лепестки стартуют от бегуна.
+        if burst == 0 { if let last { pace += (eye.z - last - pace) * 0.1 }; last = eye.z }
+        else if !calm {
+            let ahead: Float = pace > 0 ? 1 : -1, start = from ?? (eye.z * ahead > 0 ? eye.z : 0); from = start
+            model.position.z = start + ahead * 12 * burst * (2 - burst)
+        }
         // Вдали хватает половины кадров: движение там меньше точки экрана.
         skip.toggle(); if !near, burst == 0, skip { return }
         var u = RingFrame(half: half, height: height, time: Float(time.truncatingRemainder(dividingBy: 3600)), seed: seed, burst: calm ? 0 : burst, calm: calm ? 1 : 0, bold: min(1, max(0, (d - 12) / 40)), delay: sound.delay, eye: (eye.x, eye.y, eye.z - model.position.z))
