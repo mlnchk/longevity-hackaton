@@ -43,6 +43,7 @@ while Double(frame) < scene.seconds * player.rate {
     player.render(left: buffer.floatChannelData![0], right: buffer.floatChannelData![1], frames: block); buffer.frameLength = AVAudioFrameCount(block)
     try file.write(from: buffer); frame += block
 }
+file.close()
 let tracks = try StemLibrary(json: Data(contentsOf: URL(fileURLWithPath: args[1]).appending(path: "tracks.json"))).tracks
 let beats = player.history.map { b -> [String: Any] in
     ["at": Double(b.frame) / player.rate, "track": tracks[b.beat.track].id, "part": tracks[b.beat.track].parts[b.beat.part].name, "beat": b.beat.beat, "join": "\(b.beat.join)", "levels": b.beat.levels, "bpm": b.beat.bpm, "bright": b.beat.tone.bright, "drive": b.beat.tone.drive, "rise": b.beat.tone.rise]
