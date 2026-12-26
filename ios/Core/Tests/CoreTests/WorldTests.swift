@@ -57,11 +57,19 @@ func park() throws -> PathNetwork {
     #expect(errs[errs.count / 2] < (noise > 5 ? 4 : 2.5))
 }
 
-/// Во дворе GPS даёт 35-45 м, а иногда ARKit теряет мир. Ворота в камере обязаны быть всё равно.
+/// Во дворе GPS даёт 35-45 м, а иногда ARKit теряет мир. Ворота в камере обязаны появиться всё равно, хоть и позже.
 @Test func cameraShowsTheWorldEvenWithPoorGPSAndAfterLosingTracking() throws {
-    let n = try park(); var al = Aligner()
-    al.moved(to: .zero, dt: 1 / 30); al.fix(P2(45, -60), accuracy: 40, course: nil, network: n)
-    #expect(al.ready, "грубый GPS")
-    al.moved(to: P2(50, 0), dt: 1 / 30) // ARKit начал мир заново
-    #expect(al.ready, "после потери трекинга")
+    let n = try park(); var bot = try #require(PathBot(network: n, near: P2(45, -60))), al = Aligner(), start = bot.position, jump = P2.zero
+    func walk(_ metres: Double) -> Double? {
+        for i in 0..<Int(metres / 0.045) {
+            bot.advance(0.045); al.moved(to: bot.position - start + jump, dt: 1 / 30)
+            if i % 30 == 0 { al.fix(bot.position + P2(20, -12), accuracy: 40, course: nil, network: n) }
+            if al.ready { return Double(i) * 0.045 }
+        }
+        return nil
+    }
+    let first = try #require(walk(40), "грубый GPS"); print("грубый GPS: ворота через \(Int(first)) м")
+    jump = P2(50, 0); start = bot.position // ARKit начал мир заново
+    al.moved(to: jump, dt: 1 / 30); #expect(!al.ready, "старые места уже неверны")
+    #expect(walk(40) != nil, "после потери трекинга")
 }
