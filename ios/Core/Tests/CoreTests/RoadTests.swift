@@ -53,16 +53,6 @@ func place(_ name: String) throws -> (PathNetwork, P2) { switch name { case "с�
     #expect(Set(run.lanes.map(\.genre)).count == 3); #expect(run.genre == home)
     #expect(run.near(start, radius: 60).contains { $0.genre == home }, "улица старта играет выбранный жанр")
 }
-@Test func pickingAGenreRepaintsTheRoadUnderfootAndKeepsNeighboursApart() throws {
-    let n = try block(); var run = Run(network: n, seed: 1, start: .zero, home: .funk)
-    _ = run.move(to: .zero, dt: 0.5); let forks = run.forks.map { Set($0.exits.map(\.genre)).count }, spots = Set(run.gates.values.map { [$0.position.x, $0.position.y] })
-    for g in Genre.allCases + [.funk] {
-        run.choose(g); #expect(run.genre == g)
-        #expect(run.near(.zero, radius: 60).contains { $0.genre == g }); #expect(Set(run.lanes.map(\.genre)).count == 3)
-        #expect(run.forks.map { Set($0.exits.map(\.genre)).count } == forks, "разные улицы остались разными")
-        #expect(Set(run.gates.values.map { [$0.position.x, $0.position.y] }) == spots, "арки не сдвинулись"); #expect(run.gates.allSatisfy { $0.key == $0.value.id })
-    }
-}
 /// Тот же квартал, но загружены только дороги ближе `radius` метров от центра.
 func clip(_ radius: Double) throws -> Data {
     let u = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "chiangmai-old-city.json"), pr = Projection(origin: oldCity)

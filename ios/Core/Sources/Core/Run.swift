@@ -11,6 +11,8 @@ public struct Gate: Identifiable, Sendable {
     public let width: Double
     /// Жанр дороги, на которой стоит арка.
     public let genre: Genre
+    /// Дорога под аркой, в свободном режиме её нет.
+    let way: Int?
 }
 
 /// Редкая арка стоит в одном месте и исчезает по таймеру.
@@ -22,6 +24,8 @@ public struct Rare: Identifiable, Sendable {
     /// Новичок успеет добежать. Недосягаемые на карте не показываем.
     public internal(set) var inReach = true
     public var id: Int { gate.id }
+    /// Не меняется, когда улицу перекрасили.
+    public var number: Int { gate.id / 8 }
     public var position: P2 { gate.position }
 }
 
@@ -67,16 +71,16 @@ public struct Run: Sendable {
     private(set) var network: PathNetwork
     private var fromStart: Reach, paint: Paint
     private let seed: UInt64
-    private var cells: [SIMD2<Int>: Set<Int>] = [:], loose: [Int: Double] = [:], looseCount = 0
+    private var cells: [SIMD2<Int>: Set<Int>] = [:], loose: [Int: Double] = [:], looseCount = 0, looseFrom = 0.0
     /// Дороги, на которых арки уже стоят, и место, вокруг которого их ставили.
     private var laid: Set<Int> = [], center: P2
     private var gone: [(gate: Gate, at: Double)] = [], random: SeededRandom, spawned = 0, checked = -10.0
     private var last: P2?
 
-    /// Улица старта получает жанр `home`.
-    public init(network: PathNetwork, seed: UInt64, start: P2, home: Genre, spacing: Double = Run.usualSpacing) {
-        self.network = network; self.seed = seed; self.start = start; self.spacing = spacing; center = start; genre = home
-        random = SeededRandom(seed ^ 0xA11CE); paint = Paint(home, seed: seed); fromStart = network.reach(from: start)
+    /// На карте только жанры набора, улица старта получает первый из них.
+    public init(network: PathNetwork, seed: UInt64, start: P2, genres: GenreSet, spacing: Double = Run.usualSpacing) {
+        self.network = network; self.seed = seed; self.start = start; self.spacing = spacing; center = start; genre = genres.first
+        random = SeededRandom(seed ^ 0xA11CE); paint = Paint(genres); fromStart = network.reach(from: start)
         color(); grow(around: start)
     }
 
@@ -95,23 +99,28 @@ public struct Run: Sendable {
         let m = min(Self.spacings.upperBound, max(Self.spacings.lowerBound, metres)); guard m != spacing else { return }
         spacing = m; gone = []; clear(); grow(around: last ?? start)
     }
-    /// Дорога под ногами получает выбранный жанр. Краски меняются местами, поэтому соседние улицы по-прежнему разные.
-    public mutating func choose(_ new: Genre) {
-        let old = nearestWay(last ?? start).map { paint.genre($0.id) } ?? looseGenre; genre = new; guard new != old else { return }
-        let swap = { (g: Genre) in g == old ? new : g == new ? old : g }
-        paint.palette = paint.palette.map(swap)
-        func dyed(_ g: Gate) -> Gate { Gate(id: g.isRare || g.id < 0 ? g.id : g.id / 8 * 8 + swap(g.genre).rawValue, isRare: g.isRare, position: g.position, direction: g.direction, width: g.width, genre: swap(g.genre)) }
-        let all = gates.values.map(dyed); gates = [:]; cells = [:]; for g in all { put(g) }
+    /// Набор жанров сменился: лишние улицы и арки перекрашены, остальные прежние. `under` - жанр дороги под ногами, он и звучит.
+    public mutating func pick(_ set: GenreSet, under: Genre? = nil) {
+        paint.pick(set, under: under, here: nearestWay(last ?? start)?.id, network); looseFrom = distance; if let under { genre = under }
+        lanes = network.playable.map { Lane(points: $0.points, genre: paint.genre($0.id)) }
+        for i in forks.indices { for k in forks[i].exits.indices { forks[i].exits[k].genre = paint.genre(forks[i].exits[k].way) } }
+        // Арка стоит где стояла, а жанр берёт у своей дороги. Без дороги меняется, если её жанр убрали или бегун выбрал новый.
+        func dyed(_ g: Gate) -> Gate {
+            let new = g.way.map { paint.genre($0) } ?? under ?? (set.contains(g.genre) ? g.genre : looseGenre)
+            return Gate(id: g.id - g.id % 8 + (g.id < 0 ? -1 : 1) * new.rawValue, isRare: g.isRare, position: g.position, direction: g.direction, width: g.width, genre: new, way: g.way)
+        }
+        let all = gates.values.map { (dyed($0), loose[$0.id]) }; gates = [:]; cells = [:]; loose = [:]
+        for (g, born) in all { put(g); if let born { loose[g.id] = born } }
         gone = gone.map { (dyed($0.gate), $0.at) }; for i in rares.indices { rares[i].gate = dyed(rares[i].gate) }
-        for i in forks.indices { for k in forks[i].exits.indices { forks[i].exits[k].genre = swap(forks[i].exits[k].genre) } }
-        lanes = lanes.map { Lane(points: $0.points, genre: swap($0.genre)) }
     }
+    /// Жанр дороги под ногами.
+    public var underfoot: Genre { nearestWay(last ?? start).map { paint.genre($0.id) } ?? looseGenre }
 
     // MARK: раскладка
 
     private mutating func clear() { gates = [:]; cells = [:]; loose = [:]; laid = [] }
     private mutating func color() {
-        paint.lay(network, start: nearestWay(last ?? start)?.id); lanes = network.playable.map { Lane(points: $0.points, genre: paint.genre($0.id)) }; forks = findForks()
+        paint.lay(network, here: nearestWay(last ?? start)?.id); lanes = network.playable.map { Lane(points: $0.points, genre: paint.genre($0.id)) }; forks = findForks()
     }
     /// Арки встают на дороги вокруг бегуна, по мере бега - на следующие. Частых нужно меньше: дальше двухсот метров их не видно.
     private mutating func grow(around c: P2) {
@@ -132,7 +141,7 @@ public struct Run: Sendable {
             for shift in [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45] {
                 let s = middle + shift * slot; guard s >= edge, s <= w.length - edge else { continue }
                 let (p, direction, way) = w.at(s); guard calm(p, way), free(p, direction) else { continue }
-                let g = paint.genre(way); put(Gate(id: Self.number(p) + g.rawValue, isRare: false, position: p, direction: direction, width: width(way), genre: g)); break
+                let g = paint.genre(way); put(Gate(id: Self.number(p) + g.rawValue, isRare: false, position: p, direction: direction, width: width(way), genre: g, way: way)); break
             }
         }
     }
@@ -188,7 +197,7 @@ public struct Run: Sendable {
     }
     private func nearestWay(_ p: P2) -> Way? { network.nearest(p, in: network.playable, within: 60).flatMap { s in network.playable.first { $0.id == s.way } } }
     /// Вдали от дорог жанр меняется сам, чтобы трек не застрял в одном.
-    private var looseGenre: Genre { paint.palette[Int(distance / 250) % paint.palette.count] }
+    private var looseGenre: Genre { paint.genres[Int((distance - looseFrom) / 250) % paint.genres.count] }
 
     // MARK: бег
 
@@ -250,7 +259,7 @@ public struct Run: Sendable {
             q = road.point + side * 14
         }
         guard near(q, radius: min(10, spacing * 0.5)).isEmpty else { return }
-        looseCount += 1; put(Gate(id: -looseCount, isRare: false, position: q, direction: atan2(dir.y, dir.x), width: 10, genre: looseGenre)); loose[-looseCount] = elapsed
+        looseCount += 1; let g = looseGenre, id = -(looseCount * 8 + g.rawValue); put(Gate(id: id, isRare: false, position: q, direction: atan2(dir.y, dir.x), width: 10, genre: g, way: nil)); loose[id] = elapsed
     }
 
     // MARK: редкие арки
@@ -273,7 +282,7 @@ public struct Run: Sendable {
         guard due else { return }
         let back = elapsed >= Self.turnBack
         var found: [(p: P2, d: Double, home: Double, way: Int)] = network.spots.compactMap { s in
-            guard paint.slot[s.way] != nil, let d = field.distance(to: s), d >= (back ? 150 : 250), d <= Self.rareReach - 60, !rares.contains(where: { simd_distance($0.position, s.p) < 150 }), !forks.contains(where: { simd_distance_squared($0.position, s.p) < 144 }) else { return nil }
+            guard paint.of[s.way] != nil, let d = field.distance(to: s), d >= (back ? 150 : 250), d <= Self.rareReach - 60, !rares.contains(where: { simd_distance($0.position, s.p) < 150 }), !forks.contains(where: { simd_distance_squared($0.position, s.p) < 144 }) else { return nil }
             return (s.p, d, fromStart.distance(to: s) ?? .infinity, s.way)
         }
         // Некуда поставить: попробуем снова, когда бегун сдвинется.
@@ -282,7 +291,7 @@ public struct Run: Sendable {
         let f = found[Int(random.unit() * Double(found.count))]
         // Обычные арки вплотную к редкой мешали бы её разглядеть.
         for g in near(f.p, radius: min(18, spacing * 0.4)) where !g.isRare { take(g.id) }
-        let gate = Gate(id: Int.max / 2 + spawned, isRare: true, position: f.p, direction: network.nearest(f.p, in: network.playable.filter { $0.id == f.way }, within: 5)?.direction ?? 0, width: width(f.way), genre: paint.genre(f.way))
+        let genre = paint.genre(f.way), gate = Gate(id: (1 << 61) + spawned * 8 + genre.rawValue, isRare: true, position: f.p, direction: network.nearest(f.p, in: network.playable.filter { $0.id == f.way }, within: 5)?.direction ?? 0, width: width(f.way), genre: genre, way: f.way)
         rares.append(Rare(gate: gate, born: elapsed, expires: elapsed + 480 + random.unit() * 240, distance: f.d)); spawned += 1
     }
 }

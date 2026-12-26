@@ -58,38 +58,68 @@ struct Streets: Sendable {
     }
 }
 
-/// Краски дорог. Их три: улица старта и ещё две, соседние улицы стараются отличаться.
-/// Какой жанр у краски, решает `palette`, поэтому смена жанра не перемешивает карту.
+/// Жанры дорог, только из набора бегуна. Соседние улицы стараются отличаться.
 struct Paint: Sendable {
-    var palette: [Genre]
-    private(set) var slot: [Int: Int] = [:]
+    private(set) var genres: [Genre]
+    /// Дорога -> её жанр.
+    private(set) var of: [Int: Genre] = [:]
 
-    /// Рядом с выбранным жанром - два других. Funk и industrial rock почти одного цвета, вместе их не берём.
-    init(_ home: Genre, seed: UInt64) {
-        let clash: Set<Genre> = [.funk, .industrialRock]
-        let rest = Genre.allCases.filter { $0 != home }, pairs = rest.indices.flatMap { i in rest[(i + 1)...].map { [rest[i], $0] } }.filter { !clash.isSubset(of: Set($0 + [home])) }
-        var r = SeededRandom(seed ^ 0x9A1); palette = [home] + pairs[min(pairs.count - 1, Int(r.unit() * Double(pairs.count)))]
+    init(_ g: GenreSet) { genres = g.list }
+    func genre(_ way: Int) -> Genre { of[way] ?? genres[0] }
+
+    /// Красит новый участок. Уже покрашенные улицы цвет не меняют, самая первая получает первый жанр набора.
+    mutating func lay(_ net: PathNetwork, here: Int?) {
+        var c = Coat(net, of); if c.done.isEmpty, let r = here.flatMap({ net.streets.of[$0] }) { c.done[r] = genres[0] }
+        c.fill(genres); of = c.ways(net)
     }
-    func genre(_ way: Int) -> Genre { palette[slot[way] ?? 0] }
-
-    /// Красит новый участок. Уже покрашенные улицы цвет не меняют.
-    mutating func lay(_ net: PathNetwork, start: Int?) {
-        let s = net.streets; var done: [Int: Int] = [:], used = [0.0, 0, 0]
-        for w in net.playable { if let k = slot[w.id] { done[s.of[w.id]!] = k } }
-        if done.isEmpty, let start, let home = s.of[start] { done[home] = 0 }
-        let fixed = Set(done.keys); for (r, k) in done { used[k] += s.length[r] ?? 0 }
-        func clash(_ r: Int) -> [Int] { var c = [0, 0, 0]; for (n, x) in s.near[r] ?? [:] { if let k = done[n] { c[k] += x } }; return c }
-        func best(_ r: Int) -> Int { let c = clash(r); return (0..<3).min { (Double(c[$0]), used[$0], $0) < (Double(c[$1]), used[$1], $1) }! }
-        // От старта вширь, у оставшихся островков свой порядок.
-        var queue = fixed.sorted(), seen = fixed, left = s.length.keys.sorted()[...]
-        while true {
-            if queue.isEmpty { while let r = left.first, seen.contains(r) { left.removeFirst() }; guard let r = left.popFirst() else { break }; seen.insert(r); queue = [r] }
-            let r = queue.removeFirst(); if done[r] == nil { let k = best(r); done[r] = k; used[k] += s.length[r] ?? 0 }
-            for n in (s.near[r] ?? [:]).keys.sorted() where seen.insert(n).inserted { queue.append(n) }
+    /// Набор сменился. Улицы, чей жанр остался, цвет не меняют, остальные красятся заново. Улица под ногами `here` получает `under`.
+    mutating func pick(_ new: GenreSet, under: Genre?, here: Int?, _ net: PathNetwork) {
+        let added = new.list.filter { !genres.contains($0) }, s = net.streets, mine = here.flatMap { s.of[$0] }; genres = new.list
+        var c = Coat(net, of); c.done = c.done.filter { new.contains($0.value) }
+        if let mine, let under, c.done[mine] != under {
+            for n in (s.near[mine] ?? [:]).keys where c.done[n] == under { c.done[n] = nil }
+            c.done[mine] = under
         }
-        // Первый проход идёт вслепую: улицы, которым не повезло с соседями, перекрашиваем.
-        for _ in 0..<6 { for r in done.keys.sorted() where !fixed.contains(r) { let k = done[r]!, b = best(r), c = clash(r); if c[b] < c[k] { used[k] -= s.length[r] ?? 0; used[b] += s.length[r] ?? 0; done[r] = b } } }
-        slot = Dictionary(net.playable.map { ($0.id, done[s.of[$0.id]!] ?? 0) }, uniquingKeysWith: { a, _ in a })
+        c.fill(genres); for g in added { c.share(g, of: genres.count, around: mine) }
+        of = c.ways(net)
+    }
+
+    /// Раскраска улиц одного участка.
+    private struct Coat {
+        let s: Streets
+        var done: [Int: Genre] = [:]
+        init(_ net: PathNetwork, _ of: [Int: Genre]) { s = net.streets; for w in net.playable { if let g = of[w.id] { done[s.of[w.id]!] = g } } }
+        func ways(_ net: PathNetwork) -> [Int: Genre] { Dictionary(net.playable.compactMap { w in done[s.of[w.id]!].map { (w.id, $0) } }, uniquingKeysWith: { a, _ in a }) }
+
+        /// Сколько метров у каждого жанра и сколько общих перекрёстков у улицы с улицами каждого жанра.
+        private func used() -> [Double] { var u = [Double](repeating: 0, count: Genre.allCases.count); for (r, g) in done { u[g.rawValue] += s.length[r] ?? 0 }; return u }
+        private func clash(_ r: Int) -> [Int] { var c = [Int](repeating: 0, count: Genre.allCases.count); for (n, x) in s.near[r] ?? [:] { if let g = done[n] { c[g.rawValue] += x } }; return c }
+        /// Улицы вширь от данных, у оставшихся островков свой порядок.
+        private func wide(from first: [Int]) -> [Int] {
+            var out = first, seen = Set(first), at = 0
+            for r in s.length.keys.sorted() + [.min] {
+                while at < out.count { for n in (s.near[out[at]] ?? [:]).keys.sorted() where seen.insert(n).inserted { out.append(n) }; at += 1 }
+                if r != .min, seen.insert(r).inserted { out.append(r) }
+            }
+            return out
+        }
+        /// Красит улицы без жанра: меньше всего совпадений с соседями, потом меньше всего метров.
+        mutating func fill(_ genres: [Genre]) {
+            let free = wide(from: done.keys.sorted()).filter { done[$0] == nil }; var used = used()
+            func best(_ c: [Int]) -> Genre { genres.enumerated().min { (Double(c[$0.element.rawValue]), used[$0.element.rawValue], $0.offset) < (Double(c[$1.element.rawValue]), used[$1.element.rawValue], $1.offset) }!.element }
+            for r in free { let g = best(clash(r)); done[r] = g; used[g.rawValue] += s.length[r] ?? 0 }
+            // Первый проход идёт вслепую: улицы, которым не повезло с соседями, перекрашиваем.
+            for _ in 0..<6 { for r in free.sorted() { let c = clash(r), old = done[r]!, g = best(c); if c[g.rawValue] < c[old.rawValue] { used[old.rawValue] -= s.length[r] ?? 0; used[g.rawValue] += s.length[r] ?? 0; done[r] = g } } }
+        }
+        /// Новому жанру нужны свои улицы. Берём их у жанров, которым досталось больше равной доли, ближние первыми.
+        mutating func share(_ g: Genre, of count: Int, around mine: Int?) {
+            var used = used(); let fair = used.reduce(0, +) / Double(count)
+            for r in wide(from: mine.map { [$0] } ?? []) where r != mine && used[g.rawValue] < fair {
+                guard let old = done[r], old != g, used[old.rawValue] > fair else { continue }
+                let c = clash(r); guard c[g.rawValue] == 0 || c[g.rawValue] < c[old.rawValue] else { continue }
+                done[r] = g; used[old.rawValue] -= s.length[r] ?? 0; used[g.rawValue] += s.length[r] ?? 0
+            }
+        }
     }
 }
 

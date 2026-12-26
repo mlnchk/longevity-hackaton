@@ -3,6 +3,11 @@ import simd
 import Testing
 @testable import Core
 
+extension Run {
+    /// Человек жанры не выбирал: его жанр и ещё два.
+    init(network: PathNetwork, seed: UInt64, start: P2, home: Genre, spacing: Double = Run.usualSpacing) { self.init(network: network, seed: seed, start: start, genres: GenreSet(around: home), spacing: spacing) }
+}
+
 /// Бегун по заданному маршруту: опорные точки соединяются по дорожкам, в конце начинается новый круг.
 struct Runner {
     let line: [P2], length: Double

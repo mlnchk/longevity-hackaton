@@ -93,7 +93,7 @@ struct StopButton: View {
         }.buttonStyle(.plain).fixedSize().accessibilityLabel(sure ? "Finish the run?" : "Finish")
     }
 }
-/// Жанры на бегу: нажал на имя - музыка и дорога под ногами сменились.
+/// Жанры на бегу: включил - он сразу звучит и лежит под ногами, выключил - с карты исчез. Волна стоит у того, что звучит.
 struct GenreRow: View {
     @Environment(RunModel.self) private var m
     var body: some View {
@@ -101,8 +101,8 @@ struct GenreRow: View {
         ScrollViewReader { roll in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Gap.tight) { ForEach(Genre.allCases, id: \.self) { g in
-                    let on = g == m.genre
-                    GenreChip(genre: g, title: g.short, on: on, ink: on ? (run ? g.color : night) : run ? night : quiet, fill: on ? (run ? night : g.color) : run ? night.opacity(0.16) : key) { m.choose(genre: g) }.id(g)
+                    let on = m.genres.contains(g)
+                    GenreChip(genre: g, title: g.short, on: on, ink: on ? (run ? g.color : night) : run ? night : quiet, fill: on ? (run ? night : g.color) : run ? night.opacity(0.16) : key, playing: g == m.genre, refused: m.refused[g] ?? 0) { m.toggle(g) }.id(g)
                 } }.padding(.horizontal, Gap.side)
             }.scrollClipDisabled()
             .onAppear { roll.scrollTo(m.genre, anchor: .center) }

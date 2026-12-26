@@ -33,7 +33,11 @@ import UIKit
     /// Развилка впереди, на которой пора выбирать дорогу.
     @ObservationIgnored private(set) var fork: Fork?
     /// Жанр, который звучит: выбранный или последней пройденной арки.
-    private(set) var genre = Genre.favorite ?? .funk
+    private(set) var genre = RunModel.savedGenres.first
+    /// Жанры, которые есть на карте. Первый включён последним, с него начинается пробежка.
+    private(set) var genres = RunModel.savedGenres
+    /// Сколько раз не дали выключить последний жанр: его кнопка дрожит.
+    private(set) var refused: [Genre: Int] = [:]
     private(set) var toast: String?
     /// Растёт, когда меняется загруженный участок карты.
     private(set) var mapVersion = 0
@@ -140,7 +144,7 @@ import UIKit
         rebuild(at: .zero); bootAt = .now; lastRun = Recorder.last()
         #if DEBUG
         // Для проверки из терминала: simctl launch ... -demo YES -kmh 16 -panel mid|top -warp 10 -finish 20.
-        // -hot YES включает перегрев, -blind YES отбирает камеру. -spacing 5, -pace 165, -broken YES и -dev YES - настройки дев-меню, -pick 0...4 - жанр.
+        // -hot YES включает перегрев, -blind YES отбирает камеру. -spacing 5, -pace 165, -broken YES и -dev YES - настройки дев-меню, -pick 0...4 - жанр, -genres '(0,2)' - набор.
         let d = UserDefaults.standard, end = d.integer(forKey: "finish")
         if d.integer(forKey: "spacing") > 0 { spacing = d.double(forKey: "spacing") }
         if d.object(forKey: "pace") != nil { cadence = d.double(forKey: "pace"); simulated = true }
@@ -188,14 +192,37 @@ import UIKit
     }
     /// Новая пробежка: все арки на месте, улица старта играет выбранный жанр.
     private func rebuild(at p: P2) {
-        run = Run(network: network, seed: seed, start: p, home: Genre.favorite ?? .funk, spacing: spacing); mapVersion += 1
+        run = Run(network: network, seed: seed, start: p, genres: genres, spacing: spacing); mapVersion += 1
         here = p; place = p; track = GroundTrack(at: p); target = nil; genre = run?.genre ?? genre
     }
     /// Жанр выбрал человек: в знакомстве, на главном экране или на бегу. Дорога под ногами красится в него.
     func choose(genre g: Genre) {
-        Genre.favorite = g; genre = g; run?.choose(g); mapVersion += 1; target = nil
-        if phase == .running { player?.choose(genre: g); UISelectionFeedbackGenerator().selectionChanged() }
+        // Пока набор не собран руками, вокруг выбранного жанра два других.
+        if Self.handpicked == nil { genres = GenreSet(around: g) } else { genres.lead(g); Self.handpicked = genres }
+        Genre.favorite = g; repaint(under: g)
     }
+    /// Включает или выключает жанр. Включённый на бегу сразу звучит; выключили тот, что звучит, - играет жанр дороги под ногами.
+    func toggle(_ g: Genre) {
+        guard genres.toggle(g) else {
+            refused[g, default: 0] += 1; UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            UIAccessibility.post(notification: .announcement, argument: "Keep at least one genre"); return
+        }
+        Self.handpicked = genres; Genre.favorite = genres.first
+        repaint(under: genres.contains(g) ? g : phase == .running ? nil : genres.first)
+        if phase == .running, genre == g, !genres.contains(g), let next = run?.underfoot { run?.genre = next; sound(next) }
+    }
+    /// Карта по новому набору. `under` - жанр дороги под ногами, он же звучит.
+    private func repaint(under g: Genre?) {
+        run?.pick(genres, under: g); mapVersion += 1; target = nil; if let g { sound(g) }
+        if phase == .running { UISelectionFeedbackGenerator().selectionChanged() }
+    }
+    private func sound(_ g: Genre) { genre = g; if phase == .running { player?.choose(genre: g) } }
+    /// Набор, который человек собрал сам: живёт между запусками.
+    private static var handpicked: GenreSet? {
+        get { GenreSet((UserDefaults.standard.array(forKey: "genres") ?? []).compactMap { Int("\($0)").flatMap(Genre.init) }) }
+        set { UserDefaults.standard.set(newValue?.list.map(\.rawValue), forKey: "genres") }
+    }
+    private static var savedGenres: GenreSet { handpicked ?? GenreSet(around: Genre.favorite ?? .funk) }
 
     private func located(at g: GeoPoint, accuracy a: Double) {
         accuracy = a
@@ -300,7 +327,8 @@ import UIKit
     private func begin() {
         aligner = Aligner(); meter = MovementMeter(); movement = Movement(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; shook = nil; simulate()
         target = nil; seconds = 0; speed = 0; knownRares = []; playback = nil; warp = 1; lastMark = 0; lastKeep = 0
-        genre = Genre.favorite ?? .funk; run?.genre = genre
+        // Дорога под ногами и музыка начинают с одного жанра, где бы бегун ни стоял.
+        genre = genres.first; run?.pick(genres, under: genre); mapVersion += 1
         player = StemPlayer(genre: genre, seed: seed); music = player?.now; heard = (nil, genre); ahead = nil; fork = nil
         if let player { recorder = Recorder(sampleRate: player.rate); audio.play(player, into: recorder) } else { recorder = nil }
         crossing = (-10, nil); turned = -10; voice.duck = { [audio] in audio.duck($0) }; voice.note = { [weak self] in self?.recorder?.note($0) }; voice.begin(seed: seed)
@@ -424,7 +452,7 @@ import UIKit
         let v = track.speed
         meter.update(speed: v, cadence: cadence, dt: dt); player?.move(meter.movement)
         for g in run?.move(to: here, dt: dt) ?? [] { passed(g) }
-        for r in run?.visibleRares ?? [] where !knownRares.contains(r.id) { knownRares.insert(r.id); say("Rare arch nearby") }
+        for r in run?.visibleRares ?? [] where !knownRares.contains(r.number) { knownRares.insert(r.number); say("Rare arch nearby") }
     }
     /// Говорит, кто вышел солировать и какой жанр вступил.
     private func listen() {
