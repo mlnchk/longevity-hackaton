@@ -93,7 +93,7 @@ private func jumps(_ beats: [Arranger.Beat]) -> [Int] { beats.indices.filter { b
     #expect(Arranger.tempo(150, cadence: 110) == 150, "далеко - свой темп"); #expect(Arranger.tempo(150, cadence: 0) == 150)
     var s = Session(move: Movement(gait: .running, cadence: 160, energy: 0.6)); s.play(60)
     #expect(abs(s.beats.last!.bpm - 160) < 0.2); #expect(zip(s.beats, s.beats.dropFirst()).allSatisfy { abs($0.bpm - $1.bpm) < 2 }, "темп не скачет")
-    var r = Session(library, .route, move: Movement(gait: .running, cadence: 160, energy: 0.6)); r.play(60); #expect(r.beats.allSatisfy { $0.bpm == 150 }, "в режиме маршрута шаг не влияет")
+    var r = Session(library, .route, move: Movement(gait: .running, cadence: 160, energy: 0.6)); r.play(60); #expect(r.beats.allSatisfy { abs($0.bpm - 150) < 1e-6 }, "в режиме маршрута шаг не влияет")
 }
 
 // MARK: движение
@@ -155,7 +155,13 @@ private final class Tones: StemSource {
         for i in 0..<count {
             let f = from + i, t = Double(f) / rate, beat = 60 / library[track].bpm
             let u = (t + 1e-9).truncatingRemainder(dividingBy: beat)
-            let x: Double = f < 0 ? 0 : switch layer { case .drums, .plain: u < 0.03 ? 0.4 * exp(-u * 120) * sin(2 * .pi * 1800 * u) : 0; case .bass: 0.2 * sin(2 * .pi * 80 * t); case .band: 0.2 * sin(2 * .pi * 440 * t); case .pad: 0.1 * sin(2 * .pi * 220 * t) }
+            let tone: Double = switch layer {
+            case .drums, .plain: u < 0.03 ? 0.4 * exp(-u * 120) * sin(2 * .pi * 1800 * u) : 0
+            case .bass: 0.2 * sin(2 * .pi * 80 * t)
+            case .band: 0.2 * sin(2 * .pi * 440 * t)
+            case .pad: 0.1 * sin(2 * .pi * 220 * t)
+            }
+            let x = f < 0 ? 0 : tone
             l[i] = Float(x); r[i] = Float(x)
         }
     }
@@ -197,4 +203,12 @@ private func render(_ seconds: Double, _ mode: MusicMode = .gates, move: Movemen
     let b = m.beats.first { $0.frame > 48000 * 9 && $0.beat.join == .flow }!, s = Tones(); var sum = [Float](repeating: 0, count: 9600), l = sum, r = sum
     for layer in Layer.gated { s.read(track: b.beat.track, layer: layer, from: b.beat.beat * 19200, count: 9600, &l, &r); for i in l.indices { sum[i] += l[i] } }
     #expect((0..<9600).allSatisfy { abs(x[b.frame + $0] - sum[$0]) < 1e-3 })
+}
+
+@Test func atATrafficLightMotionModeFallsBackToThePadEvenWhenTheProgramSaysRun() {
+    let (x, _) = render(18, .motion, move: Movement(gait: .running, cadence: 150, energy: 0.7), at: [(0, { $0.program = .running }), (8, { $0.move(Movement(gait: .standing)) })])
+    // Щелчок в 1800 Гц слышен по резкому изменению соседних отсчётов, подложка в 220 Гц остаётся.
+    func click(_ r: Range<Double>) -> Float { (Int(r.lowerBound * 48000)..<Int(r.upperBound * 48000)).map { abs(x[$0 + 1] - 2 * x[$0] + x[$0 - 1]) }.max()! }
+    let still = x[(14 * 48000)..<(17 * 48000)]
+    #expect(click(14..<17) < click(4..<7) * 0.05); #expect(still.map(abs).max()! > 0.02)
 }

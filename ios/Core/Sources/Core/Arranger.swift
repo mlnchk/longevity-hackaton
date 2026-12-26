@@ -139,7 +139,8 @@ public struct Arranger: Sendable {
 
     // MARK: музыка
 
-    private var gait: Drive.Gait { program ?? movement.gait }
+    /// В режиме движения музыка слушает только тело, что бы ни велела программа.
+    private var gait: Drive.Gait { mode == .motion ? movement.gait : program ?? movement.gait }
     /// Сколько слоёв должен держать кусок.
     private var needed: Int { mode == .motion ? Layer.gated.count : open }
 
