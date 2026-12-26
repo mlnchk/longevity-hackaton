@@ -19,10 +19,10 @@ import SwiftUI
     /// Приглушить музыку на время реплики.
     @ObservationIgnored var duck: (Bool) -> Void = { _ in }
     /// Строка в журнал пробежки: что сказала и что поняла.
-    @ObservationIgnored var note: (String) -> Void = { _ in }
+    @ObservationIgnored var note: (String) -> Void = { _ in } { didSet { speaker.note = note } }
     @ObservationIgnored private let lines: [Remark]
     @ObservationIgnored private var talk: RunTalk
-    @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private let speaker = Speaker()
     @ObservationIgnored private var saying: Task<Void, Never>?
 
     init() {
@@ -31,7 +31,7 @@ import SwiftUI
     }
 
     func begin(seed: UInt64) {
-        hush(); talk = RunTalk(lines, seed: seed ^ UInt64(Date.now.timeIntervalSince1970)); talk.voice = on
+        hush(); speaker.told = nil; talk = RunTalk(lines, seed: seed ^ UInt64(Date.now.timeIntervalSince1970)); talk.voice = on
         // Вопросы про дыхание включит микрофон.
         talk.microphone = .denied
     }
@@ -39,29 +39,31 @@ import SwiftUI
     func step(_ m: RunTalk.Moment) {
         var m = m; m.speaking = speaking || listening
         switch talk.next(m) {
-        case .say(let l): say(l)
+        case .say(let l): say(l.remarks, l.kind.rawValue)
         case .requestMicrophone, nil: break
         }
     }
-    func finish() { hush(); if let l = talk.finish() { say(l) } }
+    func finish() { hush(); if let l = talk.finish() { say(l.remarks, l.kind.rawValue) } }
     /// Замолкает сразу и отпускает музыку.
-    func hush() { saying?.cancel(); saying = nil; player?.stop(); player = nil; if speaking { duck(false) }; speaking = false; listening = false; line = nil }
+    func hush() { saying?.cancel(); saying = nil; speaker.stop(); if speaking { duck(false) }; speaking = false; listening = false; line = nil }
 
-    private func say(_ l: RunTalk.Line) {
-        saying?.cancel(); speaking = true; note("say \(l.kind.rawValue) \(l.ids.joined(separator: " "))")
-        let records = l.remarks.map { Bundle.main.url(forResource: $0.id, withExtension: "m4a") }
-        line = l.remarks.map(\.text).joined(separator: " ")
+    /// Любая реплика из дев-меню, чтобы услышать голос. `alone` - музыки нет, и сессию никто не держит.
+    func trial(alone: Bool) {
+        guard let r = lines.filter({ ["joke", "start", "finish"].contains($0.tag) && $0.text != line }).randomElement() else { return }
+        hush(); let s = AVAudioSession.sharedInstance()
+        if alone { try? s.setCategory(.playback, mode: .default); try? s.setActive(true) }
+        say([r], "trial")
+        if alone { let mine = saying; Task { await mine?.value; if mine?.isCancelled == false { try? s.setActive(false, options: .notifyOthersOnDeactivation) } } }
+    }
+
+    private func say(_ remarks: [Remark], _ kind: String) {
+        saying?.cancel(); speaking = true; note("say \(kind) \(remarks.map(\.id).joined(separator: " "))")
+        line = remarks.map(\.text).joined(separator: " ")
         saying = Task {
-            if records.contains(where: { $0 != nil }) { duck(true); try? await Task.sleep(for: .seconds(0.2)) }
-            for (r, url) in zip(l.remarks, records) {
-                guard !Task.isCancelled else { return }
-                // Без записи реплика видна столько, сколько её читают на бегу.
-                var length = 1.2 + Double(r.text.count) * 0.06
-                if let url, let p = try? AVAudioPlayer(contentsOf: url) { player = p; p.volume = AudioOutput.silent ? 0 : 1; p.play(); length = p.duration + 0.08 }
-                try? await Task.sleep(for: .seconds(length))
-            }
+            duck(true); try? await Task.sleep(for: .seconds(0.2))
+            for r in remarks { guard !Task.isCancelled else { return }; await speaker.say(r) }
             guard !Task.isCancelled else { return }
-            player = nil; duck(false); speaking = false
+            duck(false); speaking = false
             try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { line = nil }
         }
     }

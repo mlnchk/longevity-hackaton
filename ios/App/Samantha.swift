@@ -4,7 +4,7 @@ import Observation
 import SwiftUI
 
 /// Саманта: смотрит на комнату и подгоняет, пока человек не вышел на улицу.
-/// Реплики записаны заранее (`Resources/samantha/<id>.m4a`). Реплика без записи только показывается текстом.
+/// Реплики записаны заранее (`Resources/samantha/<id>.m4a`). Реплику без записи читает голос телефона.
 @MainActor @Observable final class Samantha {
     /// Что она говорит сейчас: та же реплика идёт субтитром.
     private(set) var line: String?
@@ -13,20 +13,20 @@ import SwiftUI
     private(set) var watching = false
     /// «Тише»: голос выключен, субтитры остаются.
     var hushed = UIAccessibility.isVoiceOverRunning { didSet { if hushed { hush() } } }
-    /// Есть хоть одна запись. Без записей и кнопка голоса не нужна.
-    let voiced: Bool
 
     /// Приглушить музыку на время реплики.
     @ObservationIgnored var duck: (Bool) -> Void = { _ in }
     /// Камера увидела улицу или комнату.
     @ObservationIgnored var saw: (Bool) -> Void = { _ in }
     /// Для отладочной записи: что увидела и что сказала.
-    @ObservationIgnored var note: (String) -> Void = { _ in }
+    @ObservationIgnored var note: (String) -> Void = { _ in } { didSet { speaker.note = note } }
     @ObservationIgnored let eyes = SamanthaEyes()
     @ObservationIgnored private var banter: Banter
     @ObservationIgnored private var queued: Remark?
     @ObservationIgnored private var after: (() -> Void)?
-    @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private let speaker = Speaker()
+    /// Текущая реплика звучит, а не только показана.
+    @ObservationIgnored private var aloud = false
     @ObservationIgnored private var ending: Task<Void, Never>?
     @ObservationIgnored private var fade: Task<Void, Never>?
     @ObservationIgnored private var watch: Task<Void, Never>?
@@ -42,9 +42,8 @@ import SwiftUI
 
     init() {
         let all = Bundle.main.url(forResource: "lines", withExtension: "json").flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([Remark].self, from: $0) } ?? []
-        banter = Banter(all, seed: UInt64(Date.now.timeIntervalSince1970)); voiced = all.contains { Self.record($0) != nil }
+        banter = Banter(all, seed: UInt64(Date.now.timeIntervalSince1970))
     }
-    private static func record(_ r: Remark) -> URL? { Bundle.main.url(forResource: r.id, withExtension: "m4a") }
 
     // MARK: речь
 
@@ -56,23 +55,23 @@ import SwiftUI
     }
     private func speak(_ r: Remark) {
         turn += 1; let mine = turn; fade?.cancel(); speaking = true; line = r.text; queued = nil
-        // Без записи или с «Тише» реплика висит столько, сколько её читают.
-        var length = 1.2 + Double(r.text.count) * 0.055
-        if !hushed, let u = Self.record(r), let p = try? AVAudioPlayer(contentsOf: u) {
-            duck(true); player = p; p.volume = AudioOutput.silent ? 0 : 1; p.play(); length = p.duration + 0.05; note("say \(r.id) voice")
-        } else { note("say \(r.id) text") }
-        ending = Task { try? await Task.sleep(for: .seconds(length)); if !Task.isCancelled { finished(mine) } }
+        aloud = !hushed; note("say \(r.id) \(aloud ? "voice" : "text")"); if aloud { duck(true) }
+        ending = Task {
+            // С «Тише» реплика висит столько, сколько её читают.
+            if aloud { await speaker.say(r) } else { try? await Task.sleep(for: .seconds(Speaker.reading(r))) }
+            if !Task.isCancelled { finished(mine) }
+        }
     }
     private func finished(_ t: Int) {
         guard t == turn, speaking else { return }
-        ending?.cancel(); player = nil; speaking = false; freeAt = .now
+        ending?.cancel(); speaking = false; aloud = false; freeAt = .now
         if let queued { speak(queued); return }
         duck(false)
         // Субтитр ненадолго остаётся: дочитать.
         fade = Task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { line = nil } }
         if let a = after { after = nil; a() }
     }
-    private func hush() { guard speaking, player != nil else { return }; player?.stop(); duck(false); finished(turn) }
+    private func hush() { guard speaking, aloud else { return }; ending?.cancel(); speaker.stop(); duck(false); finished(turn) }
 
     // MARK: комната
 
@@ -114,7 +113,7 @@ import SwiftUI
     /// Человек собирается выйти: с этого момента она считает минуты и первое замечание отпускает быстро.
     func hurry() { if waitingSince == nil { waitingSince = .now; gap = 2 } }
     func rest() { watch?.cancel(); watch = nil; chat?.cancel(); chat = nil; eyes.close(); watching = false }
-    func leave() { rest(); after = nil; queued = nil; turn += 1; speaking = false; ending?.cancel(); fade?.cancel(); player?.stop(); player = nil; line = nil }
+    func leave() { rest(); after = nil; queued = nil; turn += 1; speaking = false; ending?.cancel(); fade?.cancel(); speaker.stop(); aloud = false; line = nil }
 }
 
 /// Полоса Саманты: круглый глаз с тем, что она видит, реплика и «Тише».
@@ -126,12 +125,12 @@ struct SamanthaBar: View {
             ZStack {
                 Circle().fill(.white.opacity(0.1))
                 if s.watching, SamanthaEyes.allowed { EyePreview(session: s.eyes.session).clipShape(.circle) }
-                else { Image(systemName: s.voiced ? "waveform" : "text.bubble.fill").font(.system(size: 20, weight: .bold)).symbolEffect(.variableColor.iterative, isActive: s.speaking && !calm) }
+                else { Image(systemName: s.hushed ? "text.bubble.fill" : "waveform").font(.system(size: 20, weight: .bold)).symbolEffect(.variableColor.iterative, isActive: s.speaking && !calm) }
                 Circle().strokeBorder(s.speaking ? sun : .white.opacity(0.3), lineWidth: 3)
             }.frame(width: 52, height: 52).accessibilityHidden(true)
             Text(s.line ?? "Samantha").font(.body.weight(s.line == nil ? .medium : .semibold)).foregroundStyle(s.line == nil ? Color(red: 0.79, green: 0.79, blue: 0.82) : .white).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).id(s.line).transition(.opacity)
-            if s.voiced { Button { s.hushed.toggle() } label: { Text(s.hushed ? "Voice" : "Quiet").font(.body.weight(.semibold)).padding(.horizontal, 14).frame(minHeight: 44).background(.white.opacity(0.14), in: .capsule) }
-                .buttonStyle(.plain).accessibilityLabel(s.hushed ? "Turn Samantha's voice on" : "Quiet: turn Samantha's voice off") }
+            Button { s.hushed.toggle() } label: { Text(s.hushed ? "Voice" : "Quiet").font(.body.weight(.semibold)).padding(.horizontal, 14).frame(minHeight: 44).background(.white.opacity(0.14), in: .capsule) }
+                .buttonStyle(.plain).accessibilityLabel(s.hushed ? "Turn Samantha's voice on" : "Quiet: turn Samantha's voice off")
         }
         .frame(minHeight: 66).animation(.easeOut(duration: 0.2), value: s.line).animation(.easeOut(duration: 0.2), value: s.speaking).dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }

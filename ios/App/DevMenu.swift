@@ -33,6 +33,7 @@ struct DevMenu: View {
                     HStack(spacing: Gap.tight) { ForEach(Genre.allCases.dropFirst(3), id: \.self) { g in play(g.short, g.color) { m.stage(g) } } }
                     if m.phase != .running { Text("Start a run to hear these.").font(.text(15, .medium)).foregroundStyle(quiet) }
                 }.disabled(m.phase != .running).opacity(m.phase == .running ? 1 : 0.5)
+                Voice()
                 if m.phase == .home { Button("Run in a simulation") { m.tuning = false; m.startDemo() }.buttonStyle(Big(fill: key, ink: .white)) }
             }.padding(.horizontal, Gap.side).padding(.top, 28).padding(.bottom, Gap.side)
         }
@@ -46,6 +47,20 @@ struct DevMenu: View {
         let title: String, value: String?
         init(_ t: String, _ v: String?) { title = t; value = v }
         var body: some View { HStack { Text(title).font(.text(19, .bold)); Spacer(); if let value { Text(value).font(.text(19, .bold)).monospacedDigit().foregroundStyle(quiet) } }.frame(minHeight: 40) }
+    }
+    /// Голос телефона, которым Саманта говорит, пока нет записей.
+    private struct Voice: View {
+        @Environment(RunModel.self) private var m
+        var body: some View {
+            let v = PhoneVoices.shared
+            VStack(alignment: .leading, spacing: Gap.small) {
+                Row("Voice", v.title)
+                Button("Say something") { m.voice.trial(alone: m.phase == .home) }.buttonStyle(Big(fill: key, ink: .white))
+                if v.ready, v.best.map({ $0.quality == .basic }) ?? true {
+                    Text("For a better voice, download an Enhanced or Premium one: Settings → Accessibility → Read & Speak → Voices → English.").font(.text(15, .medium)).foregroundStyle(quiet).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
     /// Что игра слышит от тела и что сейчас играет.
     private struct Readout: View {
