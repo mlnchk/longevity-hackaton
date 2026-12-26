@@ -277,6 +277,10 @@ struct GameMap: View {
         for gate in run.rim.sorted(by: { (rank($0), $0.id) < (rank($1), $1.id) }) {
             let q = spot(gate.position, t), big = gate.id == next, r = (big ? 32 * (1 + 0.08 * pow(1 - m.beat(), 2)) : small) * (gate.solo ? 0.7 : 1) * shown(gate.position)
             guard r > 2, screen.contains(q) else { continue }
+            // Дальняя арка в переулке - точка, кольцо станет, когда до неё останется 150 м.
+            if gate.side, !big, m.target?.gate.id != gate.id, simd_distance(gate.position, m.here) > 150 {
+                let r = 5 * max(0.6, zoom) * shown(gate.position), dot = Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)); g.stroke(dot, with: .color(night), lineWidth: 5); g.fill(dot, with: .color(quiet)); continue
+            }
             if gate.surprise { surprise(&g, at: q, radius: r) } else { ring(&g, at: q, radius: r, look: gate.genre.look, edge: gate.solo ? 2.5 : 3.5) }
             if m.target?.gate.id == gate.id { g.stroke(Path(ellipseIn: CGRect(x: q.x - r - 6, y: q.y - r - 6, width: r * 2 + 12, height: r * 2 + 12)), with: .color(.white), lineWidth: 4) }
         }

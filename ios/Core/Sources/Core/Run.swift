@@ -16,6 +16,8 @@ public struct Gate: Identifiable, Sendable {
     public let leadsTo: Int
     /// Арка внутри зоны: жанр тот же, вступает соло.
     public var solo = false
+    /// Арка в переулке. Издали на карте это точка, а не кольцо.
+    public var side = false
     /// Насколько дальняя полоса или тротуар отстоят вбок от середины арки.
     var reach = 0.0
     /// Стоит на дороге. В свободном режиме арка стоит просто впереди.
@@ -65,7 +67,7 @@ public struct Run: Sendable {
     /// Секунды в чужой зоне, после которых жанр меняется без арки.
     static let quiet = 5.0
     /// Метры поперёк зоны. Новый размер действует со следующего старта.
-    public static let spacings = 100.0...500, usualSpacing = 270.0
+    public static let spacings = 100.0...500, usualSpacing = 330.0
 
     public let start: P2, spacing: Double
     /// Зона, где бегун. `nil`, пока дорог рядом нет.
@@ -149,7 +151,7 @@ public struct Run: Sendable {
         joints = world.arches.filter { a in a.a != zone && a.b != zone && (open.contains(a.a) || open.contains(a.b)) }.map(\.position)
         let feet = rim.map { a in a.spans.compactMap { network.foot(on: $0.span, $0.t) } }
         for (i, a) in rim.enumerated() {
-            let to = a.beyond(zone), g = Gate(id: a.id * 2 + (a.a == zone ? 0 : 1), position: a.position, direction: a.a == zone ? a.direction : angleDiff(a.direction + .pi, 0), width: a.width, genre: world.zones[to].genre, surprise: hidden(to), leadsTo: to, reach: a.reach)
+            let to = a.beyond(zone), g = Gate(id: a.id * 2 + (a.a == zone ? 0 : 1), position: a.position, direction: a.a == zone ? a.direction : angleDiff(a.direction + .pi, 0), width: a.width, genre: world.zones[to].genre, surprise: hidden(to), leadsTo: to, side: a.side, reach: a.reach)
             // Расстояния только внутри зоны: сквозь чужие арки дороги нет.
             gates[g.id] = g; if !feet[i].isEmpty { fields[g.id] = Field(network, from: feet[i], reach: spacing * 4, walls: feet.enumerated().filter { $0.offset != i }.flatMap(\.element)) }
         }

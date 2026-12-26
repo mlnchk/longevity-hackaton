@@ -73,11 +73,11 @@ let trio = set(.funk, .hyperpop, .orchestral)
 @Test func fogOpensTheNeighboursOfTheZoneTheRunnerEnters() throws {
     var r = Run(network: try town([long]), seed: 1, start: .zero, genres: trio); func open() -> Set<Int> { Set(r.lanes.filter(\.open).map(\.zone)) }
     let before = open(); #expect(before.isSuperset(of: r.rim.map(\.leadsTo) + [r.zone!])); #expect(r.lanes.allSatisfy { l in l.open || l.points.allSatisfy { simd_length($0) >= 600 } }, "в 600 м всё цветное"); #expect(r.lanes.contains { !$0.open }); #expect(r.lanes.allSatisfy { $0.open || $0.genre == nil }); #expect(r.opened == nil)
-    let a = try #require(reach(&r, [.zero, P2(1400, 0)])); #expect(open().count > before.count); #expect(open().isSuperset(of: before)); #expect(open().isSuperset(of: r.rim.map(\.leadsTo))); #expect(r.opened?.from == a.gate.position)
+    let one = try #require(reach(&r, [.zero, P2(1400, 0)])), a = try #require(reach(&r, [one.at, P2(1400, 0)])); #expect(open().count > before.count); #expect(open().isSuperset(of: before)); #expect(open().isSuperset(of: r.rim.map(\.leadsTo))); #expect(r.opened?.from == a.gate.position)
 }
 @Test func surpriseShowsItsGenreOnlyAfterTheRunnerIsInside() throws {
     let n = try park(); var found = 0
-    for seed: UInt64 in 0..<4 {
+    for seed: UInt64 in 0..<8 {
         var me = Wanderer(n, near: P2(-20, 0), seed: seed, edge: 850, straight: 0.5), r = Run(network: n, seed: seed, start: me.position, genres: trio)
         while r.distance < 3000 {
             me.advance(1); let old = r; #expect(r.rim.filter(\.surprise).map(\.leadsTo).count <= r.rim.count); #expect(Set(r.rim.filter(\.surprise).map(\.leadsTo)).count <= 1)
@@ -121,7 +121,7 @@ let trio = set(.funk, .hyperpop, .orchestral)
 /// Свернул на выход и бежишь прямо: первая встреченная арка - та, что назвал указатель, или до названной ещё один поворот.
 @Test func everyForkExitTellsTheArchTheRunnerMeetsThere() throws {
     let n = try block(), r = Run(network: n, seed: 1, start: .zero, genres: trio); var right = 0, met = 0
-    for f in r.forks { for e in f.exits where e.distance < 200 {
+    for f in r.forks { for e in f.exits where e.distance < 150 {
         guard let m = meet(turn(onto: e, of: f, n, far: e.distance + 40), in: r) else { continue }
         met += 1; if m.gate.genre == e.genre, abs(m.at - e.distance) < 25 { right += 1 }
     } }
@@ -151,6 +151,18 @@ let trio = set(.funk, .hyperpop, .orchestral)
     for x in 0..<1400 { _ = r.move(to: P2(Double(x), 0), dt: 0.4); if let a = r.ahead, a.gate.solo { seen += 1; if let d = r.drop { #expect(!d.gate.solo); #expect(d.distance > a.distance - 16) } } }
     #expect(seen > 50)
 }
+/// Прямо по улице жанр тот же, свернул - арка сразу за углом.
+@Test(arguments: [-1.0, 1]) func turnOntoAnotherStreetMeetsItsArchRightAfterTheCorner(side: Double) throws {
+    let n = try town([[P2(-1500, 0), P2(100, 0), P2(1500, 0)], [P2(100, 0), P2(100, 700 * side)]]); var r = Run(network: n, seed: 1, start: .zero, genres: trio); let home = r.genre
+    let a = try #require(reach(&r, [.zero, P2(100, 0), P2(100, 600 * side)])); #expect((15...35).contains(abs(a.gate.position.y))); #expect(abs(a.gate.position.x - 100) < 1); #expect(r.genre != home)
+    r = Run(network: n, seed: 1, start: .zero, genres: trio); #expect(jog(&r, [.zero, P2(150, 0)]).isEmpty); #expect(r.genre == home)
+}
+/// Вокруг озера поворотов на другую улицу почти нет, жанр всё равно меняется весь круг, и на стыке кругов тоже.
+@Test func lapAroundTheLakeKeepsChangingTheGenre() throws {
+    let n = try park(); var me = Runner(n, through: routes["Ang Kaew"]!), r = Run(network: n, seed: 1, start: me.position, genres: trio), met: [Double] = [], heard = Set<Genre>()
+    while me.at < me.length * 3 { me.advance(1); if r.move(to: me.position, dt: 0.4).contains(where: { !$0.solo }) { met.append(r.distance) }; heard.insert(r.genre) }
+    #expect(heard.count >= 3); #expect(zip(met.dropFirst(), met).allSatisfy { $0 - $1 < 600 }); #expect(met.count >= 9)
+}
 @Test func noArchStandsWithinSixtyMetresOfTheStart() throws {
     for n in [try block(), try park()] { for k in 0..<12 {
         let start = try #require(n.foot(P2(Double(k % 4) * 60 - 90, Double(k / 4) * 60 - 60), within: 200)).point, w = Run(network: n, seed: UInt64(k), start: start, genres: trio).world
@@ -172,5 +184,5 @@ let trio = set(.funk, .hyperpop, .orchestral)
     let g = all.flatMap(\.gaps).sorted(), mean = g.reduce(0, +) / Double(g.count), share = all.flatMap(\.share), top = share.reduce(0, +) / Double(share.count)
     print("кампус, жанров \(count): между арками в среднем \(Int(mean)) м, 90% \(Int(g[g.count * 9 / 10])) м, самый частый жанр \(Int(top * 100))% арок, мимо арки \(all.reduce(0) { $0 + $1.quiet - $1.back }) из \(g.count)")
     let every = all.flatMap(\.every).sorted(); print("  вместе с соло: в среднем \(Int(every.reduce(0, +) / Double(every.count))) м, 99% \(Int(every[every.count * 99 / 100])) м"); #expect((120...250).contains(every.reduce(0, +) / Double(every.count))); #expect(every[every.count * 99 / 100] < 700)
-    #expect((180...330).contains(mean)); #expect(g[g.count * 9 / 10] < 520); #expect(all.reduce(0) { $0 + $1.quiet - $1.back } * 50 < g.count); #expect(count < 3 || top < 0.62)
+    #expect((180...330).contains(mean)); #expect(g[g.count * 9 / 10] < 700); #expect(all.reduce(0) { $0 + $1.quiet - $1.back } * 50 < g.count); #expect(count < 3 || top < 0.62)
 }

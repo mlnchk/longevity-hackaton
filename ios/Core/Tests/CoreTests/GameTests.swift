@@ -83,7 +83,7 @@ func block() throws -> PathNetwork {
         far.append(run.gates.values.filter { n.nearest($0.position, in: lanes, within: 12) != nil }.map { simd_distance($0.position, start) }.min() ?? 999)
     }
     print("старт на tertiary: \(far.count) мест, до арки на этой же улице", far.map { Int($0) })
-    #expect(far.count > 2); #expect(far.filter { $0 < 160 }.count * 3 >= far.count * 2)
+    #expect(far.count > 2); #expect(far.filter { $0 < 200 }.count * 3 >= far.count * 2)
 }
 @Test func pathsArrivingMidRunKeepEverythingCollected() throws {
     let n = try park(); var me = Runner(n, through: routes["Ang Kaew"]!), run = Run(network: .empty(origin: origin), seed: 1, start: me.position, home: .funk)
