@@ -63,10 +63,11 @@ struct World: Sendable {
             let k = max(1, l.at.firstIndex { $0 >= t } ?? l.at.count - 1), a = nodes[l.nodes[k - 1]], b = nodes[l.nodes[k]], s = l.at[k] - l.at[k - 1]
             return (a + (b - a) * (s > 0 ? (t - l.at[k - 1]) / s : 0), atan2(b.y - a.y, b.x - a.x), l.ways[k - 1], k)
         }
-        /// На переходе, лестнице, перекрёстке и у шоссе арке не место.
+        /// На переходе, лестнице, перекрёстке, крутом повороте и у шоссе арке не место.
         func calm(_ l: Link, _ t: Double) -> Bool {
             let room = min(9, l.length * 0.35); guard t >= (l.open.0 ? max(6, room) : 2), t <= l.length - (l.open.1 ? max(6, room) : 2) else { return false }
-            let s = spot(l, t)
+            let s = spot(l, t), v = spot(l, min(l.length, t + 7)).p - spot(l, max(0, t - 7)).p
+            guard simd_dot(v, P2(cos(s.direction), sin(s.direction))) > 0.9 * simd_length(v) else { return false }
             switch net.kinds[s.way] { case .path: return true; case .street, .road, .tertiary: return net.nearest(s.p, in: net.majors, within: 12) == nil; default: return false }
         }
         /// Ближайшее к `t` место для арки между `lo` и `hi`.

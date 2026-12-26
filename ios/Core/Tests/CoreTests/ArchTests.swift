@@ -52,6 +52,12 @@ let trio = set(.funk, .hyperpop, .orchestral)
     for s in stride(from: 0, through: metres(line), by: 1) { let p = Run.point(line, at: s); for g in r.move(to: p, dt: 0.4) { met += 1; #expect(simd_distance(g.position, p) < 5) } }
     #expect(met >= 3)
 }
+/// Настоящий круг: дорожки в 4 м друг от друга, арки у поворотов.
+@Test(arguments: ["старый город", "кампус"]) func everyLapOnRealStreetsGoesThroughTheSameArches(name: String) throws {
+    let city = name != "кампус", n = try city ? block() : park(); var me = Runner(n, through: city ? [P2(-150, -150), P2(150, -100), P2(160, 150), P2(-120, 170), P2(-150, -150)] : routes["Ang Kaew"]!), r = Run(network: n, seed: 1, start: me.position, genres: trio), laps: [[Int]] = []
+    for _ in 0..<4 { var met: [Int] = []; while me.at < Double(laps.count + 1) * me.length { me.advance(1); let was = r.zone; let g = r.move(to: me.position, dt: 0.4); met += g.map(\.id); #expect(r.zone == was || !g.isEmpty, "жанр сменился без арки") }; laps.append(met) }
+    #expect(laps[1].count > 4); #expect(laps[2] == laps[1]); #expect(laps[3] == laps[1])
+}
 /// Дороги догружаются посреди пробежки, а всё, что бегун уже видел, стоит на месте и в тех же цветах.
 @Test func nothingTheRunnerHasSeenEverChanges() throws {
     let whole = try block(); var me = Wanderer(try PathNetwork(json: clip(230), origin: oldCity), near: P2(-20, 0), seed: 3, edge: 180, straight: 0.5), r = Run(network: me.net, seed: 3, start: me.position, genres: trio)

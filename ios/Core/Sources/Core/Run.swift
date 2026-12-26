@@ -198,7 +198,7 @@ public struct Run: Sendable {
             let c = from + (p - from) * (a / (a - b)) - g.position
             let side = abs(c.x * u.y - c.y * u.x); guard side < g.width / 2 + Self.slack * (g.onRoad ? 1 : 2) else { return false }
             // Арка на соседней дороге рядом: по своей бегун остаётся в той же зоне.
-            guard g.onRoad, side > g.width / 2, let f = network.foot(p + way * 6, course: atan2(way.y, way.x), within: Self.offPath), let z = world.zone(f, network) else { return true }
+            guard g.onRoad, let f = network.foot(p + way * 6, course: atan2(way.y, way.x), within: Self.offPath), let z = world.zone(f, network) else { return true }
             return z != zone
         }.min { simd_distance($0.position, p) < simd_distance($1.position, p) }
     }
