@@ -25,6 +25,8 @@ public struct Aligner: Sendable {
     static let steady = 7.5 * .pi / 180
     /// Показанное хуже лучшего варианта настолько, что держаться за него нельзя.
     static let wrong = 2.0
+    /// Дальше этого от компаса поворот подозрителен: на улице компас телефона врал не больше чем на 10°.
+    static let odd: Double = 25 * .pi / 180
 
     private var trail: [P2] = [], fixes: [Fix] = [], edges: [Edge] = [], edgesAt: P2?
     private var travelled = 0.0, clock = 0.0, lastAR: P2?, solvedAt = -1.0
@@ -192,7 +194,9 @@ public struct Aligner: Sendable {
         let ease = max(0, min(1, (length - 12) / 14)), need = Self.margin * (1 - ease), steady = Self.steady * (1 + ease)
         // Камера узнала место: ждать подтверждения дорожкой незачем.
         let anchored = fixes.suffix(6).filter(\.seen).count >= 3
-        sure = span > 2.8 && best.spread < steady && lead > need && (best.onPath || length > (anchored ? 6 : 14)) || length > 32 && best.spread < 0.3
+        // Компас спорит с лучшим вариантом: на первых шагах он бывает прав, поэтому ждём большего отрыва или пути.
+        let argued = north.map { abs(angleDiff(best.angle, $0)) > Self.odd } ?? false
+        sure = span > 2.8 && best.spread < steady && lead > (argued && length < 14 ? 6 : need) && (best.onPath || length > (anchored ? 6 : 14)) || length > 32 && best.spread < 0.3
         if ready {
             goal = goal ?? best
             guard let ar = lastAR else { return }
@@ -203,7 +207,8 @@ public struct Aligner: Sendable {
             guard worse > Self.wrong, best.spread < 0.2 else { doubt = nil; return }
             // Одна странная точка GPS мир не сдвигает: ошибка должна держаться, пока человек идёт.
             let d = doubt ?? (travelled, 0); doubt = (d.from, d.count + 1)
-            if travelled - d.from > (worse > 4 * Self.wrong ? 3 : 7), d.count >= 4, lead > 0.7 { angle = best.angle; shift = best.at - Self.rot(ar, angle); goal = best; doubt = nil; epoch += 1 }
+            let against = !argued && (north.map { abs(angleDiff(angle, $0)) > Self.odd } ?? false)
+            if travelled - d.from > (against || worse > 4 * Self.wrong ? 3 : 7), d.count >= 4, lead > 0.7 { angle = best.angle; shift = best.at - Self.rot(ar, angle); goal = best; doubt = nil; epoch += 1 }
         } else {
             goal = best
             progress = max(progress, min(0.95, 0.5 * min(1, span / 5) + 0.25 * min(1, Self.steady / max(best.spread, 0.01)) + 0.25 * min(1, max(0, lead) / Self.margin)))
@@ -272,7 +277,7 @@ public struct Aligner: Sendable {
 /// Ворота, к которым бегун уже подошёл, прибиты к миру AR: поправки совмещения их больше не двигают.
 /// Отпускает их только `epoch`, когда нашлась явная ошибка и ворота всё равно собираются заново.
 public struct Pins: Sendable {
-    public struct Place: Sendable { public let at: P2, angle: Double }
+    public struct Place: Sendable, Equatable { public let at: P2, angle: Double }
     /// Ближе этого ворота больше не едут, м.
     public static let reach = 15.0
     private var held: [Int: Place] = [:], epoch = 0
@@ -287,4 +292,22 @@ public struct Pins: Sendable {
     }
     /// Ворота ушли из вида: дальше их место снова считает совмещение.
     public mutating func forget(except ids: Set<Int>) { held = held.filter { ids.contains($0.key) } }
+}
+
+/// Плавно ведёт нарисованное к верному месту. Поправка в 1° на 100 м - это почти 2 м, рывком такое видно.
+public struct Glide: Sendable {
+    /// За столько секунд остаётся треть пути до места.
+    static let ease = 0.8
+    private var shown: [Int: Pins.Place] = [:]
+    public init() {}
+    /// Где рисовать сейчас. `nil` - верное место слишком далеко от нарисованного: везти на глазах у бегуна нельзя,
+    /// предмет пусть погаснет и соберётся заново.
+    public mutating func move(_ id: Int, to goal: Pins.Place, me: P2, dt: Double) -> Pins.Place? {
+        guard let old = shown[id] else { shown[id] = goal; return goal }
+        let off = goal.at - old.at
+        guard simd_length(off) < max(3, 0.12 * simd_distance(goal.at, me)) else { shown[id] = nil; return nil }
+        let k = 1 - exp(-max(0, dt) / Self.ease), now = Pins.Place(at: old.at + off * k, angle: old.angle + angleDiff(goal.angle, old.angle) * k)
+        shown[id] = now; return now
+    }
+    public mutating func forget(except ids: Set<Int>) { shown = shown.filter { ids.contains($0.key) } }
 }

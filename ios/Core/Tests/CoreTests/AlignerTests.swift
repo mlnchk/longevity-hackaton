@@ -137,3 +137,22 @@ private func stroll(_ n: PathNetwork, _ line: [P2], seed: UInt64, camera: Bool, 
     for l in out.lines { print(l) }
     #expect(out.shown > 0, "ворота появились"); #expect(out.rebuilt <= 3)
 }
+
+/// Совмещение поправилось на 2°: на 100 м это 3,5 м вбок. Арка едет туда плавно и к подходу бегуна уже стоит точно.
+@Test func farArchDriftsIntoPlaceWithoutAJump() throws {
+    var g = Glide(), last = P2(0, 100), me = P2.zero, fastest = 0.0
+    let after = P2(3.5, 100)
+    _ = g.move(1, to: .init(at: last, angle: 0), me: me, dt: 0)
+    for _ in 0..<(30 * 28) {
+        me.y += 3.0 / 30; let place = g.move(1, to: .init(at: after, angle: 0.035), me: me, dt: 1 / 30.0), now = try #require(place)
+        fastest = max(fastest, atan2(simd_distance(now.at, last), simd_distance(now.at, me)) * 30 * 180 / .pi); last = now.at
+    }
+    #expect(fastest < 3, "по экрану едет медленнее 3° в секунду"); #expect(simd_distance(last, after) < 0.05)
+}
+/// Арка стояла совсем не там: через весь экран её не везут, она собирается на новом месте.
+@Test func archFoundFarFromItsPlaceIsRebuilt() throws {
+    var g = Glide(); let right = P2(60, 80)
+    _ = g.move(1, to: .init(at: P2(0, 100), angle: 0), me: .zero, dt: 0.03)
+    let first = g.move(1, to: .init(at: right, angle: 0), me: .zero, dt: 0.03), next = g.move(1, to: .init(at: right, angle: 0), me: .zero, dt: 0.03)
+    #expect(first == nil); #expect(next?.at == right)
+}
