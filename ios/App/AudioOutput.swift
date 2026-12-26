@@ -35,10 +35,11 @@ final class AudioOutput {
     private func build() {
         guard let (synth, recorder, rate) = live else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!, bus = AVAudioMixerNode()
+        let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!, bus = AVAudioMixerNode(), level = SoundLevel.shared
         let n = AVAudioSourceNode(format: f) { _, _, count, list in
             let b = UnsafeMutableAudioBufferListPointer(list)
-            synth.render(left: b[0].mData!.assumingMemoryBound(to: Float.self), right: b[1].mData!.assumingMemoryBound(to: Float.self), frames: Int(count)); return noErr
+            let l = b[0].mData!.assumingMemoryBound(to: Float.self), r = b[1].mData!.assumingMemoryBound(to: Float.self)
+            synth.render(left: l, right: r, frames: Int(count)); level.feed(l, r, frames: Int(count), rate: rate); return noErr
         }
         engine.attach(n); engine.attach(bus); engine.connect(n, to: bus, format: f); engine.connect(bus, to: engine.mainMixerNode, format: f)
         if let recorder { bus.installTap(onBus: 0, bufferSize: 4096, format: f) { b, _ in recorder.write(b) } }

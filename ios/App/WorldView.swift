@@ -35,7 +35,7 @@ struct WorldView: UIViewRepresentable {
     init(_ m: RunModel) { model = m }
 
     func attach(_ v: ARView) {
-        view = v; v.scene.addAnchor(root)
+        view = v; v.scene.addAnchor(root); Ring.warm()
         if model.isDemo {
             ground = 0; v.scene.addAnchor({ let a = AnchorEntity(world: .zero); camera.camera.fieldOfViewInDegrees = 62; a.addChild(camera); return a }())
             if let d = model.demo { let s = Scenery(model.network, truth: d.truth); scenery = s; root.addChild(s.root); s.light(v) }
@@ -115,10 +115,11 @@ struct WorldView: UIViewRepresentable {
             }
             #endif
         }
-        place(cam)
+        SoundLevel.shared.advance(dt); place(cam)
         // Пройденные ворота разлетаются вокруг бегуна.
         bursting = bursting.filter { b in
-            let k = Float((time - b.t) / 0.5); if k > 1 { b.e.removeFromParent(); return false }
+            let k = Float((time - b.t) / (b.e is Ring ? 0.8 : 0.5)); if k > 1 { b.e.removeFromParent(); return false }
+            if let r = b.e as? Ring { r.update(time: time, sound: .shared, camera: cam, burst: k); return true }
             b.e.scale = .one * (1 + k * 0.9); b.e.components.set(OpacityComponent(opacity: 1 - k)); return true
         }
     }
@@ -134,12 +135,13 @@ struct WorldView: UIViewRepresentable {
         let ids = Set(near.map(\.id))
         for (id, x) in shown where !ids.contains(id) { x.removeFromParent(); shown[id] = nil }
         for g in near {
-            let e = shown[g.id] ?? { let n = Props.gate(g); root.addChild(n); shown[g.id] = n; return n }()
+            let e = shown[g.id] ?? { let n = Ring.gate(g) ?? Props.gate(g); root.addChild(n); shown[g.id] = n; return n }()
             let pos = spot(g.position), d = simd_distance(SIMD2(pos.x, pos.z), SIMD2(cam.x, cam.z))
             e.position = pos; e.orientation = facing(g.direction)
             // Издали арка чуть больше настоящей, чтобы её было видно с 50 м на солнце.
             e.scale = .one * (1 + min(0.7, max(0, d - 25) * 0.012))
-            let emblem = e.children[0]; emblem.position.y = 2.7 + sin(Float(time) * 2 + Float(g.id % 7)) * 0.1; emblem.scale = .one * (1 + 0.12 * Float(pow(1 - model.beat(), 2)))
+            if let r = e as? Ring { r.update(time: time, sound: .shared, camera: cam) }
+            else { let emblem = e.children[0]; emblem.position.y = 2.7 + sin(Float(time) * 2 + Float(g.id % 7)) * 0.1; emblem.scale = .one * (1 + 0.12 * Float(pow(1 - model.beat(), 2))) }
             e.components.set(OpacityComponent(opacity: min(1, max(0, (Float(Self.sight) - d) / 30))))
         }
         placeSigns(run, cam)
@@ -186,7 +188,7 @@ struct WorldView: UIViewRepresentable {
         p.closeSubpath(); return p
     }
     /// Картинка на табличке: значок и подпись.
-    private static func picture(_ key: String, size: CGSize, _ draw: @escaping (CGRect) -> Void) -> any RealityKit.Material {
+    static func picture(_ key: String, size: CGSize, _ draw: @escaping (CGRect) -> Void) -> any RealityKit.Material {
         if let m = pictures[key] { return m }
         let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false
         let image = UIGraphicsImageRenderer(size: size, format: f).image { _ in draw(CGRect(origin: .zero, size: size)) }
@@ -194,17 +196,17 @@ struct WorldView: UIViewRepresentable {
         if let c = image.cgImage, let t = try? TextureResource(image: c, options: .init(semantic: .color)) { m = UnlitMaterial(); m.color = .init(tint: .white, texture: .init(t)); m.blending = .transparent(opacity: .init(floatLiteral: 1)); m.opacityThreshold = 0.05 }
         pictures[key] = m; return m
     }
-    private static func icon(_ name: String, in r: CGRect) {
-        guard let i = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 200, weight: .bold))?.withTintColor(.white, renderingMode: .alwaysOriginal) else { return }
+    static func icon(_ name: String, in r: CGRect, _ color: UIColor = .white) {
+        guard let i = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 200, weight: .bold))?.withTintColor(color, renderingMode: .alwaysOriginal) else { return }
         let k = min(r.width / i.size.width, r.height / i.size.height), s = CGSize(width: i.size.width * k, height: i.size.height * k); i.draw(in: CGRect(x: r.midX - s.width / 2, y: r.midY - s.height / 2, width: s.width, height: s.height))
     }
-    private static func text(_ t: String, in r: CGRect) {
+    static func text(_ t: String, in r: CGRect) {
         var size = r.height; var a: [NSAttributedString.Key: Any] = [:]
         repeat { a = [.font: UIFont.systemFont(ofSize: size, weight: .heavy), .foregroundColor: UIColor.white]; size *= 0.94 } while (t as NSString).size(withAttributes: a).width > r.width
         let s = (t as NSString).size(withAttributes: a); (t as NSString).draw(at: CGPoint(x: r.midX - s.width / 2, y: r.midY - s.height / 2), withAttributes: a)
     }
     /// Табличка видна с обеих сторон.
-    private static func board(_ w: Float, _ h: Float, _ m: any RealityKit.Material) -> Entity {
+    static func board(_ w: Float, _ h: Float, _ m: any RealityKit.Material) -> Entity {
         let e = Entity(), plane = mesh("board \(w) \(h)") { .generatePlane(width: w, height: h) }
         for (z, a) in [(Float(0.32), Float(0)), (-0.32, .pi)] { let p = ModelEntity(mesh: plane, materials: [m]); p.position.z = z; p.orientation = simd_quatf(angle: a, axis: [0, 1, 0]); e.addChild(p) }
         return e
