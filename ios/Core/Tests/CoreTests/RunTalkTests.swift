@@ -32,7 +32,8 @@ struct Jog {
     // 2,8 м/с - это 5:57 на километр.
     #expect(Array(j.ids(.distance).prefix(5)) == ["km-0-5", "km-1", "pace-6-00", "km-1-5", "km-2"]); #expect(j.ids(.distance).filter { $0.hasPrefix("km") }.count == 10)
     #expect(j.ids(.ask).count == 2); #expect(j.ids(.answer).allSatisfy { $0.hasPrefix("talk-easy") }); #expect(j.ids(.answer).count == 2); #expect(j.ids(.joke).count <= 3)
-    let extra = j.said.filter { ![.distance, .fork, .answer].contains($0.line.kind) }.map(\.at)
+    // Приветствие на старте не в счёт: первый вопрос приходит через две минуты бега.
+    let extra = j.said.filter { ![.distance, .fork, .answer, .start].contains($0.line.kind) }.map(\.at)
     for (a, b) in zip(extra, extra.dropFirst()) { #expect(b - a >= 120) }
 }
 @Test func paceIsKeptQuietForWalkersAndSprinters() throws {
@@ -100,7 +101,7 @@ func approach(_ j: inout Jog, id: Int, _ exits: [Crossing.Exit], busy: Bool = fa
     #expect(j.ids(.fork).count == 1); #expect(k.ids(.fork).isEmpty)
 }
 @Test func deniedMicrophoneEndsQuestionsAndNothingElse() throws {
-    var j = try Jog(.unknown); j.go(170); #expect(j.asksForMicrophone.isEmpty)
+    var j = try Jog(.unknown); j.go(110); #expect(j.asksForMicrophone.isEmpty)
     j.go(120); #expect(!j.asksForMicrophone.isEmpty); #expect(j.ids(.ask).isEmpty)
     j.talk.microphone = .denied; let n = j.asksForMicrophone.count; j.go(20 * 60)
     #expect(j.asksForMicrophone.count == n); #expect(j.ids(.ask).isEmpty); #expect(j.ids(.distance).contains("km-2")); #expect(!j.ids(.joke).isEmpty)
@@ -109,13 +110,28 @@ func approach(_ j: inout Jog, id: Int, _ exits: [Crossing.Exit], busy: Bool = fa
     var j = try Jog(.unknown); j.talk.voice = false; j.go(15 * 60); #expect(j.said.isEmpty); #expect(j.asksForMicrophone.isEmpty)
     j.talk.voice = true; j.go(5); #expect(!j.ids(.distance).contains { $0.hasPrefix("km-2") })
 }
-@Test func questionComesAfterThreeEvenMinutesAndTheAnswerFollows() throws {
+@Test func questionComesAfterTwoEvenMinutesAndTheAnswerFollows() throws {
     for (b, tag) in [(RunTalk.Breath.easy, "talk-easy"), (.hard, "talk-hard"), (.none, "talk-none")] {
         var j = try Jog(); j.answer = b; j.go(6 * 60)
-        let q = try #require(j.said.first { $0.line.kind == .ask }); #expect(q.at > 180); #expect(j.ids(.answer).first?.hasPrefix(tag) == true)
+        let q = try #require(j.said.first { $0.line.kind == .ask }); #expect((120...150).contains(q.at)); #expect(j.ids(.answer).first?.hasPrefix(tag) == true)
     }
     // Микрофон не ответил: она не ждёт вечно.
     var j = try Jog(); j.answer = nil; j.go(12 * 60); #expect(j.ids(.answer).isEmpty); #expect(j.ids(.distance).contains("km-1-5"))
+}
+@Test func beginnerWhoRunsAMinuteAndWalksAMinuteAndAHalfIsAskedWhileRunning() throws {
+    var j = try Jog()
+    for _ in 0..<5 {
+        for (seconds, gait, speed) in [(60.0, Drive.Gait.running, 2.6), (90, .walking, 1.3)] {
+            j.go(seconds) { $0.gait = gait; $0.speed = speed }
+        }
+    }
+    let asked = j.said.filter { $0.line.kind == .ask }.map(\.at), first = try #require(asked.first); #expect(first < 7 * 60)
+    // Спрашивает на бегу, а не на шаге и не с первых шагов после отдыха.
+    #expect(asked.allSatisfy { (40...60).contains($0.truncatingRemainder(dividingBy: 150)) })
+}
+@Test func phoneInThePocketWithoutTheMicrophoneStillHearsTheRest() throws {
+    // Запрос с погашенным экраном показать нельзя, поэтому ответа на него нет всю пробежку.
+    var j = try Jog(.unknown); j.go(20 * 60); #expect(!j.asksForMicrophone.isEmpty); #expect(!j.ids(.joke).isEmpty); #expect(j.ids(.distance).contains("km-2"))
 }
 @Test func fasterStepBringsTheSecondQuestionSooner() throws {
     func second(_ faster: Bool) throws -> Double { var j = try Jog(); j.go(5 * 60); j.go(15 * 60) { $0.cadence = faster ? 176 : 160 }; let a = j.said.filter { $0.line.kind == .ask }.map(\.at); #expect(a.count == 2); return a[1] - a[0] }

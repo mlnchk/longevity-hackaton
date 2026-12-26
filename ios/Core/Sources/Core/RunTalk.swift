@@ -57,8 +57,11 @@ public struct RunTalk: Sendable {
     /// Секунды между репликами, между развилками, между шутками и между вопросами.
     /// Дистанцию, развилки и арки пауза между репликами не считает: они привязаны к месту.
     static let gap = 120.0, forkGap = 75.0, jokeGap = 480.0, askGap = 480.0
-    /// Сколько вопросов за пробежку и сколько ровного бега до первого.
-    static let asks = 2, steady = 180.0
+    /// Сколько вопросов за пробежку, сколько ровного бега до первого и сколько из него подряд перед самим вопросом.
+    /// Новички чередуют бег и шаг, поэтому бег складывается, пока отдых не затянулся дольше `rest`.
+    static let asks = 2, steady = 120.0, stint = 40.0, rest = 180.0
+    /// Первый вопрос ждёт после другой реплики меньше, чем шутка: на короткой пробежке второго случая не будет.
+    static let askBreather = 20.0
     /// Дистанцию говорим не позже чем через столько секунд после отметки.
     static let fresh = 35.0
     /// Одно соло короче. Если музыка занята дольше, соло идут подряд и ждать нечего.
@@ -100,7 +103,7 @@ public struct RunTalk: Sendable {
     private var solos = 0, soloAt = -1000.0, cheer = false
     private var passedFork: Int?, busySince: Double?
     private var mark = 0, split: (at: Double, moving: Double) = (0, 0), moving = 0.0, due: (ids: [String], at: Double)?
-    private var running = 0.0, off = 0.0, resting = 0.0, back: Double?, walkDone = false
+    private var running = 0.0, stint = 0.0, off = 0.0, requestAt = -1000.0, resting = 0.0, back: Double?, walkDone = false
     private var asked: [(at: Double, cadence: Double)] = [], waiting = false, breath: (answer: Breath, at: Double)?
     private var beat = 0.0, faster = 0.0, started = false, over = false
 
@@ -124,12 +127,15 @@ public struct RunTalk: Sendable {
         let soon = m.crossing.map { $0.id != passedFork && $0.distance < 75 && m.time - forkAt > Self.forkGap - 12 && !worth($0, m.genre).isEmpty } ?? false
         // Голограмма рядом ждать не может. Если до развилки ещё далеко, успеет сказать и про неё, и про развилку.
         guard !soon else { return (m.crossing?.distance ?? 0) > m.speed * (5 + Self.forkBreather + 4) ? hologram(m) : nil }
+        // Созревший вопрос важнее необязательных реплик: место для него находится редко.
+        let ripe = microphone == .allowed && ripe(m)
+        if ripe, !busy(m), let a = ask(m) { return a }
         if let a = arch(m) { return a }
         if let h = hologram(m) { return h }
-        guard !m.busy || (busySince.map { m.time - $0 > Self.chain } ?? false) else { return nil }
-        if praise, m.time - spokeAt > 3 { praise = false; if due == nil, !crowded(m), m.time - dropAt < Self.drop + 6, fits(m), let r = (unwrapped ? pick("reveal") : nil) ?? pick("drop") { return say(.drop, [r]) } }
+        guard !busy(m) else { return nil }
+        if praise, m.time - spokeAt > 3 { praise = false; if due == nil, !ripe, !crowded(m), m.time - dropAt < Self.drop + 6, fits(m), let r = (unwrapped ? pick("reveal") : nil) ?? pick("drop") { return say(.drop, [r]) } }
         if cheer, m.time - soloAt > Self.soloWord { cheer = false }
-        if cheer, due == nil, !crowded(m), m.time - spokeAt > Self.breather, fits(m), !archSoon(m), let r = pick("solo") { cheer = false; return say(.solo, [r]) }
+        if cheer, due == nil, !ripe, !crowded(m), m.time - spokeAt > Self.breather, fits(m), !archSoon(m), let r = pick("solo") { cheer = false; return say(.solo, [r]) }
         // Реплика про арку вот-вот подойдёт: остальное подождёт. Километр ждёт недолго, иначе устареет.
         if !started { return small(m) }
         if archSoon(m), due.map({ m.time - $0.at < 10 }) ?? true { return nil }
@@ -187,12 +193,12 @@ public struct RunTalk: Sendable {
         beat += (m.cadence - beat) * (1 - exp(-dt / 20))
         if m.gait == .running {
             // Короткая заминка ровный бег не обнуляет.
-            off = 0; if m.even { running += dt }
+            off = 0; if m.even { running += dt; stint += dt }
             if let b = back, m.time - b > 20 { back = nil }
             if resting > 60 { back = m.time }
             resting = 0; walkDone = false
         } else {
-            off += dt; resting += dt; back = nil; if off > 5 { running = 0; faster = 0 }
+            off += dt; resting += dt; back = nil; if off > 5 { stint = 0; faster = 0 }; if off > Self.rest { running = 0 }
         }
         if let a = asked.last, m.gait == .running, beat > a.cadence * 1.06 { faster += dt } else { faster = 0 }
         let k = Int(m.distance / 500)
@@ -290,14 +296,21 @@ public struct RunTalk: Sendable {
 
     // MARK: разговорный темп
 
+    /// Набегал на вопрос. Место для него ещё нужно найти.
+    private func ripe(_ m: Moment) -> Bool {
+        guard microphone != .denied, asked.count < Self.asks, m.gait == .running, m.even, stint > Self.stint, running > Self.steady else { return false }
+        return asked.last.map { m.time - $0.at > Self.askGap || faster > 90 } ?? true
+    }
     private mutating func ask(_ m: Moment) -> Act? {
-        guard microphone != .denied, asked.count < Self.asks, eta(m) > Self.askRoom, soloEta(m) > Self.askRoom - Self.hush + Self.soloHush, m.gait == .running, m.even, m.time - otherAt > Self.gap, m.time - spokeAt > 20 else { return nil }
+        guard ripe(m), eta(m) > Self.askRoom, soloEta(m) > Self.askRoom - Self.hush + Self.soloHush, m.time - spokeAt > Self.askBreather, asked.isEmpty || m.time - otherAt > Self.gap else { return nil }
         if let c = m.crossing, c.distance < 25 { return nil }
-        if let a = asked.last { guard m.time - a.at > Self.askGap && running > Self.steady || faster > 90 else { return nil } } else { guard running > Self.steady else { return nil } }
-        guard microphone == .allowed else { return .requestMicrophone }
+        // С телефоном в кармане запрос не покажешь. Остальное из-за него молчать не должно.
+        guard microphone == .allowed else { guard m.time - requestAt > 10 else { return nil }; requestAt = m.time; return .requestMicrophone }
         guard let r = pick("talk-ask") else { return nil }
         asked.append((m.time, beat)); faster = 0; waiting = true; return say(.ask, [r])
     }
+    /// Музыка занята соло или сменой жанра. Если занята давно, соло идут подряд и ждать нечего.
+    private func busy(_ m: Moment) -> Bool { m.busy && !(busySince.map { m.time - $0 > Self.chain } ?? false) }
 
     // MARK: остальное
 
