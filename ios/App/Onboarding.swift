@@ -287,7 +287,7 @@ struct Tuning: Codable, Equatable {
         return Around(lanes: lanes, gates: gates, goal: step == .out ? target.map { ($0.position - here, $0.genre.color) } : nil, facing: facing, seen: step == .around && stage == .live ? turn.least + base...turn.most + base : nil)
     }
     private func findGoal() {
-        let here = game.here, near = game.run?.near(here, radius: 600).filter { !$0.isRare }.min { simd_distance($0.position, here) < simd_distance($1.position, here) }
+        let here = game.here, near = game.run?.near(here, radius: 600).min { simd_distance($0.position, here) < simd_distance($1.position, here) }
         // Цель не прыгает между двумя почти одинаково близкими воротами.
         if let t = target, let run = game.run, run.gates[t.id] != nil, let near, simd_distance(t.position, here) < simd_distance(near.position, here) + 15 {} else { target = near }
         roads = !(game.run?.lanes ?? []).isEmpty

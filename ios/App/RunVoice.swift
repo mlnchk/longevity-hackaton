@@ -63,6 +63,8 @@ import SwiftUI
         case nil: break
         }
     }
+    /// Пробежал арку: дальше восемь тактов слышно только музыку.
+    func passed() { talk.passed() }
     func finish() { hush(); if let l = talk.finish() { say(l.remarks, l.kind.rawValue) } }
     /// Замолкает сразу и отпускает музыку.
     func hush() { saying?.cancel(); saying = nil; speaker.stop(); if speaking { duck(false) }; speaking = false; deafen(); line = nil }

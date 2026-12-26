@@ -93,6 +93,7 @@ import UIKit
     let voice = RunVoice()
     /// Развилка впереди и когда её искали. Когда последний раз сменился жанр.
     @ObservationIgnored private var crossing: (at: Double, next: Crossing?) = (-10, nil)
+    @ObservationIgnored private var proof: Crossing?
     @ObservationIgnored private var turned = -10.0
     @ObservationIgnored private var meter = MovementMeter()
     /// Кто солировал и что звучало в прошлый раз: об изменении говорит надпись.
@@ -338,7 +339,7 @@ import UIKit
         genre = genres.first; run?.pick(genres, under: genre); mapVersion += 1
         player = StemPlayer(genre: genre, seed: seed); music = player?.now; heard = (nil, genre); noted = (-10, ""); ahead = nil; fork = nil
         if let player { recorder = Recorder(sampleRate: player.rate); audio.listens = voice.hears; audio.play(player, into: recorder) } else { recorder = nil }
-        crossing = (-10, nil); turned = -10; voice.duck = { [audio] in audio.duck($0) }; voice.clear = { [audio] in audio.duck($0, for: .microphone) }; voice.openMicrophone = { [audio] in audio.openMicrophone() && audio.listens };
+        crossing = (-10, nil); proof = nil; turned = -10; voice.duck = { [audio] in audio.duck($0) }; voice.clear = { [audio] in audio.duck($0, for: .microphone) }; voice.openMicrophone = { [audio] in audio.openMicrophone() && audio.listens };
         voice.loudness = { [audio] in AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker } ? audio.loudness : nil }; voice.note = { [weak self] in self?.recorder?.note($0) }; voice.begin(seed: seed)
         panel = Panel(); grip = Grip(); pulling = false; coveredAt = nil; heated = false; lens = .live; trackingIssue = nil; arPosition = nil
         #if DEBUG
@@ -491,9 +492,15 @@ import UIKit
     /// Рассказывает Саманте, что происходит. Во время соло и смены жанра она молчит.
     private func talk() {
         guard let run else { return }
-        if clock - crossing.at > 0.5 { crossing = (clock, run.crossing()) }
+        if clock - crossing.at > 0.5 {
+            // Обещание «налево - hyperpop» проверяется один раз, когда развилка уже близко.
+            var c = run.crossing(); if let x = c, x.distance < 50 { if proof?.id != x.id { proof = run.proven(x) }; c = proof.map { Crossing(id: x.id, distance: x.distance, exits: $0.exits, arriving: x.arriving) } }
+            crossing = (clock, c)
+        }
         voice.step(.init(time: clock, distance: run.distance, speed: track.speed, gait: movement.gait, cadence: movement.cadence, even: movement.trend == .even, genre: run.genre,
-                         busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next, arch: run.ahead.flatMap { $0.closing ? .init(id: $0.gate.id, distance: $0.distance) : nil }))
+                         busy: music.map { $0.lead != nil || $0.genre != run.genre } ?? false || clock - turned < 4, crossing: crossing.next, arch: run.ahead.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing) },
+                         // Нарастание по кнопке тоже место музыки.
+                         nearest: rehearsal != nil ? 0 : run.gates.values.map { simd_distance($0.position, here) }.min()))
     }
 
     // MARK: дев-меню
@@ -538,7 +545,7 @@ import UIKit
     func beat() -> Double { phase == .running ? player?.now?.phase ?? 1 : 1 }
     private func passed(_ g: Gate) { rehearsal = nil; hit(id: g.id, g.genre); onPass?(g) }
     private func hit(id: Int, _ g: Genre) {
-        player?.arch(id: id, genre: g); genre = g
+        player?.arch(id: id, genre: g); voice.passed(); genre = g
         flash = (flash.count + 1, g); UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
     }
     /// Бежим, а не идём. Панель принимает цвет жанра.
