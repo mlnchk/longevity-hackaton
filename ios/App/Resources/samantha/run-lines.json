@@ -580,5 +580,173 @@
   "tag": "solo",
   "text": "Same song, better mood.",
   "direction": "Easy, satisfied, almost to herself."
+ },
+ {
+  "id": "holo-left-how-1",
+  "tag": "holo-left",
+  "text": "Ooh, what's that on your left? Point your phone at it.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear. The second sentence is a quick, easy instruction."
+ },
+ {
+  "id": "holo-left-how-2",
+  "tag": "holo-left",
+  "text": "Something's glowing on the left. Point your camera at it.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear. The second sentence is a quick, easy instruction."
+ },
+ {
+  "id": "holo-left-how-3",
+  "tag": "holo-left",
+  "text": "Hey, look left. Hold your phone up to it.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear. The second sentence is a quick, easy instruction."
+ },
+ {
+  "id": "holo-left-1",
+  "tag": "holo-left",
+  "text": "Ooh, what's that on your left?",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-left-2",
+  "tag": "holo-left",
+  "text": "Wait. Did you see that? On the left.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-left-3",
+  "tag": "holo-left",
+  "text": "I think there's something on your left.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-left-4",
+  "tag": "holo-left",
+  "text": "Left side. That was not there yesterday.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-left-5",
+  "tag": "holo-left",
+  "text": "Don't look now. Okay, look. Left.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-left-6",
+  "tag": "holo-left",
+  "text": "There's a weird light on your left.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-right-how-1",
+  "tag": "holo-right",
+  "text": "Ooh, what's that on your right? Point your phone at it.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear. The second sentence is a quick, easy instruction."
+ },
+ {
+  "id": "holo-right-how-2",
+  "tag": "holo-right",
+  "text": "Something's glowing on the right. Point your camera at it.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear. The second sentence is a quick, easy instruction."
+ },
+ {
+  "id": "holo-right-how-3",
+  "tag": "holo-right",
+  "text": "Hey, look right. Hold your phone up to it.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear. The second sentence is a quick, easy instruction."
+ },
+ {
+  "id": "holo-right-1",
+  "tag": "holo-right",
+  "text": "Ooh, what's that on your right?",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-right-2",
+  "tag": "holo-right",
+  "text": "Wait. Did you see that? On the right.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-right-3",
+  "tag": "holo-right",
+  "text": "I think there's something on your right.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-right-4",
+  "tag": "holo-right",
+  "text": "Right side. That was not there yesterday.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-right-5",
+  "tag": "holo-right",
+  "text": "Don't look now. Okay, look. Right.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-right-6",
+  "tag": "holo-right",
+  "text": "There's a weird light on your right.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve. The side must be very clear."
+ },
+ {
+  "id": "holo-any-how-1",
+  "tag": "holo-any",
+  "text": "Something's glowing up ahead. Point your phone at it.",
+  "direction": "Suddenly curious, then a quick, easy instruction."
+ },
+ {
+  "id": "holo-any-1",
+  "tag": "holo-any",
+  "text": "Okay, what is that thing?",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve."
+ },
+ {
+  "id": "holo-any-2",
+  "tag": "holo-any",
+  "text": "Something's glowing up ahead.",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve."
+ },
+ {
+  "id": "holo-any-3",
+  "tag": "holo-any",
+  "text": "I see something shiny. Do you?",
+  "direction": "Suddenly curious, like a friend grabbing your sleeve."
+ },
+ {
+  "id": "holo-open-1",
+  "tag": "holo-open",
+  "text": "Ha! Okay.",
+  "direction": "Quick and amused, in passing. About the find itself, never about who is in the picture."
+ },
+ {
+  "id": "holo-open-2",
+  "tag": "holo-open",
+  "text": "I have no words.",
+  "direction": "Quick and amused, in passing. About the find itself, never about who is in the picture."
+ },
+ {
+  "id": "holo-open-3",
+  "tag": "holo-open",
+  "text": "Well. That happened.",
+  "direction": "Quick and amused, in passing. About the find itself, never about who is in the picture."
+ },
+ {
+  "id": "holo-open-4",
+  "tag": "holo-open",
+  "text": "Nice find.",
+  "direction": "Quick and amused, in passing. About the find itself, never about who is in the picture."
+ },
+ {
+  "id": "holo-open-5",
+  "tag": "holo-open",
+  "text": "Love it.",
+  "direction": "Quick and amused, in passing. About the find itself, never about who is in the picture."
+ },
+ {
+  "id": "holo-open-6",
+  "tag": "holo-open",
+  "text": "Okay, sure.",
+  "direction": "Quick and amused, in passing. About the find itself, never about who is in the picture."
  }
 ]

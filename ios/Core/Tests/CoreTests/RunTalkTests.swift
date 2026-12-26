@@ -190,6 +190,57 @@ private func solos(_ j: inout Jog, _ metres: Double, every: Double, playing: Dou
     #expect(!words.isEmpty); #expect(words.count <= (at.count + 3) / 4); #expect(words.allSatisfy { w in at.last { $0 < w }.map { w - $0 >= 19 } ?? false })
 }
 
+// MARK: голограммы
+
+/// Пробегает мимо голограммы: видит её с 45 метров, пробежав, больше не видит.
+private func pass(_ j: inout Jog, hologram id: Int, _ side: Side?, _ change: (inout RunTalk.Moment) -> Void = { _ in }) {
+    let at = j.m.distance + 60; while j.m.distance < at { j.go(0.25) { change(&$0); let d = at - $0.distance; $0.hologram = d <= 45 ? .init(id: id, distance: max(0, d), side: side) : nil } }; j.m.hologram = nil
+}
+/// Что она сказала про голограммы, словами.
+private func words(_ j: Jog, _ k: RunTalk.Kind = .hologram) -> [String] { j.said.filter { $0.line.kind == k }.map { $0.line.remarks[0].text } }
+
+@Test func hologramGetsOnePhraseWithTheRightSideAndNeverTheSameTwiceInARow() throws {
+    var j = try Jog(.denied), sides: [Side?] = []; j.go(60)
+    for i in 0..<40 { let s: Side? = [.left, .right, .right, nil, .left, .straight][i % 6]; let n = words(j).count; pass(&j, hologram: i, s); j.go(40); let new = words(j).dropFirst(n); #expect(new.count <= 1); if new.count == 1 { sides.append(s) } }
+    let all = words(j); print("голограмм 40, фраз \(all.count), разных \(Set(all).count)"); #expect(all.count >= 36); #expect(Set(all).count >= 18)
+    for (t, s) in zip(all, sides) { let w = t.lowercased(); #expect(!w.contains("left") || s == .left, "\(t)"); #expect(!w.contains("right") || s == .right, "\(t)") }
+    #expect(all.contains { $0.contains("left") } && all.contains { $0.contains("right") })
+    let plain = all.map { $0.lowercased().replacing("left", with: "*").replacing("right", with: "*") }; #expect(zip(plain, plain.dropFirst()).allSatisfy { $0 != $1 })
+}
+@Test func firstHologramPhraseSaysToPointThePhone() throws {
+    for seed in UInt64(1)...12 { for side in [Side.left, .right, nil] {
+        var j = try Jog(.denied); j.talk = RunTalk(try runLines(), seed: seed); j.talk.microphone = .denied; j.go(60); pass(&j, hologram: 1, side)
+        let t = try #require(words(j).first); #expect(t.contains("Point your") || t.contains("Hold your phone up"), "\(t)")
+    } }
+}
+@Test func hologramStaysSilentWhereTheMusicOrTheCountdownNeedsRoom() throws {
+    // Сразу за голограммой арка: последние двенадцать секунд перед ней занимать нельзя.
+    var j = try Jog(.denied); j.go(60); var d = 90.0; pass(&j, hologram: 1, .left) { d -= $0.speed * 0.25; $0.arch = .init(id: 1, distance: d) }
+    #expect(j.said.allSatisfy { $0.line.kind != .hologram })
+    // Отметка в двести метров важнее, и фраза про голограмму её не сдвигает.
+    var k = try Jog(.denied); k.go(200); k.talk.passed(); k.go(60); d = 240; pass(&k, hologram: 1, .left) { d -= $0.speed * 0.25; $0.arch = .init(id: 2, distance: d) }; #expect(k.ids(.arch).first?.hasPrefix("arch-200") == true)
+    // Соло-арка между бегуном и голограммой.
+    var s = try Jog(.denied); s.go(60); d = 25; pass(&s, hologram: 1, .left) { d -= $0.speed * 0.25; $0.solo = max(0, d) }; #expect(words(s).isEmpty)
+}
+@Test func hologramTooCloseToRaiseThePhoneIsLeftAlone() throws {
+    // Договорила другое, когда до голограммы осталось двадцать метров.
+    var j = try Jog(.denied); j.go(60); j.until = j.m.time + 15; pass(&j, hologram: 1, .left); #expect(words(j).isEmpty)
+}
+@Test func openedHologramGetsAShortReactionEveryOtherTime() throws {
+    var j = try Jog(.denied); j.go(60); var n: [Int] = []
+    for i in 0..<10 { pass(&j, hologram: i, .left); j.talk.found(); let was = words(j, .found).count; j.go(40); n.append(words(j, .found).count - was) }
+    #expect(n == [1, 0, 1, 0, 1, 0, 1, 0, 1, 0]); #expect(words(j, .found).allSatisfy { $0.split(separator: " ").count <= 4 })
+    // В тишине после арки не отзывается и потом не догоняет.
+    j.talk.passed(); j.talk.found(); let was = words(j, .found).count; j.go(40); #expect(words(j, .found).count == was)
+}
+@Test func voiceOffSilencesHologramsToo() throws {
+    var j = try Jog(.denied); j.talk.voice = false; j.go(60); for i in 0..<5 { pass(&j, hologram: i, .right); j.talk.found(); j.go(20) }; #expect(j.said.isEmpty)
+}
+@Test func streetFullOfHologramsKeepsHerUnderFourLinesAMinute() throws {
+    var j = try Jog(); j.go(30); for i in 0..<60 { pass(&j, hologram: i, .left); j.talk.found() }
+    let at = j.said.map(\.at); #expect(at.allSatisfy { a in at.filter { (a..<a + 60).contains($0) }.count <= 4 }); #expect(j.ids(.distance).filter { $0.hasPrefix("km") }.count >= 6)
+}
+
 // MARK: настоящие улицы
 
 @Test func sheStaysQuietUntilTheDirectionIsClear() throws {
@@ -200,7 +251,7 @@ private func solos(_ j: inout Jog, _ metres: Double, every: Double, playing: Dou
 }
 /// Двадцать минут по настоящим улицам с настоящей раскладкой арок: сколько она говорит и нет ли длинных серий.
 @Suite struct RunTalkOnTheMapTests {
-    struct Talk { var minutes = 0.0, lines: [(at: Double, line: RunTalk.Line)] = [], arches: [Double] = [], solos: [Double] = [], forks: Set<Int> = [] }
+    struct Talk { var minutes = 0.0, lines: [(at: Double, line: RunTalk.Line)] = [], arches: [Double] = [], solos: [Double] = [], forks: Set<Int> = [], holograms: Set<Int> = [] }
     static func jog(_ n: PathNetwork, from p: P2, seed: UInt64, speed: Double, edge: Double, straight: Double = 0.6) throws -> Talk {
         var me = Wanderer(n, near: p, seed: seed, edge: edge, straight: straight), j = try Jog(); j.talk = RunTalk(try runLines(), seed: seed); j.talk.microphone = .allowed
         var run = Run(network: n, seed: seed, start: me.position, genres: GenreSet(around: .funk)), t = Talk(minutes: 20)
@@ -208,7 +259,10 @@ private func solos(_ j: inout Jog, _ metres: Double, every: Double, playing: Dou
             me.advance(speed * 0.25); if let g = run.move(to: me.position, dt: 0.25).last(where: { !$0.solo }) { t.arches.append(j.m.time); j.talk.passed(surprise: g.surprise) }
             if run.solos.count > t.solos.count { t.solos.append(j.m.time); j.talk.passedSolo() }
             if i % 2 == 0 { j.m.crossing = run.crossing(); if let c = j.m.crossing, c.distance < 45 { t.forks.insert(c.id) } }
-            j.m.speed = speed; j.m.genre = run.genre; j.m.arch = run.drop.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing, surprise: $0.gate.surprise) }; func far(_ solo: Bool) -> Double? { run.far.filter { run.gates[$0.key]?.solo == solo }.values.min() }; j.m.nearest = far(false); j.m.solo = far(true); j.go(0.25)
+            j.m.speed = speed; j.m.genre = run.genre; j.m.arch = run.drop.map { .init(id: $0.gate.id, distance: $0.distance, closing: $0.closing, surprise: $0.gate.surprise) }; func far(_ solo: Bool) -> Double? { run.far.filter { run.gates[$0.key]?.solo == solo }.values.min() }; j.m.nearest = far(false); j.m.solo = far(true)
+            // Голограмму открывает в пятнадцати метрах, каждую третью пробегает мимо.
+            j.m.hologram = run.hologram.map { .init($0) }; if let h = run.hologram { t.holograms.insert(h.hologram.id); if h.distance < 15, h.hologram.id % 3 != 0, run.open(h.hologram.id) { j.talk.found() } }
+            j.go(0.25)
         }
         t.lines = j.said.map { ($0.at, $0.line) }; return t
     }
@@ -221,7 +275,7 @@ private func solos(_ j: inout Jog, _ metres: Double, every: Double, playing: Dou
             perMinute.append(Double(at.count) / t.minutes); crowd.append(busiest); quiet.append(silence)
             // Одна реплика на запись, до четырёх секунд каждая.
             for l in t.lines { let end = l.at + 4 * Double(l.line.ids.count); for a in t.arches where l.at < a + 11.5 && end > a - 8 { late += 1 }; for a in t.solos where l.at < a + 7.5 && end > a - 1 { lateSolo += 1 } }
-            print("\(name) \(speed) м/с: арок \(t.arches.count), соло \(t.solos.count), развилок \(t.forks.count), реплик \(at.count), в минуту \(String(format: "%.1f", Double(at.count) / t.minutes)), больше всего за минуту \(busiest), самая длинная тишина \(Int(silence)) с,", kinds.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: " "))
+            print("\(name) \(speed) м/с: арок \(t.arches.count), соло \(t.solos.count), развилок \(t.forks.count), голограмм \(t.holograms.count), реплик \(at.count), в минуту \(String(format: "%.1f", Double(at.count) / t.minutes)), больше всего за минуту \(busiest), самая длинная тишина \(Int(silence)) с,", kinds.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: " "))
         }
         print("\(name): задето тишины у арок \(late), у соло \(lateSolo)")
         #expect(perMinute.allSatisfy { $0 < 2.5 }); #expect(crowd.allSatisfy { $0 <= 4 }); #expect(late <= 2); #expect(lateSolo <= 2)

@@ -5,11 +5,17 @@ import Foundation
 /// Перед самой аркой и сразу после неё молчит совсем: там говорит музыка.
 /// Очереди нет: реплика, которой не нашлось места вовремя, выбрасывается.
 public struct RunTalk: Sendable {
-    public enum Kind: String, Sendable { case fork, arch, drop, solo, distance, ask, answer, start, walk, back, joke, finish }
+    public enum Kind: String, Sendable { case fork, arch, drop, solo, hologram, found, distance, ask, answer, start, walk, back, joke, finish }
     /// Ближайшая арка, которая меняет жанр: номер, метры до неё по дороге и бежит ли человек именно к ней. На повороте это не сразу ясно, а тишина рядом с аркой нужна всё равно.
     public struct Ahead: Sendable, Equatable {
         public let id: Int, distance: Double, closing: Bool, surprise: Bool
         public init(id: Int, distance: Double, closing: Bool = true, surprise: Bool = false) { self.id = id; self.distance = distance; self.closing = closing; self.surprise = surprise }
+    }
+    /// Неоткрытая голограмма впереди: номер, метры до неё и с какой она стороны. `nil` или `.straight` - сторону не назвать.
+    public struct Hologram: Sendable, Equatable {
+        public let id: Int, distance: Double, side: Side?
+        public init(id: Int, distance: Double, side: Side?) { self.id = id; self.distance = distance; self.side = side }
+        public init(_ h: HologramAhead) { self.init(id: h.hologram.id, distance: h.distance, side: h.side == .left ? .left : h.side == .right ? .right : nil) }
     }
     /// Одна или две записи подряд: «Left, funk.» «Right, garage.»
     public struct Line: Sendable, Equatable { public let kind: Kind, remarks: [Remark]; public var ids: [String] { remarks.map(\.id) } }
@@ -42,8 +48,9 @@ public struct RunTalk: Sendable {
         public var nearest: Double?
         /// То же до ближайшей соло-арки. Она жанр не меняет: о ней не предупреждают, но прямо в ней молчат.
         public var solo: Double?
-        public init(time: Double, distance: Double, speed: Double, gait: Drive.Gait = .running, cadence: Double = 160, even: Bool = true, genre: Genre = .funk, busy: Bool = false, speaking: Bool = false, crossing: Crossing? = nil, arch: Ahead? = nil, nearest: Double? = nil, solo: Double? = nil) {
-            self.time = time; self.distance = distance; self.speed = speed; self.gait = gait; self.cadence = cadence; self.even = even; self.genre = genre; self.busy = busy; self.speaking = speaking; self.crossing = crossing; self.arch = arch; self.nearest = nearest; self.solo = solo
+        public var hologram: Hologram?
+        public init(time: Double, distance: Double, speed: Double, gait: Drive.Gait = .running, cadence: Double = 160, even: Bool = true, genre: Genre = .funk, busy: Bool = false, speaking: Bool = false, crossing: Crossing? = nil, arch: Ahead? = nil, nearest: Double? = nil, solo: Double? = nil, hologram: Hologram? = nil) {
+            self.time = time; self.distance = distance; self.speed = speed; self.gait = gait; self.cadence = cadence; self.even = even; self.genre = genre; self.busy = busy; self.speaking = speaking; self.crossing = crossing; self.arch = arch; self.nearest = nearest; self.solo = solo; self.hologram = hologram
         }
     }
 
@@ -69,6 +76,10 @@ public struct RunTalk: Sendable {
     static let forkBreather = 8.0
     /// Больше стольких реплик за минуту не говорит, сверх этого пройдёт только дистанция.
     static let perMinute = 3
+    /// За сколько метров говорит про голограмму и сколько секунд до неё должно остаться: фраза и миг, чтобы поднять телефон.
+    static let holoFrom = 45.0, holoTo = 30.0, holoRoom = 6.0
+    /// Реакция на открытую голограмму позже стольких секунд уже не к месту.
+    static let foundFresh = 6.0
     /// Вопрос с ответом длится около 18 секунд, и потом ещё тишина перед аркой.
     static let askRoom = 30.0
 
@@ -84,6 +95,7 @@ public struct RunTalk: Sendable {
     private var archAt = -1000.0, archSaid: (id: Int, far: Bool, near: Bool)?, farNext = true, archLines: [String: Int] = [:]
     private var recent: [Double] = []
     private var arches = 0, dropAt = -1000.0, praise = false, unwrapped = false
+    private var holograms: Set<Int> = [], taught = false, holoLines: [String: Int] = [:], holoLast: [String: String] = [:], founds = 0, foundAt = -1000.0
     private var solos = 0, soloAt = -1000.0, cheer = false
     private var passedFork: Int?, busySince: Double?
     private var mark = 0, split: (at: Double, moving: Double) = (0, 0), moving = 0.0, due: (ids: [String], at: Double)?
@@ -99,7 +111,7 @@ public struct RunTalk: Sendable {
         let dt = min(2, max(0, m.time - last.time)); follow(m, dt); last = m
         guard voice else { due = nil; waiting = false; breath = nil; speaking = nil; return nil }
         if m.speaking { return nil }
-        if let k = speaking { speaking = nil; spokeAt = m.time; if k == .fork { forkAt = m.time } else if k == .arch { archAt = m.time } else if k != .distance, k != .drop, k != .solo { otherAt = m.time } }
+        if let k = speaking { speaking = nil; spokeAt = m.time; if k == .fork { forkAt = m.time } else if k == .arch { archAt = m.time } else if k != .distance, k != .drop, k != .solo, k != .hologram, k != .found { otherAt = m.time } }
         // Место музыки: нарастание перед аркой и дроп после неё.
         if hushed(m) { return nil }
 
@@ -109,8 +121,10 @@ public struct RunTalk: Sendable {
         if let f = fork(m) { return f }
         // Скоро говорить про развилку: длинного не начинаем.
         let soon = m.crossing.map { $0.id != passedFork && $0.distance < 75 && m.time - forkAt > Self.forkGap - 12 && !worth($0, m.genre).isEmpty } ?? false
-        guard !soon else { return nil }
+        // Голограмма рядом ждать не может. Если до развилки ещё далеко, успеет сказать и про неё, и про развилку.
+        guard !soon else { return (m.crossing?.distance ?? 0) > m.speed * (5 + Self.forkBreather + 4) ? hologram(m) : nil }
         if let a = arch(m) { return a }
+        if let h = hologram(m) { return h }
         guard !m.busy || (busySince.map { m.time - $0 > Self.chain } ?? false) else { return nil }
         if praise, m.time - spokeAt > 3 { praise = false; if due == nil, !crowded(m), m.time - dropAt < Self.drop + 6, fits(m), let r = (unwrapped ? pick("reveal") : nil) ?? pick("drop") { return say(.drop, [r]) } }
         if cheer, m.time - soloAt > Self.soloWord { cheer = false }
@@ -128,6 +142,8 @@ public struct RunTalk: Sendable {
     public mutating func passed(surprise: Bool = false) { dropAt = last.time; praise = surprise || arches % 3 == 0; unwrapped = surprise; arches += 1 }
     /// Пробежал соло-арку. Слово после неё говорит не чаще, чем после каждой четвёртой.
     public mutating func passedSolo() { soloAt = last.time; cheer = solos % 4 == 0; solos += 1 }
+    /// Открыл голограмму, навёл на неё камеру. Отзывается не чаще, чем на каждую вторую.
+    public mutating func found() { if founds % 2 == 0 { foundAt = last.time }; founds += 1 }
     /// Что услышал микрофон после вопроса.
     public mutating func heard(_ b: Breath) { if waiting { breath = (b, last.time) } }
     /// Вопрос не прозвучал или микрофон не включился: ответа не будет.
@@ -215,6 +231,26 @@ public struct RunTalk: Sendable {
         guard let a = m.arch, a.closing, m.speed > 0.7 else { return false }
         let was = done(a), run = m.speed * 15
         return m.time - archAt > Self.archGap - 15 && ((205...205 + run).contains(a.distance) && !was.far && arches > 0 && (farNext || m.gait != .running) || (105...105 + run).contains(a.distance) && !was.near && (!was.far || m.gait != .running))
+    }
+
+    // MARK: голограммы
+
+    /// Одна фраза на голограмму. Первая за пробежку говорит, что делать: навести телефон.
+    private mutating func hologram(_ m: Moment) -> Act? {
+        guard !crowded(m), !archSoon(m), fits(m) else { return nil }
+        if m.time - foundAt < Self.foundFresh, m.time - spokeAt > 1.5, let r = fresh("holo-open", ["holo-open"]) { foundAt = -1000; return say(.found, [r]) }
+        guard let h = m.hologram, !holograms.contains(h.id), (Self.holoTo...Self.holoFrom).contains(h.distance), m.speed > 0.7, h.distance / m.speed > Self.holoRoom, m.time - spokeAt > Self.forkBreather else { return nil }
+        let side: Side? = h.side == .straight ? nil : h.side
+        guard let r = fresh("holo", ["holo-any"] + (side.map { ["holo-\($0.rawValue)"] } ?? []), only: taught ? nil : "-how-") else { return nil }
+        holograms.insert(h.id); taught = true; return say(.hologram, [r])
+    }
+    /// Случайная из тех, что звучали реже всех, и не та, что в прошлый раз. Фразы здесь не кончаются. «Слева» и «справа» - одна и та же фраза.
+    private mutating func fresh(_ kind: String, _ tags: [String], only: String? = nil) -> Remark? {
+        func key(_ r: Remark) -> String { r.id.replacing("-left", with: "").replacing("-right", with: "") }
+        let all = left.filter { r in tags.contains(r.tag) && (only.map { r.id.contains($0) } ?? true) && key(r) != holoLast[kind] }
+        guard let least = all.map({ holoLines[key($0), default: 0] }).min() else { return nil }
+        let fit = all.filter { holoLines[key($0), default: 0] == least }, r = fit[min(fit.count - 1, Int(random.unit() * Double(fit.count)))]
+        holoLines[key(r), default: 0] += 1; holoLast[kind] = key(r); return r
     }
 
     // MARK: развилки
