@@ -30,6 +30,12 @@ public struct MovementMeter: Sendable {
     /// Сколько секунд нет движения и сколько оно уже длится, если шаги не слышны.
     private var still = 0.0, going = 0.0
     private var quick = 0.0, calm = 0.0
+    /// Последний уверенный бег: темп и сила тряски. По нему видно, что шаг пропущен, а не что человек пошёл.
+    private var solid: (cadence: Double, force: Double)?
+    /// Сколько секунд шаги похожи на ходьбу, хотя только что был бег.
+    private var slowing = 0.0, mapped = false
+    /// Бег трясёт телефон сильнее ходьбы, g. И столько секунд ходьбы нужно, чтобы поверить, что бег кончился.
+    static let hard = 0.35, patience = 2.5
     private var fake: (cadence: Double, broken: Bool)?
 
     public init() {}
@@ -70,7 +76,8 @@ public struct MovementMeter: Sendable {
     }
 
     /// `cadence` - шагомер телефона, 0, если он молчит. `speed` - скорость по карте, м/с.
-    public mutating func update(speed: Double, cadence phone: Double, dt: Double) {
+    /// `activity` - идёт человек или бежит по мнению iOS. И шагомер, и она отстают на несколько секунд, поэтому свои шаги главнее.
+    public mutating func update(speed: Double, cadence phone: Double, activity: Drive.Gait? = nil, dt: Double) {
         guard dt > 0, speed.isFinite, phone.isFinite else { return }
         let felt = clock - shaken < 1 && shaken >= 0
         if !felt { clock += dt }
@@ -86,12 +93,26 @@ public struct MovementMeter: Sendable {
             if stopped { gaps = [] }
             // Телефон несут так ровно, что ударов не видно: верим шагомеру вместе со скоростью, но не сразу.
             if pace == 0, phone > 0, speed > 0.7 { going += dt; if going > 2.5 { pace = phone; source = .phone } } else { going = 0 }
+            let force = power.squareRoot(), hard = force > max(Self.hard, (solid?.force ?? 0) * 0.55)
             // Телефон в качающейся руке даёт один удар на два шага, на поясе бывает два на шаг.
-            if pace > 0, phone > 60 { if abs(pace * 2 / phone - 1) < 0.2 { pace *= 2 } else if abs(pace / 2 / phone - 1) < 0.2 { pace /= 2 } }
-            // Сбитый шаг путает счёт: темп берём у шагомера.
-            if pace > 0, phone > 60, movement.steadiness < 0.6 { pace = phone; source = .phone }
-            // По карте человек бежит, а шаги не сошлись: верим карте.
-            if pace > 0, pace < 126, speed > 2.3 { pace = phone > 134 ? phone : min(180, 110 + speed * 18); source = phone > 134 ? .phone : .speed }
+            // Бег пополам не делим: сразу после старта шагомер ещё помнит ходьбу и показывает около ста.
+            if pace > 0, phone > 60 {
+                if abs(pace * 2 / phone - 1) < 0.2, pace < 70 || hard { pace *= 2 } else if abs(pace / 2 / phone - 1) < 0.2, pace > 190 || !hard { pace /= 2 }
+            }
+            // Удар одной ноги слабее и потерялся: темп упал ровно вдвое, а трясёт как на бегу.
+            if hard, pace > 60, pace < 105, solid.map({ abs(pace * 2 / $0.cadence - 1) < 0.2 }) ?? (activity == .running) { pace *= 2 }
+            // Сбитый шаг путает счёт: темп берём у шагомера. Но если он спорит с тряской, он отстал.
+            if pace > 0, phone > 60, movement.steadiness < 0.6 {
+                if hard == (phone > 134) { pace = phone; source = .phone } else if hard { pace = solid?.cadence ?? pace }
+            }
+            // По карте человек бежит, а шаги не сошлись: верим карте. Уходит не на той же скорости, иначе темп мигает.
+            mapped = pace > 0 && pace < 126 && speed > (mapped ? 1.9 : 2.3)
+            if mapped { pace = phone > 134 ? phone : min(180, 110 + speed * 18); source = phone > 134 ? .phone : .speed }
+            if source == .steps, pace > 134, hard {
+                let k = 1 - exp(-dt / 2), was = solid ?? (pace, force); solid = (was.cadence + (pace - was.cadence) * k, was.force + (force - was.force) * k)
+            }
+            // На ходьбу переходит не сразу, остановку слышно сразу.
+            if movement.gait == .running, pace > 0, pace <= 126 { slowing += dt; if slowing < Self.patience { pace = movement.cadence } else { solid = nil } } else { slowing = 0 }
             body = min(1, max(0, (power.squareRoot() - 0.08) / 1.1))
             if gaps.count >= 6 {
                 // Пропущенный удар даёт двойной промежуток: сравниваем с серединой, а не со средним.
@@ -108,7 +129,7 @@ public struct MovementMeter: Sendable {
         movement.cadence = pace
         var goal = Self.energy(cadence: pace)
         // Чем резче движения для такого темпа, тем горячее.
-        if let body, pace > 0 { goal = min(1, max(0.08, goal + min(0.1, max(-0.06, (body - goal * 0.9) * 0.3)))) }
+        if let body, pace > 0 { goal = min(1, max(0.08, goal + min(0.05, max(-0.02, (body - goal * 0.9) * 0.3)))) }
         movement.energy += (goal - movement.energy) * (1 - exp(-dt / (pace <= 0 ? 0.3 : 0.45)))
         quick += (goal - quick) * (1 - exp(-dt / 0.7)); calm += (goal - calm) * (1 - exp(-dt / 4))
         let d = quick - calm

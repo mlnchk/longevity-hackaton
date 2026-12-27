@@ -39,7 +39,7 @@ private func level(_ b: Arranger.Beat, _ l: Layer) -> Double { b.levels[l.rawVal
 }
 
 @Test func onTheEdgeBetweenTwoStatesTheMusicDoesNotFlicker() {
-    for edge in [127.0, 163] {
+    for edge in [127.0, 155] {
         var s = Session(library, edge); s.play(16); for i in 0..<60 { s.arranger.move(pace(edge + (i % 2 == 0 ? 2 : -2))); s.play(2) }
         #expect(Set(s.beats[16...].map(\.state)).count == 1, "у \(edge)")
     }

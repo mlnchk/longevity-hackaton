@@ -132,8 +132,8 @@ public struct Arranger: Sendable {
         Sound(drums: 1, bass: 0.95, band: 0.5, plain: 0, pad: 0, bright: 0.85, tops: 0.8, drive: 0, lead: 1.1),   // живой бит, мелодия сзади
         Sound(drums: 1.1, bass: 1.05, band: 1.15, plain: 0.3, pad: 0, bright: 1, tops: 1.25, drive: 0.6, lead: 2), // вся группа, верх открыт
     ]
-    /// С какой `Movement.energy` музыка переходит на трусцу и на бег и ниже какой возвращается: 130 и 166 шагов в минуту вверх, 123 и 160 вниз.
-    private static let up = [0.5, 0.83], down = [0.44, 0.77]
+    /// С какой `Movement.energy` музыка переходит на трусцу и на бег и ниже какой возвращается: 130 и 158 шагов в минуту вверх, 123 и 152 вниз.
+    private static let up = [0.5, 0.755], down = [0.44, 0.7]
 
     public let tracks: [StemTrack]
     public private(set) var state = State.stand, bpm: Double

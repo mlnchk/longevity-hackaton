@@ -115,6 +115,9 @@ import UIKit
     @ObservationIgnored private let audio = AudioOutput()
     @ObservationIgnored private let location = CLLocationManager()
     @ObservationIgnored private let pedometer = CMPedometer()
+    /// Идёт человек или бежит по мнению iOS. Отстаёт на несколько секунд, поэтому только подсказывает.
+    @ObservationIgnored private let sense = CMMotionActivityManager()
+    @ObservationIgnored private var activity: Drive.Gait?
     @ObservationIgnored private let motion = CMMotionManager()
     @ObservationIgnored private var grip = Grip()
     @ObservationIgnored private var coveredAt: Double?
@@ -319,7 +322,15 @@ import UIKit
         if CMPedometer.isCadenceAvailable() {
             pedometer.startUpdates(from: .now) { [weak self] d, _ in
                 let c = d?.currentCadence?.doubleValue
-                Task { @MainActor in if let self, let c { self.steps = (c * 60, self.clock) } }
+                Task { @MainActor in if let self, let c { self.steps = (c * 60, self.clock); self.recorder?.hear("phone \(Int(c * 60))") } }
+            }
+        }
+        if CMMotionActivityManager.isActivityAvailable() {
+            sense.startActivityUpdates(to: .main) { [weak self] a in
+                guard let a else { return }
+                let now: Drive.Gait? = a.confidence == .low ? nil : a.running ? .running : a.walking ? .walking : a.stationary ? .standing : nil
+                let told = "ios \(a.running ? "running" : a.walking ? "walking" : a.stationary ? "standing" : a.cycling ? "cycling" : a.automotive ? "driving" : "unknown") \(["low", "medium", "high"][min(2, max(0, a.confidence.rawValue))])"
+                MainActor.assumeIsolated { guard let self else { return }; self.activity = now; self.recorder?.hear(told) }
             }
         }
     }
@@ -331,7 +342,7 @@ import UIKit
         demo = d; rebuild(at: d.position); begin()
     }
     private func begin() {
-        aligner = Aligner(); meter = MovementMeter(); movement = Movement(); clock = 0; steps = (0, -100); lastUI = 0; lastAR = -10; shook = nil; simulate()
+        aligner = Aligner(); meter = MovementMeter(); movement = Movement(); clock = 0; steps = (0, -100); activity = nil; lastUI = 0; lastAR = -10; shook = nil; simulate()
         target = nil; seconds = 0; speed = 0; rehearsal = nil; pace = (0, -10); playback = nil; warp = 1; lastMark = 0; lastKeep = 0
         // Мир намечен от места старта: дорога под ногами и музыка начинают с одного жанра.
         rebuild(at: here)
@@ -357,7 +368,7 @@ import UIKit
         say(player == nil ? "No tracks in this build, running without music" : !canSee ? "No camera, playing on the map" : network.playable.isEmpty ? "Go! Arches will pop up ahead" : run?.ahead.map { "First arch in \(Int($0.distance)) m" } ?? "Run through an arch")
     }
     func finish() {
-        timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
+        timer?.invalidate(); timer = nil; if !isDemo { pedometer.stopUpdates(); sense.stopActivityUpdates() }; location.allowsBackgroundLocationUpdates = false; location.stopUpdatingLocation()
         demo = nil; onPass = nil; onReveal = nil; mark(); voice.finish(); audio.stop(); recorder?.close(); toast = nil; motion.stopDeviceMotionUpdates(); UIApplication.shared.isIdleTimerDisabled = false
         playback = recorder.flatMap { Playback($0.folder) }; finished = recorder?.log ?? RunLog(); recorder = nil; phase = .done; tuning = false
     }
@@ -385,7 +396,7 @@ import UIKit
                 guard let self else { return }
                 // Промежутки между шагами считаются по этим отсчётам, поэтому время берём настоящее.
                 let dt = min(0.5, max(0, at - (self.shook ?? at - 0.02))); self.shook = at
-                self.meter.shake(a.x, a.y, a.z, gravity: SIMD3(g.x, g.y, g.z), dt: dt)
+                self.meter.shake(a.x, a.y, a.z, gravity: SIMD3(g.x, g.y, g.z), dt: dt); if self.phase == .running { self.recorder?.feel(at, SIMD3(a.x, a.y, a.z), SIMD3(g.x, g.y, g.z)) }
                 guard self.phase == .running, !self.pulling, let h = self.grip.update(gravity: SIMD3(g.x, g.y, g.z), dt: dt) else { return }
                 self.panel.held(h); self.watchCamera()
             }
@@ -465,7 +476,7 @@ import UIKit
         else { here = track.position; if let c = track.course, track.speed > 0.7 { look = c } }
 
         let v = track.speed
-        meter.update(speed: v, cadence: cadence, dt: dt); player?.move(meter.movement)
+        meter.update(speed: v, cadence: cadence, activity: activity, dt: dt); player?.move(meter.movement)
         for g in run?.move(to: here, dt: dt, facing: look) ?? [] { passed(g) }
         // Попал в другую зону мимо арки: жанр меняется тихо.
         if let g = run?.genre, g != genre { genre = g; player?.drift(to: g) }
@@ -476,7 +487,7 @@ import UIKit
         guard let n = music else { return }
         let s = "\(n.state) \(meter.source.rawValue) \(n.genre) \(n.lead ?? "-")"
         guard s != noted.line || clock - noted.at > 5 else { return }
-        noted = (clock, s); recorder?.note("music \(s) cadence \(Int(movement.cadence)) energy \(String(format: "%.2f", movement.energy))")
+        noted = (clock, s); recorder?.note("music \(s) cadence \(Int(movement.cadence)) energy \(String(format: "%.2f", movement.energy)) phone \(Int(clock - steps.at < 5 ? steps.cadence : 0)) map \(String(format: "%.1f", track.speed)) ios \(activity.map { "\($0)" } ?? "-")")
     }
     /// Четыре раза в секунду говорит плееру, через сколько секунд арка. Стоит или свернул - арки впереди нет.
     private func approach() {
@@ -572,6 +583,7 @@ import UIKit
 
     /// Точка GPS в метрах карты.
     private func gpsFix(_ p: P2, accuracy a: Double, speed v: Double?, course: Double?) {
+        if let v { recorder?.hear(String(format: "map %.1f", v)) }
         track.fix(p, accuracy: a, speed: v, course: course, network: network)
         if clock - lastAR < 0.6 { aligner.fix(p, accuracy: a, course: course, network: network) }
     }

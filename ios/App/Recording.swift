@@ -10,6 +10,9 @@ final class Recorder: @unchecked Sendable {
     private(set) var log = RunLog()
     private let lock = NSLock(), text: FileHandle, rate: Double
     private var file: AVAudioFile?, frames = 0.0
+    /// Сырые данные движения для разбора шагов после пробежки: полчаса весят около 4 МБ и остаются на телефоне.
+    private let body: FileHandle?
+    private var felt = Data(), at = 0.0
 
     init?(sampleRate: Double) {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd-HHmmss"
@@ -18,6 +21,8 @@ final class Recorder: @unchecked Sendable {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let log = folder.appending(path: "log.txt"); try Data().write(to: log); text = try FileHandle(forWritingTo: log)
+            let move = folder.appending(path: "motion.txt"); try Data("# s секунда ускорение-xyz тяжесть-xyz, g; phone - шагомер, шагов в минуту; map - скорость, м/с; ios - что думает система\n".utf8).write(to: move)
+            body = try? FileHandle(forWritingTo: move); body?.seekToEndOfFile()
             file = try AVAudioFile(forWriting: folder.appending(path: "track.aac"), settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         } catch { print("Запись не началась:", error); return nil }
         // Храним три последние пробежки, получасовая весит около 33 МБ.
@@ -44,7 +49,14 @@ final class Recorder: @unchecked Sendable {
     }
     /// Пометка между точками следа. `RunLog` её пропускает.
     func note(_ t: String) { try? text.write(contentsOf: Data("v \(String(format: "%.1f", lock.withLock { frames } / rate)) \(t)\n".utf8)) }
-    func close() { lock.withLock { file = nil }; try? text.close() }
+    /// Отсчёт акселерометра. На диск уходит пачками, раз в несколько секунд.
+    func feel(_ t: Double, _ a: SIMD3<Double>, _ g: SIMD3<Double>) {
+        at = t; felt.append(Data(String(format: "s %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", t, a.x, a.y, a.z, g.x, g.y, g.z).utf8)); if felt.count > 16_000 { flush() }
+    }
+    /// Что сказали шагомер, карта или система, с тем же временем, что и отсчёты.
+    func hear(_ t: String) { felt.append(Data("\(String(format: "%.2f", at)) \(t)\n".utf8)) }
+    private func flush() { try? body?.write(contentsOf: felt); felt = Data() }
+    func close() { lock.withLock { file = nil }; try? text.close(); flush(); try? body?.close() }
 }
 
 /// Проигрывает записанную пробежку. Время трека ведёт бегуна по карте.

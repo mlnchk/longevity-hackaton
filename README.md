@@ -89,7 +89,7 @@ swift test
 
 - **Music** is not a playlist. Every clip is split into layers, and the app combines layers of the same tempo and key while you run.
 - **Pace** comes from the accelerometer, with the phone's pedometer and GPS as backup.
-- **Privacy.** Camera pictures and microphone sound are processed on the phone. They are not saved or sent. To load roads, the app asks OpenStreetMap servers for the area around you.
+- **Privacy.** Camera pictures and microphone sound are processed on the phone. They are not saved or sent. The app keeps your last three runs (music, route and motion data) only on the phone. To load roads, the app asks OpenStreetMap servers for the area around you.
 
 More detail, in Russian: [game rules and code structure](docs/README.ru.md), [research](docs/research.md).
 
