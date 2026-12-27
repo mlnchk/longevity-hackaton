@@ -37,7 +37,7 @@ It is made for beginners and 20-30 minute runs. Walking is never punished: the m
 
 **https://testflight.apple.com/join/PTf792Wu**
 
-The public beta is waiting for Apple's review. If the link does not accept testers yet, build the app from source.
+The public beta is open. Install Apple's TestFlight app first, then open the link on your iPhone (iOS 18 or later).
 
 1. Go outside with headphones on. Allow location, camera and motion.
 2. Do the short intro, or skip it.
